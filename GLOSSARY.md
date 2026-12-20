@@ -11,9 +11,14 @@ Canonical domain terms for Harness. Add entries via `/domain-modeling` when term
 | Subagent | A helper an Agent spawns inside a Session; shown nested within that Session's Agent Panel, never as an Agent Panel of its own. | child agent, worker |
 | Dock | The single strip on the left or right edge of Harness that holds Agent Panels, as tabs and up to two stacked areas. Moved between sides as a whole, resized at its inner edge, and collapsible so the Stage fills the window. | sidebar (alone) |
 | Tray | The notification stack where minimized Agent Panels live, one card per Agent with live status; approvals can be answered from a card, and clicking a card restores its Agent Panel to the Dock. | notification drawer, toast |
-| Stage | The main area of Harness that shows the Target App (or a design canvas) while the Agent works on it. | main section, main bar |
+| Stage | The main area of Harness that shows either the Target App or the Canvas while the Agent works on it. | main section, main bar |
+| Canvas | The Stage mode that shows the project's Frames on one pan/zoom board, where the user arranges, annotates and makes simple edits to them. | artboard view, design mode |
+| Frame | One design screen: a self-contained HTML file in the project, written mostly by Agents, with simple text and colour edits by the user, and shown on the Canvas at its declared width. | artboard, mockup, screen |
 | Target App | The app being built and shown in the Stage: a web app, an Android app, or a native Windows desktop app. | project, app (alone) |
-| Annotation | A comment the user pins to an element or region of the Target App, delivered to an Agent as context. | comment (alone), note |
+| Run Command | The per-project command Harness runs, owns and restarts to start the Target App (a dev server, an Android build-and-install, a Windows build-and-launch), capturing its output. Suggested from the project's files and confirmed once; an already-running Target App can be attached to instead. | launch script, start script |
+| Annotation | A comment the user pins to an element, a region or a point of the Target App or a Frame (or to a whole Frame), delivered to an Agent as context. | comment (alone), note |
+| Detached | The state of an Annotation whose anchor element no longer exists (after a reload or an Agent's rewrite): its pin stays at its last position, marked, until resolved. | orphaned |
 | Recording | A screen capture of the Stage, optionally with the user's voice, attached to an Agent Panel's prompt. | video, screencast |
-| Snapshot | A still screenshot of the Stage attached to an Agent Panel's prompt. | screenshot (alone) |
-| Event Log | Harness's own durable, append-only record of everything that happened in a Session (messages, tool calls, permission answers, per-turn changes, attached Annotations, Recordings and Snapshots), kept alongside the Agent's own session store. | recording, history (alone), transcript |
+| Context Pack | What a Recording becomes before it reaches an Agent: a small set of keyframes, the voice transcript and the input-event timeline, lined up on one clock. Sent exactly as captured, never edited. | bundle, export |
+| Snapshot | The still image of the Stage that an Annotation carries to an Agent, marked up with its pins. Not a standalone capture: there is no Snapshot button. | screenshot (alone) |
+| Event Log | Harness's own durable, append-only record of everything that happened in a Session (messages, tool calls, permission answers, per-turn changes, attached Annotations with their Snapshots, and Recordings), kept alongside the Agent's own session store. | recording, history (alone), transcript |

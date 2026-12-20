@@ -1,0 +1,563 @@
+<!doctype html>
+<!--
+  PROTOTYPE — throwaway. Answers "What is Harness's visual design system beyond the B2 layout?" (#12).
+  Three visual systems on the decided B2 Docked Minimal layout, switchable via ?variant=A|B|C and the
+  yellow bar at the bottom (← → keys). T toggles light/dark, K opens the token sheet.
+  The layout is fixed by #6, so it is shared; what differs is type, density, icons, tabs, Tray cards,
+  motion and every Agent Panel chat element.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Harness design system prototype</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}
+svg.i{width:var(--icon);height:var(--icon);stroke:currentColor;fill:none;stroke-width:var(--stroke);stroke-linecap:var(--cap);stroke-linejoin:var(--cap);flex:none;display:block}
+.mono{font-family:var(--mono)}
+
+/* ---------- tokens per variant × theme ---------- */
+body{background:var(--bg);color:var(--fg);font-family:var(--font);font-size:var(--fs);line-height:var(--lh);-webkit-font-smoothing:antialiased}
+body.dark{--add:#3fb950;--del:#f85149;--add-bg:rgba(63,185,80,.13);--del-bg:rgba(248,81,73,.13)}
+body.light{--add:#1a7f37;--del:#cf222e;--add-bg:rgba(26,127,55,.10);--del-bg:rgba(207,34,46,.09)}
+
+body.vA{--font:'JetBrains Mono',ui-monospace,monospace;--mono:'JetBrains Mono',ui-monospace,monospace;--fs:12px;--lh:18px;--fs-s:11px;--fs-l:12px;--r:0px;--r-l:0px;--pad:10px;--gap:4px;--icon:13px;--stroke:1.5;--cap:square;--dur:80ms;--ease:linear}
+body.vA.dark{--bg:#000;--surface:#000;--surface-2:#000;--border:rgba(255,255,255,.2);--fg:#fff;--fg-2:rgba(255,255,255,.62);--fg-3:rgba(255,255,255,.38);--hover:rgba(255,255,255,.08)}
+body.vA.light{--bg:#fff;--surface:#fff;--surface-2:#fff;--border:rgba(0,0,0,.2);--fg:#000;--fg-2:rgba(0,0,0,.62);--fg-3:rgba(0,0,0,.4);--hover:rgba(0,0,0,.06)}
+
+body.vB{--font:'Geist',system-ui,sans-serif;--mono:'Geist Mono',ui-monospace,monospace;--fs:14px;--lh:22px;--fs-s:12.5px;--fs-l:15px;--r:10px;--r-l:16px;--pad:20px;--gap:8px;--icon:16px;--stroke:1.5;--cap:round;--dur:320ms;--ease:cubic-bezier(.34,1.4,.64,1)}
+body.vB.dark{--bg:#000;--surface:#0a0a0a;--surface-2:#161616;--border:#1f1f1f;--fg:#ededed;--fg-2:#a1a1a1;--fg-3:#666;--hover:#1a1a1a;--shadow:0 12px 40px rgba(0,0,0,.7),0 0 0 1px #222}
+body.vB.light{--bg:#fff;--surface:#fafafa;--surface-2:#f1f1f1;--border:#ebebeb;--fg:#0a0a0a;--fg-2:#666;--fg-3:#a3a3a3;--hover:#f0f0f0;--shadow:0 12px 40px rgba(0,0,0,.12),0 0 0 1px #e5e5e5}
+
+body.vC{--font:'IBM Plex Sans',system-ui,sans-serif;--mono:'IBM Plex Mono',ui-monospace,monospace;--fs:13px;--lh:20px;--fs-s:11.5px;--fs-l:13px;--r:4px;--r-l:8px;--pad:12px;--gap:6px;--icon:14px;--stroke:1.75;--cap:square;--dur:160ms;--ease:cubic-bezier(.2,.8,.2,1)}
+body.vC.dark{--bg:#000;--surface:#0b0b0b;--surface-2:#161616;--border:#262626;--fg:#f2f2f2;--fg-2:#9e9e9e;--fg-3:#5e5e5e;--hover:#1c1c1c;--shadow:0 8px 24px rgba(0,0,0,.6)}
+body.vC.light{--bg:#fff;--surface:#f7f7f7;--surface-2:#efefef;--border:#dedede;--fg:#111;--fg-2:#5c5c5c;--fg-3:#9a9a9a;--hover:#ececec;--shadow:0 8px 24px rgba(0,0,0,.1)}
+
+/* ---------- shared B2 skeleton ---------- */
+#app{display:grid;grid-template-rows:32px 1fr;height:100vh}
+.titlebar{display:flex;align-items:center;gap:10px;padding:0 0 0 12px;border-bottom:1px solid var(--border);font-size:var(--fs-s);color:var(--fg-2);user-select:none}
+.titlebar .proj{color:var(--fg);font-weight:500}
+.titlebar .sp{flex:1}
+.winbtns{display:flex;height:100%}
+.winbtns span{width:46px;display:grid;place-items:center;color:var(--fg-2)}
+.main{display:flex;min-height:0}
+.dock{width:452px;flex:none;display:flex;flex-direction:column;background:var(--surface);border-right:1px solid var(--border);min-height:0}
+.area{display:flex;flex-direction:column;min-height:0}
+.area.top{flex:1.75}
+.area.bot{flex:1;border-top:1px solid var(--border)}
+.stage{flex:1;display:flex;flex-direction:column;min-width:0;position:relative;background:var(--bg)}
+.viewport{flex:1;overflow:hidden;position:relative}
+.scroll{flex:1;overflow:auto;min-height:0}
+.scroll::-webkit-scrollbar{width:8px}.scroll::-webkit-scrollbar-thumb{background:var(--border);border-radius:8px}
+.dot{width:7px;height:7px;border-radius:50%;flex:none;display:inline-block}
+.row{display:flex;align-items:center;gap:var(--gap)}
+.grow{flex:1;min-width:0}
+.ell{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.add{color:var(--add)}.del{color:var(--del)}
+.f3{color:var(--fg-3)}.f2{color:var(--fg-2)}
+.tray{position:absolute;right:16px;bottom:16px;z-index:20;width:300px}
+
+/* ---------- fake Target App on the Stage ---------- */
+.site{position:absolute;inset:0;overflow:hidden;background:#fbfaff;color:#18162b;font-family:system-ui,sans-serif}
+.site nav{display:flex;align-items:center;gap:26px;padding:18px 40px;font-size:14px}
+.site nav b{font-size:17px;margin-right:auto;letter-spacing:-.02em}
+.site .hero{padding:56px 40px 40px;background:radial-gradient(120% 90% at 20% 0%,#e9e5ff 0,#fbfaff 60%)}
+.site h1{font-size:clamp(40px,5.4vw,72px);line-height:1;margin:0 0 18px;letter-spacing:-.035em;max-width:14ch;font-weight:800}
+.site p{max-width:46ch;color:#57536e;font-size:17px;line-height:1.5;margin:0}
+.site .cta{display:inline-block;margin-top:26px;background:#4b3df0;color:#fff;padding:13px 22px;border-radius:10px;font-weight:600;font-size:15px}
+.site .cards{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;padding:8px 40px}
+.site .scard{background:#fff;border:1px solid #e9e6f5;border-radius:14px;padding:18px;height:130px}
+.site .scard i{display:block;width:34px;height:34px;border-radius:9px;background:#efeaff;margin-bottom:12px}
+.site .scard u{display:block;height:9px;border-radius:5px;background:#ecebf3;margin-top:8px;text-decoration:none}
+
+/* ---------- switcher + token sheet (prototype chrome, deliberately off-system) ---------- */
+#sw{position:fixed;left:50%;bottom:14px;transform:translateX(-50%);z-index:999;display:flex;align-items:center;gap:6px;background:#111;color:#fff;border:2px solid #ffde59;border-radius:999px;padding:4px;box-shadow:0 8px 30px rgba(0,0,0,.45);font:600 12px/1 system-ui;-webkit-font-smoothing:antialiased}
+#sw button{background:#ffde59;color:#111;border-radius:999px;height:26px;min-width:26px;padding:0 9px;font-weight:700}
+#sw .lbl{padding:0 8px;min-width:170px;text-align:center}
+#sheet{position:fixed;top:44px;right:12px;bottom:60px;width:400px;z-index:998;background:#111;color:#eee;border:2px solid #ffde59;border-radius:14px;padding:18px 20px;overflow:auto;font:13px/1.5 system-ui;display:none}
+#sheet.on{display:block}
+#sheet h3{margin:16px 0 6px;font-size:11px;color:#ffde59;font-weight:700;letter-spacing:.04em}
+#sheet h2{margin:0;font-size:17px}
+#sheet table{border-collapse:collapse;width:100%}
+#sheet td{padding:3px 0;vertical-align:top;border-bottom:1px solid #222}
+#sheet td:first-child{color:#999;width:40%}
+#sheet .sw{display:inline-block;width:14px;height:14px;border-radius:3px;border:1px solid #444;vertical-align:-2px;margin-right:6px}
+
+/* =========================================================
+   VARIANT A — Console: one mono face, hard edges, text glyphs,
+   pure #000/#fff + opacity only, near-zero motion
+   ========================================================= */
+.vA .tabs{display:flex;border-bottom:1px solid var(--border);height:30px;align-items:stretch}
+.vA .tab{display:flex;align-items:center;gap:6px;padding:0 10px;color:var(--fg-2);border-right:1px solid var(--border)}
+.vA .tab.on{background:var(--fg);color:var(--bg)}
+.vA .tab .st{opacity:.7}
+.vA .tabs .tail{margin-left:auto;display:flex;align-items:center;padding:0 10px;color:var(--fg-3)}
+.vA .head{display:flex;gap:10px;padding:6px var(--pad);border-bottom:1px solid var(--border);color:var(--fg-2);font-size:var(--fs-s)}
+.vA .head b{color:var(--fg);font-weight:500}
+.vA .head .pick:hover,.vA .tab:not(.on):hover{background:var(--hover)}
+.vA .msgs{padding:10px var(--pad) 16px}
+.vA .m{margin:0 0 12px}
+.vA .user{color:var(--fg)}
+.vA .user::before{content:"› ";color:var(--fg-3)}
+.vA .ref{text-decoration:underline;text-underline-offset:3px;text-decoration-color:var(--fg-3)}
+.vA .chip{display:inline-block;border:1px solid var(--fg);padding:0 4px;margin:4px 6px 0 0;font-size:var(--fs-s)}
+.vA .text{color:var(--fg-2)}
+.vA .tool{display:flex;gap:8px;cursor:pointer;color:var(--fg-2);white-space:nowrap}
+.vA .tool:hover{background:var(--hover)}
+.vA .tool .k{color:var(--fg);min-width:38px}
+.vA .tool .meta{color:var(--fg-3);margin-left:auto}
+.vA .out{border-left:1px solid var(--border);margin:2px 0 6px 4px;padding:2px 0 2px 12px;color:var(--fg-3);white-space:pre;overflow:hidden}
+.vA .diff{margin:4px 0 0 4px;border-left:1px solid var(--border);padding-left:12px}
+.vA .dl{white-space:pre;overflow:hidden;text-overflow:ellipsis}
+.vA .dl .n{color:var(--fg-3);display:inline-block;width:26px}
+.vA .todo div{color:var(--fg-2)}
+.vA .todo .done{color:var(--fg-3)}
+.vA .perm{border:3px double var(--fg);margin:4px 0 12px}
+.vA .perm .ph{background:var(--fg);color:var(--bg);padding:2px 8px;font-weight:700}
+.vA .perm .pb{padding:8px}
+.vA .perm .acts{display:flex;gap:16px;padding:0 8px 8px}
+.vA .perm .acts button:hover{background:var(--hover)}
+.vA .perm .acts .ok{color:var(--add);font-weight:700}
+.vA .perm .acts .no{color:var(--del);font-weight:700}
+.vA .sum{color:var(--fg-3);white-space:nowrap;overflow:hidden;margin:6px 0 12px}
+.vA .sum button{color:var(--fg);text-decoration:underline;text-underline-offset:3px}
+.vA .work .cur{display:inline-block;width:7px;height:14px;background:var(--fg);vertical-align:-2px;animation:blink 1s steps(1) infinite}
+@keyframes blink{50%{opacity:0}}
+.vA .composer{border-top:1px solid var(--border);padding:8px var(--pad)}
+.vA .composer .in{color:var(--fg-3);min-height:36px}
+.vA .composer .in::before{content:"› ";color:var(--fg)}
+.vA .composer .bar{display:flex;gap:14px;color:var(--fg-3);font-size:var(--fs-s)}
+.vA .composer .bar span:hover{color:var(--fg)}
+.vA .stagebar{display:flex;align-items:center;gap:12px;height:30px;padding:0 10px;border-bottom:1px solid var(--border);font-size:var(--fs-s);color:var(--fg-2)}
+.vA .stagebar .url{flex:1;color:var(--fg)}
+.vA .tc{position:absolute;right:0;bottom:0;width:300px;background:var(--bg);border:1px solid var(--fg);padding:8px 10px;transition:transform var(--dur) var(--ease)}
+.vA .tc .l2{color:var(--fg-2)}
+.vA .tc .acts{display:flex;gap:14px;margin-top:6px}
+.vA .tc .acts .ok{color:var(--add);font-weight:700}.vA .tc .acts .no{color:var(--del);font-weight:700}
+.vA .tc.attn .flag{background:var(--fg);color:var(--bg);padding:0 4px;animation:blink 1s steps(1) infinite}
+.vA .tray .tc:nth-child(2){transform:translate(-6px,-6px)}
+.vA .tray .tc:nth-child(3){transform:translate(-12px,-12px)}
+.vA .tray .tc:nth-child(1){z-index:3}.vA .tray .tc:nth-child(2){z-index:2}.vA .tray .tc:nth-child(3){z-index:1}
+.vA .tray:hover .tc:nth-child(2){transform:translateY(-100px)}
+.vA .tray:hover .tc:nth-child(3){transform:translateY(-178px)}
+
+/* =========================================================
+   VARIANT B — Gallery: Geist, airy, borderless surfaces,
+   pills + rounded cards, Lucide icons, spring motion
+   ========================================================= */
+.vB .tabs{display:flex;gap:2px;margin:10px 12px 0;padding:3px;background:var(--surface-2);border-radius:12px}
+.vB .tab{flex:1;display:flex;align-items:center;justify-content:center;gap:8px;height:30px;border-radius:9px;color:var(--fg-2);font-size:13px;font-weight:500;transition:background var(--dur) var(--ease)}
+.vB .tab.on{background:var(--bg);color:var(--fg);box-shadow:0 1px 2px rgba(0,0,0,.25),0 0 0 1px var(--border)}
+.vB .tab .st{display:none}
+.vB .tabs .tail{display:grid;place-items:center;width:30px;color:var(--fg-3)}
+.vB .head{padding:14px 20px 10px}
+.vB .head .ttl{font-size:16px;font-weight:600;letter-spacing:-.01em;display:flex;align-items:center;gap:6px}
+.vB .head .sub{color:var(--fg-3);font-size:var(--fs-s)}
+.vB .pills{display:flex;gap:6px;margin-top:10px;flex-wrap:wrap}
+.vB .pill{display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 10px;border-radius:999px;background:var(--surface-2);color:var(--fg-2);font-size:12.5px}
+.vB .pill:hover{color:var(--fg)}
+.vB .ib{width:30px;height:30px;border-radius:8px;display:grid;place-items:center;color:var(--fg-2)}
+.vB .ib:hover{background:var(--hover);color:var(--fg)}
+.vB .msgs{padding:8px 20px 24px}
+.vB .m{margin:0 0 18px;animation:rise .5s var(--ease) both}
+@keyframes rise{from{opacity:0;transform:translateY(8px)}}
+.vB .user{background:var(--surface-2);border-radius:14px;padding:12px 14px;margin-left:36px}
+.vB .ref{display:inline-flex;align-items:center;gap:4px;background:var(--bg);border-radius:6px;padding:0 6px;font-family:var(--mono);font-size:12px}
+.vB .chips{margin-top:8px;display:flex;gap:6px;flex-wrap:wrap}
+.vB .chip{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:var(--fg-2)}
+.vB .chip b{width:18px;height:18px;border-radius:50%;background:var(--fg);color:var(--bg);display:grid;place-items:center;font-size:11px}
+.vB .tools{border-radius:12px}
+.vB .tgh{display:flex;align-items:center;gap:8px;color:var(--fg-2);cursor:pointer;font-size:13.5px}
+.vB .tgh:hover{color:var(--fg)}
+.vB .tool{display:flex;align-items:center;gap:10px;color:var(--fg-2);padding:5px 0 5px 4px;cursor:pointer;font-size:13.5px}
+.vB .tool .k{color:var(--fg);font-weight:500}
+.vB .tool .arg{font-family:var(--mono);font-size:12.5px}
+.vB .tool .meta{margin-left:auto;color:var(--fg-3);font-size:12px}
+.vB .tlist{margin:6px 0 0 6px;padding-left:12px;border-left:1px solid var(--border)}
+.vB .out{background:var(--surface-2);border-radius:10px;padding:10px 12px;margin:2px 0 8px;font-family:var(--mono);font-size:12px;line-height:18px;color:var(--fg-2);white-space:pre;overflow:hidden}
+.vB .card{background:var(--surface-2);border-radius:var(--r-l);overflow:hidden}
+.vB .card .ch{display:flex;align-items:center;gap:8px;padding:10px 14px;font-size:13px}
+.vB .card .ch .p{font-family:var(--mono);font-size:12.5px}
+.vB .diff{font-family:var(--mono);font-size:12px;line-height:20px;padding:0 0 8px;background:var(--bg);margin:0 4px 4px;border-radius:12px;padding:6px 0}
+.vB .dl{white-space:pre;padding:0 14px;overflow:hidden;text-overflow:ellipsis}
+.vB .dl .n{color:var(--fg-3);display:inline-block;width:28px}
+.vB .dl.a{background:var(--add-bg)}.vB .dl.d{background:var(--del-bg)}
+.vB .todo{padding:12px 14px}
+.vB .todo div{display:flex;align-items:center;gap:10px;padding:3px 0}
+.vB .todo .done{color:var(--fg-3);text-decoration:line-through}
+.vB .todo .ring{width:16px;height:16px;border-radius:50%;border:1.5px solid var(--fg-3);flex:none}
+.vB .todo .doneic{width:16px;height:16px;border-radius:50%;background:var(--fg);color:var(--bg);display:grid;place-items:center;flex:none}
+.vB .todo .doneic svg{width:10px;height:10px;stroke-width:3}
+.vB .perm{background:var(--fg);color:var(--bg);border-radius:18px;padding:18px;box-shadow:0 0 0 0 var(--fg);animation:ring 2.2s ease-out infinite}
+@keyframes ring{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--fg) 35%,transparent)}70%,100%{box-shadow:0 0 0 10px transparent}}
+.vB .perm .lab{font-size:12px;opacity:.6}
+.vB .perm .q{font-size:17px;font-weight:600;letter-spacing:-.01em;margin:2px 0 12px}
+.vB .perm code{display:block;font-family:var(--mono);font-size:12.5px;background:color-mix(in srgb,var(--bg) 8%,transparent);border-radius:10px;padding:10px 12px}
+.vB .perm .acts{display:flex;gap:8px;margin-top:14px;align-items:center}
+.vB .perm .ok{background:var(--add);color:#fff;border-radius:999px;height:34px;padding:0 18px;font-weight:600}
+.vB .perm .no{border-radius:999px;height:34px;padding:0 16px;font-weight:600;color:var(--del);box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--bg) 18%,transparent)}
+.vB .perm .alw{margin-left:auto;font-size:12.5px;opacity:.6}
+.vB .sum{display:flex;justify-content:center;margin:4px 0 18px}
+.vB .sum span{display:inline-flex;align-items:center;gap:10px;background:var(--surface-2);border-radius:999px;padding:6px 6px 6px 14px;font-size:12.5px;color:var(--fg-2)}
+.vB .sum button{background:var(--fg);color:var(--bg);border-radius:999px;padding:3px 10px;font-weight:500}
+.vB .work{font-weight:500;background:linear-gradient(90deg,var(--fg-3) 0%,var(--fg) 50%,var(--fg-3) 100%);background-size:200% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:shim 1.8s linear infinite}
+@keyframes shim{from{background-position:100% 0}to{background-position:-100% 0}}
+.vB .composer{margin:0 12px 12px;background:var(--bg);border-radius:18px;padding:12px 12px 8px 16px;box-shadow:var(--shadow)}
+.vB .composer .in{color:var(--fg-3);min-height:44px}
+.vB .composer .bar{display:flex;align-items:center;gap:2px;color:var(--fg-2)}
+.vB .cpick{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 9px;border-radius:999px;color:var(--fg-3);font-size:12.5px;margin-right:2px}
+.vB .cpick:hover{background:var(--hover);color:var(--fg)}
+.vB.vD .head{padding:12px 20px 6px}
+.vB .send{margin-left:4px;width:32px;height:32px;border-radius:50%;background:var(--fg);color:var(--bg);display:grid;place-items:center}
+.vB .area.bot{border-top:0}
+.vB .dock{border-right:1px solid var(--border)}
+.vB .stagebar{display:flex;align-items:center;gap:6px;height:48px;padding:0 10px}
+.vB .stagebar .url{flex:1;display:flex;align-items:center;gap:8px;height:32px;border-radius:999px;background:var(--surface-2);padding:0 14px;font-size:13px;color:var(--fg-2)}
+.vB .viewport{margin:0 10px 10px;border-radius:14px;box-shadow:0 0 0 1px var(--border)}
+.vB .tc{position:absolute;right:0;bottom:0;width:300px;background:var(--bg);color:var(--fg);border-radius:16px;padding:14px;box-shadow:var(--shadow);transition:transform var(--dur) var(--ease),opacity var(--dur)}
+.vB .tc .l1{display:flex;align-items:center;gap:8px;font-weight:600;font-size:13.5px}
+.vB .tc .l2{color:var(--fg-2);font-size:13px;margin-top:2px}
+.vB .tc .acts{display:flex;gap:6px;margin-top:10px}
+.vB .tc .acts button{flex:1;height:30px;border-radius:999px;font-weight:600;font-size:13px}
+.vB .tc .acts .ok{background:var(--add);color:#fff}.vB .tc .acts .no{background:var(--surface-2);color:var(--del)}
+.vB .tc.attn{animation:ring 2.2s ease-out infinite}
+.vB .tray .tc:nth-child(1){z-index:3}
+.vB .tray .tc:nth-child(2){z-index:2;transform:translateY(-12px) scale(.94);opacity:.9}
+.vB .tray .tc:nth-child(3){z-index:1;transform:translateY(-24px) scale(.88);opacity:.75}
+.vB .tray:hover .tc:nth-child(2){transform:translateY(-136px);opacity:1}
+.vB .tray:hover .tc:nth-child(3){transform:translateY(-226px);opacity:1}
+
+/* =========================================================
+   VARIANT C — Instrument: Plex, mid density, grey tiers,
+   underline tabs, timeline rail, kbd hints, quick ease-out
+   ========================================================= */
+.vC .tabs{display:flex;height:34px;border-bottom:1px solid var(--border);align-items:stretch;padding:0 4px}
+.vC .tab{display:flex;align-items:center;gap:7px;padding:0 10px;color:var(--fg-2);font-size:12.5px;position:relative}
+.vC .tab:hover{color:var(--fg)}
+.vC .tab.on{color:var(--fg);font-weight:500}
+.vC .tab.on::after{content:"";position:absolute;left:8px;right:8px;bottom:-1px;height:2px;background:var(--fg)}
+.vC .tab .st{font-family:var(--mono);font-size:10.5px;color:var(--fg-3)}
+.vC .tab .st.attn{color:var(--bg);background:var(--fg);border-radius:3px;padding:0 4px}
+.vC .tabs .tail{margin-left:auto;display:grid;place-items:center;width:30px;color:var(--fg-3)}
+.vC .head{display:flex;align-items:center;gap:2px;height:34px;padding:0 6px;border-bottom:1px solid var(--border);font-size:12.5px;position:relative}
+.vC .sel{white-space:nowrap;display:flex;align-items:center;gap:5px;height:24px;padding:0 7px;border-radius:var(--r);color:var(--fg-2)}
+.vC .sel:hover{background:var(--hover);color:var(--fg)}
+.vC .sel b{color:var(--fg);font-weight:500}
+.vC .vsep{width:1px;height:16px;background:var(--border);margin:0 4px}
+.vC .seg{display:flex;border:1px solid var(--border);border-radius:var(--r);overflow:hidden;height:22px;font-family:var(--mono);font-size:10.5px}
+.vC .seg span{padding:0 6px;display:grid;place-items:center;color:var(--fg-3)}
+.vC .seg span.on{background:var(--fg);color:var(--bg)}
+.vC .prog{position:absolute;left:0;right:0;bottom:-1px;height:2px;overflow:hidden}
+.vC .prog::after{content:"";position:absolute;width:30%;height:100%;background:var(--fg);animation:slide 1.4s var(--ease) infinite}
+@keyframes slide{from{left:-30%}to{left:100%}}
+.vC .msgs{padding:12px 12px 16px 0}
+.vC .m{position:relative;padding-left:30px;padding-bottom:12px}
+.vC .m::before{content:"";position:absolute;left:14px;top:0;bottom:0;width:1px;background:var(--border)}
+.vC .m:last-child::before{bottom:auto;height:10px}
+.vC .m::after{content:"";position:absolute;left:11px;top:6px;width:7px;height:7px;border-radius:50%;background:var(--bg);box-shadow:0 0 0 1px var(--fg-3)}
+.vC .m.user::after{border-radius:1px;background:var(--fg);box-shadow:none}
+.vC .m.perm::after{background:var(--fg);box-shadow:0 0 0 3px var(--bg),0 0 0 4px var(--fg);animation:pulse 1.2s var(--ease) infinite alternate}
+@keyframes pulse{to{box-shadow:0 0 0 3px var(--bg),0 0 0 5px var(--fg-3)}}
+.vC .m.user .who{font-size:var(--fs-s);color:var(--fg-3);margin-bottom:2px}
+.vC .ref{font-family:var(--mono);font-size:12px;background:var(--surface-2);border:1px solid var(--border);border-radius:3px;padding:0 4px}
+.vC .chip{display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--fg-2);margin:6px 8px 0 0}
+.vC .chip b{font-family:var(--mono);font-size:10.5px;border:1px solid var(--fg);border-radius:3px;padding:0 4px;color:var(--fg)}
+.vC .text{color:var(--fg)}
+.vC .tgh{display:flex;align-items:center;gap:6px;color:var(--fg-2);cursor:pointer;font-size:12.5px;height:22px}
+.vC .tgh:hover{color:var(--fg)}
+.vC .tgh .meta{margin-left:auto;font-family:var(--mono);font-size:11px;color:var(--fg-3)}
+.vC .tlist{border:1px solid var(--border);border-radius:var(--r-l);margin-top:4px;overflow:hidden;background:var(--surface)}
+.vC .tool{display:flex;align-items:center;gap:8px;height:28px;padding:0 10px;cursor:pointer;color:var(--fg-2);font-size:12.5px;border-top:1px solid var(--border)}
+.vC .tool:first-child{border-top:0}
+.vC .tool:hover{background:var(--hover)}
+.vC .tool .k{color:var(--fg);font-weight:500;width:34px}
+.vC .tool .arg{font-family:var(--mono);font-size:11.5px}
+.vC .tool .meta{margin-left:auto;font-family:var(--mono);font-size:11px;color:var(--fg-3)}
+.vC .out{font-family:var(--mono);font-size:11.5px;line-height:17px;color:var(--fg-2);white-space:pre;overflow:hidden;padding:6px 10px 8px 52px;background:var(--surface-2);border-top:1px solid var(--border)}
+.vC .card{border:1px solid var(--border);border-radius:var(--r-l);overflow:hidden;background:var(--surface)}
+.vC .card .ch{display:flex;align-items:center;gap:8px;height:32px;padding:0 10px;font-size:12.5px;border-bottom:1px solid var(--border)}
+.vC .card .ch .p{font-family:var(--mono);font-size:11.5px}
+.vC .bars{display:flex;gap:2px}.vC .bars i{width:7px;height:7px;border-radius:1px;background:var(--fg-3)}
+.vC .bars i.a{background:var(--add)}.vC .bars i.d{background:var(--del)}
+.vC .btn{height:24px;padding:0 8px;border:1px solid var(--border);border-radius:var(--r);font-size:12px;background:var(--bg)}
+.vC .btn:hover{border-color:var(--fg-3)}
+.vC .diff{font-family:var(--mono);font-size:11.5px;line-height:19px;background:var(--bg)}
+.vC .hunk{color:var(--fg-3);background:var(--surface-2);padding:0 10px}
+.vC .dl{white-space:pre;overflow:hidden;text-overflow:ellipsis;display:flex}
+.vC .dl .n{color:var(--fg-3);width:30px;text-align:right;padding-right:6px;flex:none}
+.vC .dl .s{padding-left:6px}
+.vC .dl.a{background:var(--add-bg)}.vC .dl.d{background:var(--del-bg)}
+.vC .dl.a .s::before{content:"+";color:var(--add);margin-right:4px}.vC .dl.d .s::before{content:"−";color:var(--del);margin-right:4px}.vC .dl.c .s::before{content:" ";margin-right:4px}
+.vC .todo{padding:8px 10px}
+.vC .todo .pb{height:3px;background:var(--surface-2);border-radius:2px;margin:2px 0 8px}.vC .todo .pb i{display:block;height:100%;width:66%;background:var(--fg);border-radius:2px}
+.vC .todo div.it{display:flex;gap:8px;align-items:center;font-size:12.5px;height:22px}
+.vC .todo .done{color:var(--fg-3)}
+.vC .box{width:12px;height:12px;border:1px solid var(--fg-3);border-radius:2px;display:grid;place-items:center;flex:none}
+.vC .box.x{background:var(--fg);border-color:var(--fg);color:var(--bg)}.vC .box svg{width:9px;height:9px;stroke-width:3}
+.vC .permc{border:1px solid var(--fg-3);border-left:2px solid var(--fg);border-radius:var(--r);background:var(--surface-2);padding:10px 12px}
+.vC .permc .t{font-weight:600;display:flex;align-items:center;gap:6px}
+.vC .permc code{display:block;font-family:var(--mono);font-size:12px;background:var(--bg);border:1px solid var(--border);border-radius:var(--r);padding:6px 8px;margin:8px 0}
+.vC .permc .acts{display:flex;gap:6px;align-items:center}
+.vC kbd{font-family:var(--mono);font-size:10px;border:1px solid currentColor;border-radius:3px;padding:0 3px;opacity:.7;margin-left:6px}
+.vC .permc .ok{height:26px;padding:0 10px;border-radius:var(--r);border:1px solid var(--add);color:var(--add);font-weight:500;background:var(--bg)}
+.vC .permc .ok:hover{background:var(--add-bg)}
+.vC .permc .no{height:26px;padding:0 10px;border-radius:var(--r);border:1px solid var(--border);color:var(--del);font-weight:500;background:var(--bg)}
+.vC .permc label{margin-left:auto;font-size:11.5px;color:var(--fg-2);display:flex;align-items:center;gap:5px}
+.vC .sum{display:flex;align-items:center;gap:8px;height:30px;padding:0 12px;border-top:1px solid var(--border);font-size:12px;color:var(--fg-2);background:var(--surface)}
+.vC .sum .mono{font-size:11px}
+.vC .work{font-family:var(--mono);font-size:11.5px;color:var(--fg-2)}
+.vC .composer{border-top:1px solid var(--border);padding:8px 10px;background:var(--surface)}
+.vC .composer .in{border:1px solid var(--border);border-radius:var(--r);background:var(--bg);padding:7px 9px;color:var(--fg-3);min-height:52px}
+.vC .composer .in:hover{border-color:var(--fg-3)}
+.vC .composer .bar{display:flex;align-items:center;gap:2px;margin-top:6px;color:var(--fg-2);font-size:12px}
+.vC .composer .bar .ib{height:24px;padding:0 6px;border-radius:var(--r);display:flex;align-items:center;gap:5px}
+.vC .composer .bar .ib:hover{background:var(--hover)}
+.vC .stagebar{display:flex;align-items:center;gap:4px;height:34px;padding:0 6px;border-bottom:1px solid var(--border);font-size:12.5px}
+.vC .stagebar .url{flex:1;display:flex;align-items:center;gap:6px;height:24px;border:1px solid var(--border);border-radius:var(--r);padding:0 8px;font-family:var(--mono);font-size:11.5px;color:var(--fg)}
+.vC .ib{height:24px;min-width:24px;padding:0 5px;border-radius:var(--r);display:flex;align-items:center;justify-content:center;gap:5px;color:var(--fg-2)}
+.vC .ib:hover{background:var(--hover);color:var(--fg)}
+.vC .tc{position:absolute;right:0;bottom:0;width:300px;background:var(--surface);border:1px solid var(--border);border-radius:var(--r-l);padding:9px 11px;box-shadow:var(--shadow);transition:transform var(--dur) var(--ease)}
+.vC .tc .l1{display:flex;align-items:center;gap:7px;font-size:12.5px;font-weight:500}
+.vC .tc .l1 .s{margin-left:auto;font-family:var(--mono);font-size:10.5px;color:var(--fg-3)}
+.vC .tc .l2{font-size:12px;color:var(--fg-2);margin-top:2px}
+.vC .tc .bar{height:2px;background:var(--surface-2);margin-top:8px;overflow:hidden;position:relative}
+.vC .tc .bar::after{content:"";position:absolute;width:30%;height:100%;background:var(--fg);animation:slide 1.4s var(--ease) infinite}
+.vC .tc .acts{display:flex;gap:6px;margin-top:8px}
+.vC .tc .acts button{height:24px;padding:0 8px;border-radius:var(--r);font-size:12px;font-weight:500;border:1px solid var(--border);background:var(--bg)}
+.vC .tc .acts .ok{color:var(--add);border-color:var(--add)}.vC .tc .acts .no{color:var(--del)}
+.vC .tc.attn{border-left:2px solid var(--fg)}
+.vC .tray .tc:nth-child(1){z-index:3}
+.vC .tray .tc:nth-child(2){z-index:2;transform:translateY(-8px) scaleX(.96)}
+.vC .tray .tc:nth-child(3){z-index:1;transform:translateY(-16px) scaleX(.92)}
+.vC .tray:hover .tc:nth-child(2){transform:translateY(-112px)}
+.vC .tray:hover .tc:nth-child(3){transform:translateY(-184px)}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<div id="sheet"></div>
+<div id="sw">
+  <button id="prev" title="Previous variant (←)">←</button>
+  <span class="lbl" id="lbl"></span>
+  <button id="next" title="Next variant (→)">→</button>
+  <button id="theme" title="Toggle light/dark (T)">◐</button>
+  <button id="tok" title="Token sheet (K)">Tokens</button>
+</div>
+<script>
+// ---------- state ----------
+const KEYS=['A','B','C','D'];
+const q=new URLSearchParams(location.search);
+const S={v:KEYS.includes(q.get('variant'))?q.get('variant'):'A',
+  theme:q.get('theme')||(matchMedia('(prefers-color-scheme: light)').matches?'light':'dark'),
+  open:new Set(['e1','g1:0']),perm:'pending',sheet:false};
+
+// ---------- content (identical across variants) ----------
+const AG={claude:{name:'Claude Code',c:'#d97757'},codex:{name:'Codex',c:'#3fa37a'},agy:{name:'Antigravity',c:'#4c7df0'}};
+const esc=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+const MSGS=[
+ {t:'user',text:'Make the hero headline tighter and fix the CTA contrast.',refs:['src/components/Hero.tsx'],chips:[[1,'Headline wraps into an orphan'],[2,'CTA hard to read']]},
+ {t:'text',text:'I’ll check the Hero component and the theme tokens first.'},
+ {t:'tools',id:'g1',label:'Explored 3 files',dur:'0.4s',items:[
+   {k:'Read',arg:'src/components/Hero.tsx',meta:'84 lines',out:'12  <section className="hero">\n13    <h1 className="text-[clamp(40px,8vw,88px)]">\n14      Ship interfaces your users trust'},
+   {k:'Grep',arg:'"cta" in src/',meta:'6 matches',out:'src/components/Hero.tsx:21\nsrc/theme.ts:14\nsrc/styles/buttons.css:3'},
+   {k:'Read',arg:'src/theme.ts',meta:'40 lines',out:'14  cta: { bg: "#6d5dfc", fg: "#ffffff" }'}]},
+ {t:'text',text:'The headline scales to 88px with no max width, so it leaves a one-word last line. The CTA is white on #6d5dfc, 3.9:1. Tightening the clamp, capping the measure at 14ch, and darkening the CTA to 7.1:1.'},
+ {t:'edit',id:'e1',file:'src/components/Hero.tsx',add:3,del:2,hunk:'@@ -12,6 +12,7 @@ export function Hero()',lines:[
+   [12,' ','<section className="hero">'],
+   [13,'-','  <h1 className="text-[clamp(40px,8vw,88px)]">'],
+   [13,'+','  <h1 className="text-[clamp(40px,5.4vw,72px)] max-w-[14ch] text-balance">'],
+   [14,' ','    Ship interfaces your users trust'],
+   [21,'-','  <a className="cta bg-[#6d5dfc] text-white">'],
+   [21,'+','  <a className="cta bg-[#4b3df0] text-white">'],
+   [22,'+','    {/* 7.1:1 against white */}']]},
+ {t:'todo',items:[[1,'Tighten headline measure'],[1,'Fix CTA contrast'],[0,'Run Hero tests']]},
+ {t:'perm',tool:'Bash',cmd:'pnpm test --filter hero',q:'Run the Hero tests?'},
+];
+const TRAY=[
+ {ag:'agy',ses:'Nav bug',st:'attn',l2:'Wants to edit src/components/Nav.tsx'},
+ {ag:'codex',ses:'Test sweep',st:'work',l2:'Running pnpm test · 41s'},
+ {ag:'claude',ses:'Copy pass',st:'done',l2:'Done · 4 files · 2m ago'},
+];
+
+// ---------- icons (Lucide geometry; stroke/cap/size come from tokens) ----------
+const P={
+ chevR:'<path d="m9 18 6-6-6-6"/>',chevD:'<path d="m6 9 6 6 6-6"/>',
+ file:'<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/>',
+ term:'<path d="m4 17 6-6-6-6"/><path d="M12 19h8"/>',search:'<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
+ pencil:'<path d="M21.17 6.81a1 1 0 0 0-3.98-3.98L3.84 16.17a2 2 0 0 0-.5.83l-1.32 4.35a.5.5 0 0 0 .62.62l4.35-1.32a2 2 0 0 0 .83-.5z"/>',
+ check:'<path d="M20 6 9 17l-5-5"/>',x:'<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',plus:'<path d="M5 12h14"/><path d="M12 5v14"/>',
+ cam:'<path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/>',
+ rec:'<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3.5" fill="currentColor"/>',
+ reload:'<path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/>',
+ minus:'<path d="M5 12h14"/>',up:'<path d="m5 12 7-7 7 7"/><path d="M12 19V5"/>',
+ shield:'<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/>',
+ globe:'<circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/>',
+ at:'<circle cx="12" cy="12" r="4"/><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-3.92 7.94"/>',slash:'<path d="M17 3 7 21"/>',
+ diff:'<path d="M12 3v14"/><path d="M5 10h14"/><path d="M5 21h14"/>',list:'<path d="M8 6h13"/><path d="M8 12h13"/><path d="M8 18h13"/><path d="M3 6h.01"/><path d="M3 12h.01"/><path d="M3 18h.01"/>',
+ dock:'<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18"/>',more:'<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>',
+ spark:'<path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/>',
+ alert:'<path d="M12 9v4"/><path d="M12 17h.01"/><circle cx="12" cy="12" r="10"/>',
+};
+const ic=n=>`<svg class="i" viewBox="0 0 24 24">${P[n]}</svg>`;
+const TOOLIC={Read:'file',Grep:'search',Edit:'pencil',Bash:'term'};
+const dot=a=>`<span class="dot" style="background:${AG[a].c}"></span>`;
+const permDone=()=>S.perm!=='pending';
+
+// ---------- renderers ----------
+const R={};
+
+// A — Console
+R.A={
+ tabs:(list)=>`<div class="tabs">${list.map(([a,s,on,st])=>`<div class="tab ${on?'on':''}">${dot(a)}${esc(AG[a].name.toLowerCase().split(' ')[0])}<span class="st">${st==='attn'?'!':st==='work'?'…':''}</span></div>`).join('')}<div class="tail">+</div></div>`,
+ head:(a,ses,model,eff,mode)=>`<div class="head"><span class="pick"><b>${esc(ses.toLowerCase().replace(/ /g,'-'))}</b> ▾</span><span class="grow"></span><span class="pick">${model}</span><span class="pick">${eff}</span><span class="pick">${mode}</span><span class="pick">[_]</span></div>`,
+ user:m=>`<div class="m user">${esc(m.text)} ${m.refs.map(r=>`<span class="ref">@${r}</span>`).join(' ')}<div>${m.chips.map(([n,t])=>`<span class="chip">${n} ${esc(t)}</span>`).join('')}</div></div>`,
+ text:m=>`<div class="m text">${esc(m.text)}</div>`,
+ tools:m=>`<div class="m">${m.items.map((t,i)=>{const id=m.id+':'+i,o=S.open.has(id);return `<div class="tool" data-t="${id}"><span>${o?'▾':'▸'}</span><span class="k">${t.k}</span><span class="ell">${esc(t.arg)}</span><span class="meta">${t.meta}</span></div>${o?`<div class="out">${esc(t.out)}</div>`:''}`}).join('')}</div>`,
+ edit:m=>{const o=S.open.has(m.id);return `<div class="m"><div class="tool" data-t="${m.id}"><span>${o?'▾':'▸'}</span><span class="k">Edit</span><span class="ell">${m.file}</span><span class="meta"><span class="add">+${m.add}</span> <span class="del">−${m.del}</span></span></div>${o?`<div class="diff">${m.lines.map(([n,k,s])=>`<div class="dl ${k==='+'?'add':k==='-'?'del':'f2'}"><span class="n">${n}</span>${k==' '?' ':k} ${esc(s)}</div>`).join('')}</div>`:''}</div>`},
+ todo:m=>`<div class="m todo">${m.items.map(([d,t])=>`<div class="${d?'done':''}">[${d?'x':' '}] ${esc(t)}</div>`).join('')}</div>`,
+ perm:m=>permDone()?`<div class="m f3">${S.perm==='ok'?'✓ approved':'✕ denied'}: $ ${esc(m.cmd)}</div>`:`<div class="perm"><div class="ph">PERMISSION · ${m.tool}</div><div class="pb">$ ${esc(m.cmd)}</div><div class="acts"><button class="ok" data-p="ok">[y] approve</button><button class="no" data-p="no">[n] deny</button><button class="f2" data-p="ok">[a] always this session</button></div></div>`,
+ summary:()=>`<div class="sum">── turn 4 · 2 files · <span class="add">+7</span> <span class="del">−4</span> · <button>review diff</button> ────────────</div>`,
+ working:()=>`<div class="m work f2">● working <span class="cur"></span></div>`,
+ composer:()=>`<div class="composer"><div class="in">message claude, @ files, / commands</div><div class="bar"><span>@ file</span><span>/ cmd</span><span>◉ snapshot</span><span>● rec</span><span class="grow"></span><span>↵ send</span></div></div>`,
+ stagebar:()=>`<div class="stagebar"><span>⟳</span><span class="url">localhost:5173/ ▾</span><span>◉ snapshot</span><span>● rec</span><span>⇄ dock</span></div>`,
+ tray:c=>`<div class="tc ${c.st}"><div>${dot(c.ag)} ${esc(AG[c.ag].name.toLowerCase())} / ${esc(c.ses.toLowerCase().replace(/ /g,'-'))} ${c.st==='attn'?'<span class="flag">!</span>':c.st==='work'?'<span class="f3">…</span>':'<span class="f3">✓</span>'}</div><div class="l2">${esc(c.l2)}</div>${c.st==='attn'?'<div class="acts"><button class="ok">[y] approve</button><button class="no">[n] deny</button></div>':''}</div>`,
+ lower:()=>`<div class="msgs scroll"><div class="m user">Add a yearly toggle to pricing.</div><div class="m"><div class="tool"><span>▸</span><span class="k">Edit</span><span class="ell">src/components/Pricing.tsx</span><span class="meta"><span class="add">+18</span> <span class="del">−2</span></span></div></div><div class="m text">Done. The toggle saves 20% and defaults to monthly.</div></div>`,
+};
+
+// B — Gallery
+R.B={
+ tabs:(list)=>`<div class="tabs">${list.map(([a,s,on])=>`<div class="tab ${on?'on':''}">${dot(a)}${AG[a].name}</div>`).join('')}<div class="tail">${ic('plus')}</div></div>`,
+ head:(a,ses,model,eff,mode)=>`<div class="head"><div class="row"><div class="grow"><div class="ttl">${esc(ses)} <span class="f3">${ic('chevD')}</span></div><div class="sub">${AG[a].name} · 12 turns</div></div><button class="ib">${ic('more')}</button><button class="ib">${ic('minus')}</button></div><div class="pills"><span class="pill">${model} ${ic('chevD')}</span><span class="pill">Effort: ${eff}</span><span class="pill">${ic('shield')} ${mode}</span></div></div>`,
+ user:m=>`<div class="m user">${esc(m.text)} ${m.refs.map(r=>`<span class="ref">${r}</span>`).join(' ')}<div class="chips">${m.chips.map(([n,t])=>`<span class="chip"><b>${n}</b>${esc(t)}</span>`).join('')}</div></div>`,
+ text:m=>`<div class="m text">${esc(m.text)}</div>`,
+ tools:m=>{const g=S.open.has(m.id+':g')||[...S.open].some(x=>x.startsWith(m.id+':'));return `<div class="m tools"><div class="tgh" data-t="${m.id}:g">${ic('search')} ${m.label} <span class="f3">${m.dur}</span> ${ic(g?'chevD':'chevR')}</div>${g?`<div class="tlist">${m.items.map((t,i)=>{const id=m.id+':'+i,o=S.open.has(id);return `<div class="tool" data-t="${id}">${ic(TOOLIC[t.k])}<span class="k">${t.k}</span><span class="arg ell">${esc(t.arg)}</span><span class="meta">${t.meta}</span></div>${o?`<div class="out">${esc(t.out)}</div>`:''}`}).join('')}</div>`:''}</div>`},
+ edit:m=>{const o=S.open.has(m.id);return `<div class="m card"><div class="ch" data-t="${m.id}" style="cursor:pointer">${ic('pencil')}<span class="p grow ell">${m.file}</span><span class="add">+${m.add}</span><span class="del">−${m.del}</span><span class="f3">${ic(o?'chevD':'chevR')}</span></div>${o?`<div class="diff">${m.lines.map(([n,k,s])=>`<div class="dl ${k==='+'?'a':k==='-'?'d':''}"><span class="n">${n}</span>${esc(s)}</div>`).join('')}</div>`:''}</div>`},
+ todo:m=>`<div class="m card todo"><div class="row f3" style="font-size:12.5px;margin-bottom:6px">${ic('list')} Plan · 2 of 3</div>${m.items.map(([d,t])=>`<div class="${d?'done':''}">${d?`<span class="doneic">${ic('check')}</span>`:'<span class="ring"></span>'}${esc(t)}</div>`).join('')}</div>`,
+ perm:m=>permDone()?`<div class="m row f3">${ic(S.perm==='ok'?'check':'x')} ${S.perm==='ok'?'Approved':'Denied'} <span class="mono">${esc(m.cmd)}</span></div>`:`<div class="m perm"><div class="lab">${AG.claude.name} wants to run a command</div><div class="q">${esc(m.q)}</div><code>${esc(m.cmd)}</code><div class="acts"><button class="ok" data-p="ok">Approve</button><button class="no" data-p="no">Deny</button><button class="alw" data-p="ok">Always allow</button></div></div>`,
+ summary:()=>`<div class="sum"><span>${ic('diff')} 2 files changed <span class="add">+7</span><span class="del">−4</span><button>Review diff</button></span></div>`,
+ working:()=>`<div class="m work">Running tests…</div>`,
+ composer:()=>`<div class="composer"><div class="in">Ask Claude to change something…</div><div class="bar"><button class="ib">${ic('at')}</button><button class="ib">${ic('slash')}</button><button class="ib">${ic('cam')}</button><button class="ib">${ic('rec')}</button><button class="send">${ic('up')}</button></div></div>`,
+ stagebar:()=>`<div class="stagebar"><button class="ib">${ic('reload')}</button><div class="url">${ic('globe')} localhost:5173 <span class="grow"></span>${ic('chevD')}</div><button class="ib">${ic('cam')}</button><button class="ib">${ic('rec')}</button><button class="ib">${ic('dock')}</button></div>`,
+ tray:c=>`<div class="tc ${c.st}"><div class="l1">${dot(c.ag)}${AG[c.ag].name} <span class="f3" style="font-weight:400">· ${esc(c.ses)}</span><span class="grow"></span>${c.st==='attn'?'<span style="font-size:12px">Needs approval</span>':c.st==='work'?'<span class="work" style="font-size:12px">Working</span>':`<span class="f3">${ic('check')}</span>`}</div><div class="l2">${esc(c.l2)}</div>${c.st==='attn'?'<div class="acts"><button class="ok">Approve</button><button class="no">Deny</button></div>':''}</div>`,
+ lower:()=>`<div class="msgs scroll" style="padding-top:14px"><div class="m user" style="margin-left:0">Add a yearly toggle to pricing.</div><div class="m card"><div class="ch">${ic('pencil')}<span class="p grow ell">src/components/Pricing.tsx</span><span class="add">+18</span><span class="del">−2</span></div></div><div class="m text">Done. The toggle saves 20% and defaults to monthly.</div></div>`,
+};
+
+// D — Gallery, calm: B with model / effort / permission mode moved out of the header into the composer
+R.D={...R.B,
+ head:(a,ses)=>`<div class="head"><div class="row"><div class="grow"><div class="ttl">${esc(ses)} <span class="f3">${ic('chevD')}</span></div></div><button class="ib">${ic('more')}</button><button class="ib">${ic('minus')}</button></div></div>`,
+ composer:()=>`<div class="composer"><div class="in">Ask Claude to change something…</div><div class="bar"><button class="ib">${ic('at')}</button><span class="grow"></span><button class="cpick" title="Model and effort">Opus 5.5 · High</button><button class="cpick" title="Permission mode: Ask before edits">${ic('shield')}</button><button class="send">${ic('up')}</button></div></div>`,
+};
+
+// C — Instrument
+R.C={
+ tabs:(list)=>`<div class="tabs">${list.map(([a,s,on,st])=>`<div class="tab ${on?'on':''}">${dot(a)}${AG[a].name}<span class="st ${st==='attn'?'attn':''}">${st==='attn'?'1':st==='work'?'···':''}</span></div>`).join('')}<div class="tail">${ic('plus')}</div></div>`,
+ head:(a,ses,model,eff,mode)=>`<div class="head"><span class="sel"><b>${esc(ses)}</b>${ic('chevD')}</span><span class="vsep"></span><span class="sel">${model}${ic('chevD')}</span><span class="seg">${['L','M','H','X'].map(e=>`<span class="${e===eff[0].toUpperCase()?'on':''}">${e}</span>`).join('')}</span><span class="vsep"></span><span class="sel">${ic('shield')}${mode}</span><span class="grow"></span><span class="ib">${ic('minus')}</span>${permDone()&&S.perm==='ok'?'<span class="prog"></span>':''}</div>`,
+ user:m=>`<div class="m user"><div class="who">You · 14:02</div>${esc(m.text)} ${m.refs.map(r=>`<span class="ref">${r}</span>`).join(' ')}<div>${m.chips.map(([n,t])=>`<span class="chip"><b>${n}</b>${esc(t)}</span>`).join('')}</div></div>`,
+ text:m=>`<div class="m text">${esc(m.text)}</div>`,
+ tools:m=>{const g=!S.open.has(m.id+':closed');return `<div class="m"><div class="tgh" data-t="${m.id}:closed">${ic(g?'chevD':'chevR')} ${m.items.length} tool calls <span class="meta">${m.dur}</span></div>${g?`<div class="tlist">${m.items.map((t,i)=>{const id=m.id+':'+i,o=S.open.has(id);return `<div class="tool" data-t="${id}">${ic(TOOLIC[t.k])}<span class="k">${t.k}</span><span class="arg ell grow">${esc(t.arg)}</span><span class="meta">${t.meta}</span></div>${o?`<div class="out">${esc(t.out)}</div>`:''}`}).join('')}</div>`:''}</div>`},
+ edit:m=>{const o=S.open.has(m.id),tot=m.add+m.del;return `<div class="m"><div class="card"><div class="ch" data-t="${m.id}" style="cursor:pointer">${ic(o?'chevD':'chevR')}<span class="p grow ell">${m.file}</span><span class="mono add" style="font-size:11px">+${m.add}</span><span class="mono del" style="font-size:11px">−${m.del}</span><span class="bars">${[0,1,2,3,4].map(i=>`<i class="${i<Math.round(5*m.add/tot)?'a':'d'}"></i>`).join('')}</span><button class="btn">Review</button></div>${o?`<div class="diff"><div class="hunk">${esc(m.hunk)}</div>${m.lines.map(([n,k,s])=>`<div class="dl ${k==='+'?'a':k==='-'?'d':'c'}"><span class="n">${n}</span><span class="s">${esc(s)}</span></div>`).join('')}</div>`:''}</div></div>`},
+ todo:m=>`<div class="m"><div class="card todo"><div class="row f2" style="font-size:12px">Plan<span class="grow"></span><span class="mono" style="font-size:11px">2/3</span></div><div class="pb"><i></i></div>${m.items.map(([d,t])=>`<div class="it ${d?'done':''}"><span class="box ${d?'x':''}">${d?ic('check'):''}</span>${esc(t)}</div>`).join('')}</div></div>`,
+ perm:m=>permDone()?`<div class="m f2">${S.perm==='ok'?'Approved':'Denied'} <span class="mono" style="font-size:11.5px">${esc(m.cmd)}</span>${S.perm==='ok'?' · <span class="work">running · 12s</span>':''}</div>`:`<div class="m perm"><div class="permc"><div class="t">${ic('term')} Bash <span class="f3" style="font-weight:400">needs approval</span></div><code>$ ${esc(m.cmd)}</code><div class="acts"><button class="ok" data-p="ok">Approve<kbd>↵</kbd></button><button class="no" data-p="no">Deny<kbd>Esc</kbd></button><label><input type="checkbox"> Always allow <span class="mono">pnpm test</span></label></div></div></div>`,
+ summary:()=>`<div class="sum">${ic('diff')} Turn 4 · 2 files <span class="mono add">+7</span><span class="mono del">−4</span><span class="grow"></span><button class="btn">Review diff</button></div>`,
+ working:()=>'',
+ composer:()=>`<div class="composer"><div class="in">Message Claude Code   <span class="mono" style="font-size:11px">@ files  / commands</span></div><div class="bar"><span class="ib">${ic('at')}</span><span class="ib">${ic('slash')}</span><span class="vsep"></span><span class="ib">${ic('cam')}Snapshot</span><span class="ib">${ic('rec')}Record</span><span class="grow"></span><span class="f3 mono" style="font-size:11px">Ctrl ↵</span></div></div>`,
+ stagebar:()=>`<div class="stagebar"><span class="ib">${ic('reload')}</span><div class="url">${ic('globe')}localhost:5173/<span class="grow"></span>${ic('chevD')}</div><span class="ib">${ic('cam')}</span><span class="ib">${ic('rec')}</span><span class="vsep"></span><span class="ib">${ic('dock')}</span></div>`,
+ tray:c=>`<div class="tc ${c.st}"><div class="l1">${dot(c.ag)}${AG[c.ag].name} <span class="f3" style="font-weight:400">${esc(c.ses)}</span><span class="s">${c.st==='attn'?'APPROVAL':c.st==='work'?'0:41':'DONE'}</span></div><div class="l2">${esc(c.l2)}</div>${c.st==='work'?'<div class="bar"></div>':''}${c.st==='attn'?'<div class="acts"><button class="ok">Approve ↵</button><button class="no">Deny</button></div>':''}</div>`,
+ lower:()=>`<div class="msgs scroll"><div class="m user"><div class="who">You · 13:51</div>Add a yearly toggle to pricing.</div><div class="m"><div class="card"><div class="ch">${ic('chevR')}<span class="p grow ell">src/components/Pricing.tsx</span><span class="mono add" style="font-size:11px">+18</span><span class="mono del" style="font-size:11px">−2</span></div></div></div><div class="m text">Done. The toggle saves 20% and defaults to monthly.</div></div>`,
+};
+
+// ---------- tokens shown in the sheet (what would go to DESIGN.md) ----------
+const TOK={
+ A:{name:'Console',pitch:'One monospace face, hard edges, text glyphs instead of icons. Only #000 and #fff, with opacity for hierarchy. Reads like a very good terminal.',
+  type:[['Family','JetBrains Mono (everything)'],['Base','12 / 18'],['Small','11 / 18'],['Weights','400, 500, 700'],['Hierarchy','by inversion and opacity, not size']],
+  space:[['Base unit','4px'],['Panel padding','10px'],['Row height','18–24px'],['Density','high']],
+  shape:[['Radius','0'],['Borders','1px @ 20% fg; permission = 3px double'],['Shadows','none']],
+  icons:[['Set','none; text glyphs › ▸ ▾ ● ◉ ✓ ✕ !'],['Size','= text']],
+  motion:[['Duration','80ms linear'],['Attention','blinking block (1s steps)'],['Entrances','none']],
+  color:[['Surfaces','#000 / #fff only'],['Text tiers','100% / 62% / 38%']]},
+ B:{name:'Gallery',pitch:'Geist on soft grey tiers, almost no borders: surfaces separate by fill. Rounded cards and pills, Lucide icons, springy motion. Calm and spacious.',
+  type:[['Family','Geist + Geist Mono'],['Base','14 / 22'],['Title','16 / 600'],['Small','12.5'],['Hierarchy','size + weight']],
+  space:[['Base unit','8px'],['Panel padding','20px'],['Message gap','18px'],['Density','low']],
+  shape:[['Radius','10 controls · 16 cards · pill buttons'],['Borders','almost none; fill tiers'],['Shadows','floating composer + Tray only']],
+  icons:[['Set','Lucide'],['Size / stroke','16px / 1.5, round caps']],
+  motion:[['Duration','320ms spring (overshoot)'],['Attention','soft pulsing ring'],['Entrances','messages rise + fade; shimmer while working']],
+  color:[['Surfaces','#000 · #0a0a0a · #161616 (dark)'],['Text tiers','#ededed / #a1a1a1 / #666']]},
+ C:{name:'Instrument',pitch:'IBM Plex in a medium-density tool layout: underline tabs, a timeline rail down the chat, bordered cards with kbd hints. Feels like a precise pro tool.',
+  type:[['Family','IBM Plex Sans + Plex Mono'],['Base','13 / 20'],['Small / meta','11.5 mono'],['Weights','400, 500, 600'],['Hierarchy','weight + mono for data']],
+  space:[['Base unit','4px'],['Panel padding','12px'],['Row height','28px (tool rows)'],['Density','medium']],
+  shape:[['Radius','4 controls · 8 cards'],['Borders','1px #262626; 2px fg bar = attention'],['Shadows','Tray only']],
+  icons:[['Set','Lucide, square caps'],['Size / stroke','14px / 1.75']],
+  motion:[['Duration','160ms ease-out (.2,.8,.2,1)'],['Attention','pulsing rail node, 2px progress bar'],['Entrances','none']],
+  color:[['Surfaces','#000 · #0b0b0b · #161616 (dark)'],['Text tiers','#f2f2f2 / #9e9e9e / #5e5e5e']]},
+};
+TOK.D={...TOK.B,name:'Gallery, calm',pitch:'B with the header cut to just the Session name. Model + effort and permission mode live in the composer, next to Send, as quiet controls that only show their value. Snapshot and Record live only on the Stage toolbar.'};
+
+// ---------- compose ----------
+function render(){
+ const v=S.v,r=R[v];
+ document.body.className=`${v==='D'?'vB vD':'v'+v} ${S.theme}`;
+ const msgs=MSGS.map(m=>r[m.t](m)).join('')+(permDone()?r.summary()+(S.perm==='ok'?r.working():''):'');
+ document.getElementById('app').innerHTML=`
+ <div class="titlebar"><span class="proj">lumen-site</span><span>C:\\dev\\lumen-site</span><span class="sp"></span><span>Harness</span><div class="winbtns"><span>—</span><span>▢</span><span>✕</span></div></div>
+ <div class="main">
+  <div class="dock">
+   <div class="area top">
+    ${r.tabs([['claude','Hero redesign',1,permDone()?'work':'attn'],['agy','Nav bug',0,'attn']])}
+    ${r.head('claude','Hero redesign',v==='A'?'opus-5.5':'Opus 5.5',v==='A'?'high':'High',v==='A'?'ask':'Ask before edits')}
+    <div class="msgs scroll">${v==='C'?MSGS.map(m=>r[m.t](m)).join(''):msgs}</div>
+    ${v==='C'&&permDone()?r.summary():''}
+    ${r.composer()}
+   </div>
+   <div class="area bot">
+    ${r.tabs([['codex','Pricing section',1,'done']])}
+    ${r.lower()}
+   </div>
+  </div>
+  <div class="stage">
+   ${r.stagebar()}
+   <div class="viewport"><div class="site"><nav><b>Lumen</b><span>Product</span><span>Pricing</span><span>Docs</span><span>Sign in</span></nav>
+    <div class="hero"><h1>Ship interfaces your users trust</h1><p>Lumen checks every screen for contrast, layout shifts and broken flows before your users find them.</p><span class="cta">Start free trial</span></div>
+    <div class="cards"><div class="scard"><i></i><u style="width:60%"></u><u></u><u style="width:80%"></u></div><div class="scard"><i></i><u style="width:50%"></u><u></u><u style="width:70%"></u></div><div class="scard"><i></i><u style="width:65%"></u><u></u><u style="width:75%"></u></div></div></div></div>
+   <div class="tray">${TRAY.map(r.tray).join('')}</div>
+  </div>
+ </div>`;
+ document.getElementById('lbl').textContent=`${v} · ${TOK[v].name} · ${S.theme}`;
+ renderSheet();
+ const u=new URL(location);u.searchParams.set('variant',v);u.searchParams.set('theme',S.theme);history.replaceState(null,'',u);
+}
+function renderSheet(){
+ const t=TOK[S.v],el=document.getElementById('sheet');
+ el.className=S.sheet?'on':'';
+ const tbl=(h,rows)=>`<h3>${h}</h3><table>${rows.map(([a,b])=>`<tr><td>${a}</td><td>${b}</td></tr>`).join('')}</table>`;
+ el.innerHTML=`<h2>${S.v} · ${t.name}</h2><p style="color:#bbb;margin:6px 0 0">${t.pitch}</p>${tbl('TYPE',t.type)}${tbl('SPACE + DENSITY',t.space)}${tbl('SHAPE',t.shape)}${tbl('ICONS',t.icons)}${tbl('MOTION',t.motion)}${tbl('COLOUR',t.color)}
+ <h3>SHARED BY ALL</h3><table><tr><td>Only colours</td><td><span class="sw" style="background:#d97757"></span><span class="sw" style="background:#3fa37a"></span><span class="sw" style="background:#4c7df0"></span>Agent dots · <span class="sw" style="background:#3fb950"></span><span class="sw" style="background:#f85149"></span>diff + Approve/Deny</td></tr><tr><td>Theme</td><td>follows Windows, toggle (T)</td></tr></table>
+ <p style="color:#888;margin-top:16px">Click tool calls and the diff to expand/collapse. Approve or Deny the permission card to see the working + turn-summary states. Hover the Tray (bottom right of the Stage) to fan it.</p>`;
+}
+
+// ---------- interaction ----------
+document.addEventListener('click',e=>{
+ const t=e.target.closest('[data-t]'),p=e.target.closest('[data-p]');
+ if(t){const id=t.dataset.t;S.open.has(id)?S.open.delete(id):S.open.add(id);render()}
+ else if(p){S.perm=p.dataset.p;render()}
+});
+const go=d=>{S.v=KEYS[(KEYS.indexOf(S.v)+d+KEYS.length)%KEYS.length];render()};
+document.getElementById('prev').onclick=()=>go(-1);
+document.getElementById('next').onclick=()=>go(1);
+document.getElementById('theme').onclick=()=>{S.theme=S.theme==='dark'?'light':'dark';render()};
+document.getElementById('tok').onclick=()=>{S.sheet=!S.sheet;renderSheet()};
+document.addEventListener('keydown',e=>{
+ if(e.target.closest('input,textarea,[contenteditable]'))return;
+ if(e.key==='ArrowLeft')go(-1);else if(e.key==='ArrowRight')go(1);
+ else if(e.key==='t'||e.key==='T')document.getElementById('theme').click();
+ else if(e.key==='k'||e.key==='K')document.getElementById('tok').click();
+ else if(e.key==='r'||e.key==='R'){S.perm='pending';render()}
+});
+render();
+</script>
+</body>
+</html>
