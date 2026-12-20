@@ -62,6 +62,10 @@ export function createCodexAdapter({ spawn }: CodexAdapterDeps): AgentAdapter {
   let nextId = 1
   const responses = new Map<RequestId, { resolve(result: unknown): void; reject(error: Error): void }>()
   let turnOpen = false
+  /** The running turn's id, which turn/interrupt needs; null until Codex reports it. */
+  let turnId: string | null = null
+  /** interruptTurn came before Codex reported the turn's id: interrupt as soon as it does. */
+  let interruptPending = false
   /** The last error Codex reported without retrying, in case turn/completed carries none. */
   let lastError: string | null = null
   /** Tool calls seen this Session, so an approval request (which names only the item) can show its detail. */
@@ -74,6 +78,8 @@ export function createCodexAdapter({ spawn }: CodexAdapterDeps): AgentAdapter {
   function endTurn(event: Extract<AgentEvent, { type: 'turn-ended' }>): void {
     if (!turnOpen) return
     turnOpen = false
+    turnId = null
+    interruptPending = false
     lastError = null
     events.push(event)
   }
@@ -84,6 +90,21 @@ export function createCodexAdapter({ spawn }: CodexAdapterDeps): AgentAdapter {
       responses.set(id, { resolve, reject })
       to.send({ id, method, params })
     })
+  }
+
+  function sendInterrupt(): void {
+    if (!connection || !turnId) {
+      interruptPending = true
+      return
+    }
+    interruptPending = false
+    request(connection, 'turn/interrupt', { threadId, turnId }).catch(() => {})
+  }
+
+  function onTurnId(id: string): void {
+    if (!turnOpen || turnId === id) return
+    turnId = id
+    if (interruptPending) sendInterrupt()
   }
 
   function askPermission(id: RequestId, approvalKey: string, tool: CodexTool, toolCallId: string, title?: string | null): void {
@@ -133,6 +154,9 @@ export function createCodexAdapter({ spawn }: CodexAdapterDeps): AgentAdapter {
   function onNotification(method: string, params: Record<string, unknown>): void {
     if ('threadId' in params && params.threadId !== threadId) return // Subagent threads belong to P1.15.
     switch (method) {
+      case 'turn/started':
+        onTurnId((params.turn as Turn).id)
+        return
       case 'item/agentMessage/delta':
         events.push({ type: 'message-delta', messageId: params.itemId as string, text: params.delta as string })
         return
@@ -164,8 +188,8 @@ export function createCodexAdapter({ spawn }: CodexAdapterDeps): AgentAdapter {
         cancelOpenRequests()
         const turn = params.turn as Turn
         if (turn.status === 'completed') return endTurn({ type: 'turn-ended', outcome: 'success' })
-        const fallback = turn.status === 'interrupted' ? 'The turn was interrupted.' : 'The turn failed.'
-        return endTurn({ type: 'turn-ended', outcome: 'error', error: turnErrorText(turn.error) ?? lastError ?? fallback })
+        if (turn.status === 'interrupted') return endTurn({ type: 'turn-ended', outcome: 'interrupted' })
+        return endTurn({ type: 'turn-ended', outcome: 'error', error: turnErrorText(turn.error) ?? lastError ?? 'The turn failed.' })
       }
     }
   }
@@ -408,13 +432,18 @@ export function createCodexAdapter({ spawn }: CodexAdapterDeps): AgentAdapter {
           ...(modeDirty ? { approvalPolicy: mode.approvalPolicy, sandboxPolicy: mode.sandboxPolicy } : {}),
         }
         modeDirty = false
-        await request(connection!, 'turn/start', params)
+        const { turn } = (await request(connection!, 'turn/start', params)) as { turn: Turn }
+        onTurnId(turn.id)
       } catch (error) {
         endTurn({ type: 'turn-ended', outcome: 'error', error: error instanceof Error ? error.message : String(error) })
       }
     },
     respondToPermission(requestId, decision: PermissionDecision) {
       waiting.get(requestId)?.(decision)
+    },
+    interruptTurn() {
+      // Codex withdraws open approval requests itself (serverRequest/resolved).
+      if (turnOpen && !interruptPending) sendInterrupt()
     },
     close() {
       cancelOpenRequests()

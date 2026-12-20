@@ -16,6 +16,7 @@ import {
   type DockLayout,
   type DockSide,
 } from '../shared/dock-layout'
+import { cancelQueued, editQueued, enqueue, takeNext } from '../shared/prompt-queue'
 import { findLocalUrls, markAllSeen, recordDetectedUrl, selectStageUrl, shouldAutoSwitch, type StageUrls } from '../shared/stage-urls'
 import { onHostMessage, sendToHost } from './agent-port'
 import { applyAgentEvent, applyLoggedEvent, newPanel, type PanelState } from './chat'
@@ -73,7 +74,12 @@ interface HarnessState {
   setModel(panelId: string, model: string): void
   setEffort(panelId: string, effort: string): void
   setPermissionMode(panelId: string, mode: PermissionMode): void
+  /** Sends a prompt, or queues it as pending while the panel's turn is running. */
   sendPrompt(panelId: string, prompt: string): void
+  /** Stop / Esc: the Agent interrupts the open turn natively. */
+  interruptTurn(panelId: string): void
+  editQueuedPrompt(panelId: string, queuedId: string, text: string): void
+  cancelQueuedPrompt(panelId: string, queuedId: string): void
   respondToPermission(panelId: string, requestId: string, decision: PermissionDecision): void
   /** Puts a typed or picked URL on the Stage; rejects text that isn't a URL. */
   loadStageUrl(url: string): Promise<void>
@@ -89,11 +95,36 @@ const DEFAULT_AGENT_SETTINGS: Record<AgentId, AgentSettings> = {
 
 let nextPanel = 1
 let nextListRequest = 1
+let nextQueuedId = 1
 const pendingListRequests = new Map<string, AgentId>()
 /** The project whose remembered Stage URLs have been read back; nothing is saved before then. */
 let restoredProject: string | null = null
 /** The project whose saved Dock layout has been read back; nothing is saved before then. */
 let restoredLayoutProject: string | null = null
+
+function updatePanel(panelId: string, update: (panel: PanelState) => PanelState): void {
+  useHarness.setState(({ panels }) => ({ panels: panels.map((panel) => (panel.id === panelId ? update(panel) : panel)) }))
+}
+
+/** Shows the prompt in the Agent Panel and starts its turn; the panel counts as working from here. */
+function startTurn(panelId: string, prompt: string): void {
+  updatePanel(panelId, (panel) => ({
+    ...panel,
+    working: true,
+    items: [...panel.items, { kind: 'user', id: `user-${panel.items.length}`, text: prompt }],
+  }))
+  sendToHost({ type: 'start-turn', panelId, prompt })
+}
+
+/** Once a turn has settled, the oldest pending prompt goes out, unless that turn failed. */
+function sendNextQueued(panelId: string): void {
+  const panel = useHarness.getState().panels.find((p) => p.id === panelId)
+  if (!panel || panel.working || panel.queueHeld) return
+  const [next, rest] = takeNext(panel.queue)
+  if (!next) return
+  updatePanel(panelId, (p) => ({ ...p, queue: rest }))
+  startTurn(panelId, next.text)
+}
 
 function syncNextPanelId(panelIds: string[]): void {
   for (const id of panelIds) {
@@ -432,14 +463,28 @@ export const useHarness = create<HarnessState>((set, get) => ({
   },
 
   sendPrompt(panelId, prompt) {
-    set(({ panels }) => ({
-      panels: panels.map((panel) =>
-        panel.id === panelId
-          ? { ...panel, items: [...panel.items, { kind: 'user', id: `user-${panel.items.length}`, text: prompt }] }
-          : panel,
-      ),
-    }))
-    sendToHost({ type: 'start-turn', panelId, prompt })
+    const panel = get().panels.find((p) => p.id === panelId)
+    if (!panel) return
+    if (panel.working) {
+      updatePanel(panelId, (p) => ({ ...p, queue: enqueue(p.queue, { id: `queued-${nextQueuedId++}`, text: prompt }) }))
+      return
+    }
+    startTurn(panelId, prompt)
+  },
+
+  interruptTurn(panelId) {
+    const panel = get().panels.find((p) => p.id === panelId)
+    if (!panel?.working || panel.interrupting) return
+    updatePanel(panelId, (p) => ({ ...p, interrupting: true }))
+    sendToHost({ type: 'interrupt-turn', panelId })
+  },
+
+  editQueuedPrompt(panelId, queuedId, text) {
+    updatePanel(panelId, (p) => ({ ...p, queue: editQueued(p.queue, queuedId, text) }))
+  },
+
+  cancelQueuedPrompt(panelId, queuedId) {
+    updatePanel(panelId, (p) => ({ ...p, queue: cancelQueued(p.queue, queuedId) }))
   },
 
   respondToPermission(panelId, requestId, decision) {
@@ -512,6 +557,11 @@ onHostMessage((message) => {
         panel.id === message.panelId ? applyLoggedEvent(panel, message.diff) : panel,
       ),
     }))
+    return
+  }
+
+  if (message.type === 'turn-settled') {
+    sendNextQueued(message.panelId)
     return
   }
 

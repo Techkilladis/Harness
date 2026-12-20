@@ -1,6 +1,8 @@
 // Records a real Claude Code session through the Agent SDK as JSONL, one SDKMessage per line,
 // for the AgentAdapter contract suite. Usage:
-//   node scripts/record-claude-transcript.mjs <out.jsonl> [--answers approve,deny,approve-session] "<prompt 1>" ["<prompt 2>" ...]
+//   node scripts/record-claude-transcript.mjs <out.jsonl> [--interrupt] [--answers approve,deny,approve-session] "<prompt 1>" ["<prompt 2>" ...]
+// --interrupt stops the first turn at its first text delta, recorded as a `harness:interrupt` line that replay.ts
+// waits at until the adapter interrupts too.
 // The session runs in Ask mode in a fresh temp folder. Each permission prompt is answered from --answers
 // in order (a tool approved for the session is allowed without using up an answer) and is recorded as a
 // `harness:can_use_tool` line, which replay.ts plays back through the adapter's canUseTool.
@@ -12,6 +14,7 @@ import { join } from 'node:path'
 
 const args = process.argv.slice(2)
 const out = args.shift()
+const interrupt = args[0] === '--interrupt' ? (args.shift(), true) : false
 const answers = args[0] === '--answers' ? (args.shift(), args.shift().split(',')) : []
 const prompts = args
 if (!out || prompts.length === 0) {
@@ -60,6 +63,7 @@ async function canUseTool(toolName, toolInput, { toolUseID, suggestions, title, 
 // These system/init lists describe the recording machine's setup, not the protocol; keep their shape only.
 const PRIVATE_INIT_LISTS = ['mcp_servers', 'plugins', 'skills', 'agents', 'slash_commands']
 let results = 0
+let interruptDone = !interrupt
 const q = query({
   prompt: input,
   options: {
@@ -76,6 +80,11 @@ for await (const message of q) {
     message.tools = message.tools.filter((tool) => !tool.startsWith('mcp__'))
   }
   lines.push(message)
+  if (!interruptDone && message.type === 'stream_event' && message.event.type === 'content_block_delta' && message.event.delta.type === 'text_delta') {
+    interruptDone = true
+    lines.push({ type: 'harness:interrupt' })
+    void q.interrupt()
+  }
   if (message.type !== 'result') continue
   results += 1
   if (results === prompts.length) break

@@ -14,7 +14,12 @@ export interface CanUseToolRecord {
   answer: PermissionResult
 }
 
-export type TranscriptLine = SDKMessage | CanUseToolRecord
+/** Where the recorder interrupted the turn; replay waits here until the adapter interrupts too. */
+export interface InterruptRecord {
+  type: 'harness:interrupt'
+}
+
+export type TranscriptLine = SDKMessage | CanUseToolRecord | InterruptRecord
 
 /** Reads a transcript recorded by scripts/record-claude-transcript.mjs. */
 export function loadTranscript(path: string): TranscriptLine[] {
@@ -28,7 +33,8 @@ export function loadTranscript(path: string): TranscriptLine[] {
  * A stand-in for the Agent SDK's query() that replays a recorded transcript: each prompt it
  * receives answers with the next recorded turn (everything up to and including a `result`).
  * Recorded permission prompts go through `options.canUseTool`; an answer that differs from the
- * recording throws, because the rest of the transcript would no longer match.
+ * recording throws, because the rest of the transcript would no longer match. At a recorded interrupt,
+ * replay waits for the adapter's own `interrupt()`.
  */
 export function replayTranscript(transcript: TranscriptLine[]): ClaudeQuery {
   const turns: TranscriptLine[][] = [[]]
@@ -40,11 +46,17 @@ export function replayTranscript(transcript: TranscriptLine[]): ClaudeQuery {
   return ({ prompt, options }) => {
     let closed = false
     const abort = new AbortController()
+    let interrupted = () => {}
+    const interrupt = new Promise<void>((resolve) => (interrupted = resolve))
     async function* replay(): AsyncGenerator<SDKMessage> {
       let turn = 0
       for await (const _message of prompt as AsyncIterable<SDKUserMessage>) {
         for (const line of turns[turn++] ?? []) {
           if (closed) return
+          if (line.type === 'harness:interrupt') {
+            await interrupt
+            continue
+          }
           if (line.type !== 'harness:can_use_tool') {
             yield line
             continue
@@ -64,6 +76,7 @@ export function replayTranscript(transcript: TranscriptLine[]): ClaudeQuery {
       }
     }
     return Object.assign(replay(), {
+      interrupt: async () => interrupted(),
       close: () => {
         closed = true
         abort.abort()

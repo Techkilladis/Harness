@@ -1,6 +1,7 @@
 // Records a real Codex session over `codex app-server` (JSON-RPC on stdio) as JSONL, one wire message per
 // line tagged with its direction, for the AgentAdapter contract suite. Usage:
-//   node scripts/record-codex-transcript.mjs <out.jsonl> [--model <id>] [--answers approve,deny,approve-session] "<prompt 1>" ["<prompt 2>" ...]
+//   node scripts/record-codex-transcript.mjs <out.jsonl> [--model <id>] [--interrupt] [--answers approve,deny,approve-session] "<prompt 1>" ["<prompt 2>" ...]
+// --interrupt stops the first turn (turn/interrupt) at its first text delta.
 // The session runs in Ask mode (approvals on request, read-only sandbox) in a fresh temp folder, on --model or
 // the model in ~/.codex/config.toml. Each approval request is answered from --answers in order. replay.ts plays
 // the file back in place of codex.exe.
@@ -15,6 +16,7 @@ import { createInterface } from 'node:readline'
 const args = process.argv.slice(2)
 const out = args.shift()
 const model = args[0] === '--model' ? (args.shift(), args.shift()) : null
+const interrupt = args[0] === '--interrupt' ? (args.shift(), true) : false
 const answers = args[0] === '--answers' ? (args.shift(), args.shift().split(',')) : []
 const prompts = args
 if (!out || prompts.length === 0) {
@@ -38,6 +40,9 @@ const lines = []
 const pending = new Map()
 let nextId = 1
 let turnDone
+let threadId = null
+let turnId = null
+let interruptDone = !interrupt
 
 function send(message) {
   lines.push({ direction: 'out', message })
@@ -62,6 +67,11 @@ createInterface({ input: codex.stdout }).on('line', (line) => {
     const decision = message.method.endsWith('/requestApproval') ? (DECISIONS[answers.shift()] ?? 'decline') : null
     if (decision) send({ id: message.id, result: { decision } })
     else send({ id: message.id, error: { code: -32601, message: `Harness does not support ${message.method}` } })
+  } else if (message.method === 'turn/started') {
+    turnId = message.params.turn.id
+  } else if (message.method === 'item/agentMessage/delta' && !interruptDone && turnId) {
+    interruptDone = true
+    void request('turn/interrupt', { threadId, turnId })
   } else if (message.method === 'turn/completed') {
     turnDone?.()
   }
@@ -75,6 +85,7 @@ const { thread } = await request('thread/start', {
   sandbox: 'read-only',
   ...(model ? { model } : {}),
 })
+threadId = thread.id
 for (const text of prompts) {
   const done = new Promise((resolve) => (turnDone = resolve))
   await request('turn/start', { threadId: thread.id, input: [{ type: 'text', text, text_elements: [] }] })

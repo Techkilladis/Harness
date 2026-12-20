@@ -1441,3 +1441,61 @@ input {
   flex: none;
   gap: 6px;
 }
+
+/* Interrupt and queue (P1.13). */
+.message.interrupted {
+  color: var(--fg-3);
+  font-size: 12.5px;
+}
+
+.queued-prompts {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.queued-prompt {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  font-size: 12.5px;
+}
+
+.queued-prompt-label {
+  color: var(--fg-3);
+}
+
+.queued-prompt-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.queued-prompt-edit {
+  display: flex;
+  flex: 1;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.queued-prompt-edit textarea {
+  flex: 1;
+  resize: none;
+  border: 0;
+  outline: none;
+  background: transparent;
+}
+
+.queued-prompts-held {
+  padding: 0 10px;
+  color: var(--fg-3);
+  font-size: 12.5px;
+}

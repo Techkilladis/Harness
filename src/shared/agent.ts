@@ -2,7 +2,7 @@
 // protocol into AgentEvents. One adapter instance drives one Session.
 // So far: streaming text (P1.1), tool calls and permissions (P1.2), for Claude Code, Codex (P1.3) and
 // Antigravity (P1.4), whose capabilities come from its ACP handshake, Sessions (P1.7), and models,
-// effort and permission modes (P1.9).
+// effort and permission modes (P1.9), and native interrupt (P1.13).
 
 export type AgentId = 'claude' | 'codex' | 'antigravity'
 
@@ -80,7 +80,8 @@ export type AgentEvent =
       title?: string
     }
   | { type: 'permission-resolved'; requestId: string; decision: PermissionOutcome }
-  | { type: 'turn-ended'; outcome: 'success' | 'error'; error?: string }
+  /** "interrupted": the user stopped the turn (`interruptTurn`), and the Agent stopped natively. */
+  | { type: 'turn-ended'; outcome: 'success' | 'error' | 'interrupted'; error?: string }
 
 /** One Session reported by an Agent CLI's own store. */
 export interface SessionSummary {
@@ -118,6 +119,11 @@ export interface AgentAdapter {
   setEffort(effort: string): Promise<void>
   setPermissionMode(mode: PermissionMode): Promise<void>
   startTurn(prompt: string): Promise<void>
+  /**
+   * Stops the open turn the Agent's own way; it then ends with outcome "interrupted" and the Session
+   * takes the next turn as usual. Open permission requests close as cancelled. No-op with no open turn.
+   */
+  interruptTurn(): void
   /**
    * Answers an open permission request. "approve-session" stops asking again in this Session: for that
    * tool, or for a shell tool, that exact command.

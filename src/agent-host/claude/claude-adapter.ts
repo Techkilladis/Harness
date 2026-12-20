@@ -16,6 +16,7 @@ import { describeClaudeTool, sessionApprovalKey } from './tool-display'
 /** One running claude.exe process: its messages, and a way to stop and configure it. */
 export type ClaudeSession = AsyncIterable<SDKMessage> & {
   close(): void
+  interrupt?(): Promise<unknown>
   supportedModels?(): Promise<ModelInfo[]>
   supportedCommands?(): Promise<{ name: string; description?: string }[]>
   setModel?(model?: string): Promise<void>
@@ -80,6 +81,8 @@ export function createClaudeAdapter({ query, claudePath, listSessions }: ClaudeA
   let cachedModels: ModelOption[] = []
   let cachedCommands: SlashCommand[] = []
   let turnOpen = false
+  /** Set by interruptTurn until the turn ends: Claude Code then reports it as error_during_execution. */
+  let interrupting = false
   let authFailed = false
   let streamingMessageId = ''
   /** Open permission requests, by request id; settling one reports permission-resolved straight away. */
@@ -90,8 +93,10 @@ export function createClaudeAdapter({ query, claudePath, listSessions }: ClaudeA
   function endTurn(event: Extract<AgentEvent, { type: 'turn-ended' }>): void {
     if (!turnOpen) return
     turnOpen = false
+    const interrupted = interrupting && event.outcome === 'error' && !authFailed
     authFailed = false
-    events.push(event)
+    interrupting = false
+    events.push(interrupted ? { type: 'turn-ended', outcome: 'interrupted' } : event)
   }
 
   const canUseTool: CanUseTool = async (toolName, input, { signal, suggestions, toolUseID, title }) => {
@@ -319,6 +324,12 @@ export function createClaudeAdapter({ query, claudePath, listSessions }: ClaudeA
     },
     respondToPermission(requestId, decision) {
       waiting.get(requestId)?.(decision)
+    },
+    interruptTurn() {
+      if (!turnOpen || interrupting || !session?.interrupt) return
+      interrupting = true
+      // The aborted canUseTool signals close any open permission requests as cancelled.
+      session.interrupt().catch(() => {})
     },
     close() {
       cancelOpenRequests()

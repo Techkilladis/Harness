@@ -23,12 +23,16 @@ export type RendererToHost =
   | { type: 'set-effort'; panelId: string; effort: string }
   | { type: 'set-permission-mode'; panelId: string; mode: PermissionMode }
   | { type: 'start-turn'; panelId: string; prompt: string }
+  /** Stop or Esc: the Agent stops the open turn natively. */
+  | { type: 'interrupt-turn'; panelId: string }
   | { type: 'respond-permission'; panelId: string; requestId: string; decision: PermissionDecision }
   | { type: 'close-panel'; panelId: string }
 
 export type HostToRenderer =
   | { type: 'agent-event'; panelId: string; event: AgentEvent }
   | { type: 'turn-diff'; panelId: string; diff: TurnDiffEvent }
+  /** A turn ended and its diff (if any) went out: the next queued prompt can go. */
+  | { type: 'turn-settled'; panelId: string }
   | { type: 'session-replay'; panelId: string; events: LoggedEvent[] }
   | { type: 'sessions-listed'; requestId: string; sessions: SessionSummary[]; error?: string }
   | { type: 'models-listed'; panelId: string; models: ModelOption[]; error?: string }

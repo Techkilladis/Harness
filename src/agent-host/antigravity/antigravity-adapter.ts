@@ -35,7 +35,6 @@ const STOPPED = 'Antigravity stopped before finishing the turn.'
 const AUTH_REQUIRED = -32000
 
 const STOP_ERRORS: Partial<Record<StopReason, string>> = {
-  cancelled: 'The turn was interrupted.',
   refusal: 'Antigravity refused to continue.',
   max_tokens: 'Antigravity reached its output limit before finishing.',
   max_turn_requests: 'Antigravity reached its limit of model requests for one turn.',
@@ -411,6 +410,7 @@ export function createAntigravityAdapter({ spawn, settingsPath }: AntigravityAda
   }
 
   function onPromptEnded(stopReason: StopReason): void {
+    if (stopReason === 'cancelled') return endTurn({ type: 'turn-ended', outcome: 'interrupted' })
     const error = STOP_ERRORS[stopReason]
     endTurn(error ? { type: 'turn-ended', outcome: 'error', error } : { type: 'turn-ended', outcome: 'success' })
   }
@@ -530,6 +530,13 @@ export function createAntigravityAdapter({ spawn, settingsPath }: AntigravityAda
     },
     respondToPermission(requestId, decision: PermissionDecision) {
       waiting.get(requestId)?.(decision)
+    },
+    interruptTurn() {
+      if (!turnOpen || !connection || !sessionId) return
+      // ACP: the client answers its own open permission requests as cancelled, and agy then answers
+      // session/prompt with stopReason "cancelled".
+      cancelOpenRequests()
+      connection.send({ method: 'session/cancel', params: { sessionId } })
     },
     close() {
       cancelOpenRequests()

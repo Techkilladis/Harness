@@ -1,6 +1,7 @@
 // Records a real Antigravity session over `agy acp` (ACP JSON-RPC on stdio) as JSONL, one wire message per
 // line tagged with its direction, for the AgentAdapter contract suite. Usage:
-//   node scripts/record-agy-transcript.mjs <out.jsonl> [--answers approve,deny,approve-session] "<prompt 1>" ["<prompt 2>" ...]
+//   node scripts/record-agy-transcript.mjs <out.jsonl> [--interrupt] [--answers approve,deny,approve-session] "<prompt 1>" ["<prompt 2>" ...]
+// --interrupt stops the first turn (session/cancel) at its first text chunk.
 // The session runs in agy's default mode in a fresh temp folder. So that agy asks before tools whatever your own
 // `toolPermission` is, it runs on a scratch app-data folder (~/.gemini/harness-rec) set to `request-review`;
 // sign-in is shared. Each permission request is answered from --answers in order; "approve-session" also
@@ -16,6 +17,7 @@ import { createInterface } from 'node:readline'
 
 const args = process.argv.slice(2)
 const out = args.shift()
+const interrupt = args[0] === '--interrupt' ? (args.shift(), true) : false
 const answers = args[0] === '--answers' ? (args.shift(), args.shift().split(',')) : []
 const prompts = args
 if (!out || prompts.length === 0) {
@@ -37,6 +39,8 @@ const lines = []
 const pending = new Map()
 const approvedForSession = new Set()
 let nextId = 1
+let sessionId = null
+let interruptDone = !interrupt
 
 function send(message) {
   message = { jsonrpc: '2.0', ...message }
@@ -70,6 +74,9 @@ createInterface({ input: agy.stdout }).on('line', (line) => {
     pending.delete(message.id)
     if (message.error) waiter?.reject(new Error(message.error.message))
     else waiter?.resolve(message.result)
+  } else if (!interruptDone && message.params?.update?.sessionUpdate === 'agent_message_chunk') {
+    interruptDone = true
+    send({ method: 'session/cancel', params: { sessionId } })
   } else if ('id' in message) {
     if (message.method === 'session/request_permission') answerPermission(message.id, message.params)
     else send({ id: message.id, error: { code: -32601, message: `Harness does not support ${message.method}` } })
@@ -81,7 +88,7 @@ await request('initialize', {
   clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
   clientInfo: { name: 'harness', title: 'Harness', version: '0.1.0' },
 })
-const { sessionId } = await request('session/new', { cwd, mcpServers: [] })
+;({ sessionId } = await request('session/new', { cwd, mcpServers: [] }))
 for (const text of prompts) await request('session/prompt', { sessionId, prompt: [{ type: 'text', text }] })
 agy.stdin.end()
 agy.kill()

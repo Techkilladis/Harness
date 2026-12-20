@@ -16,6 +16,7 @@ import type { PanelState } from '../chat'
 import { useHarness } from '../store'
 import { DiffBlock } from './DiffBlock'
 import { PermissionCard } from './PermissionCard'
+import { QueuedPrompts } from './QueuedPrompts'
 import { ToolGroup } from './ToolGroup'
 
 const PERMISSION_MODES: { value: PermissionMode; label: string; description: string }[] = [
@@ -40,6 +41,9 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
   const projectFiles = useHarness((s) => s.projectFiles)
   const focusPanel = useHarness((s) => s.focusPanel)
   const sendPrompt = useHarness((s) => s.sendPrompt)
+  const interruptTurn = useHarness((s) => s.interruptTurn)
+  const editQueuedPrompt = useHarness((s) => s.editQueuedPrompt)
+  const cancelQueuedPrompt = useHarness((s) => s.cancelQueuedPrompt)
   const minimizePanel = useHarness((s) => s.minimizePanel)
   const closePanel = useHarness((s) => s.closePanel)
   const newSession = useHarness((s) => s.newSession)
@@ -209,7 +213,7 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
 
   function send() {
     const prompt = draft.trim()
-    if (!prompt || panel.working) return
+    if (!prompt) return
     const bareCommand = /^\/([^\s]+)$/.exec(prompt)
     if (bareCommand) {
       const entry = allCommands.find((c) => c.name === bareCommand[1])
@@ -257,6 +261,11 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
       setDismissedTriggerKey(triggerKey)
       return
     }
+    if (event.key === 'Escape' && panel.working) {
+      event.preventDefault()
+      interruptTurn(panel.id)
+      return
+    }
     if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault()
       send()
@@ -269,6 +278,13 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
       aria-label={`${AGENT_NAMES[panel.agent]} Agent Panel`}
       data-focused={focused}
       onMouseDown={() => focusPanel(panel.id)}
+      onKeyDown={(event) => {
+        // Esc anywhere in the panel stops the turn, unless a field or menu takes it first.
+        if (event.key !== 'Escape' || event.defaultPrevented || !panel.working) return
+        if ((event.target as HTMLElement).closest('input, textarea, [role="menu"]')) return
+        event.preventDefault()
+        interruptTurn(panel.id)
+      }}
     >
       <header className="panel-header">
         <button
@@ -391,6 +407,12 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
                   {item.text}
                 </div>
               )
+            case 'interrupted':
+              return (
+                <div key={item.id} className="message interrupted">
+                  Interrupted
+                </div>
+              )
           }
         })}
         {panel.permissions.map((request) => (
@@ -401,11 +423,21 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
             onAnswer={(decision) => respondToPermission(panel.id, request.requestId, decision)}
           />
         ))}
-        {panel.working && panel.permissions.length === 0 && <div className="working">Working…</div>}
+        {panel.working && panel.permissions.length === 0 && (
+          <div className="working">{panel.interrupting ? 'Stopping…' : 'Working…'}</div>
+        )}
         <div ref={messagesEnd} />
       </div>
 
       <div className="composer">
+        {panel.queue.length > 0 && (
+          <QueuedPrompts
+            queue={panel.queue}
+            held={panel.queueHeld}
+            onEdit={(id, text) => editQueuedPrompt(panel.id, id, text)}
+            onCancel={(id) => cancelQueuedPrompt(panel.id, id)}
+          />
+        )}
         {terminalHint && (
           <div className="terminal-hint" role="status">
             <span className="terminal-hint-text">
@@ -635,7 +667,23 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
                 </div>
               )}
             </div>
-            <button className="pill primary send" onClick={send} disabled={!draft.trim() || panel.working}>
+            {panel.working && (
+              <button
+                type="button"
+                className="pill"
+                title="Stop (Esc)"
+                onClick={() => interruptTurn(panel.id)}
+                disabled={panel.interrupting}
+              >
+                {panel.interrupting ? 'Stopping…' : 'Stop'}
+              </button>
+            )}
+            <button
+              className="pill primary send"
+              onClick={send}
+              disabled={!draft.trim()}
+              title={panel.working ? 'Queues until the current turn ends' : undefined}
+            >
               Send
             </button>
           </div>

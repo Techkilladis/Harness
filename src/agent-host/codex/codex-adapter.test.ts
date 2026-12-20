@@ -12,6 +12,7 @@ const writeApproved = recording('write-approved')
 const writeDenied = recording('write-denied')
 const sameCommandTwice = recording('same-command-approved-for-session')
 const modelNotSupported = recording('model-not-supported')
+const interrupted = recording('interrupted')
 
 const adapterFor = (transcript: TranscriptLine[]): AgentAdapter => createCodexAdapter({ spawn: replayTranscript(transcript) })
 const cwd = 'C:\\project'
@@ -26,6 +27,7 @@ adapterContract('Codex', {
   approved: () => adapterFor(writeApproved),
   denied: () => adapterFor(writeDenied),
   approvedForSession: () => adapterFor(sameCommandTwice),
+  interrupted: { adapter: () => adapterFor(interrupted), nextReply: 'ok' },
   listedSessions: {
     adapter: () =>
       createCodexAdapter({

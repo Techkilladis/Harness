@@ -21,6 +21,11 @@ export interface ContractRecordings {
   answersAfterDenial?: boolean
   /** The same permission asked for twice, answered "approve for this session" the first time. */
   approvedForSession(): AgentAdapter
+  /**
+   * A long reply interrupted at its first text delta, then a second prompt answered with `nextReply`
+   * (recorded with the scripts' --interrupt flag).
+   */
+  interrupted: { adapter(): AgentAdapter; nextReply: string }
   /** Adapter wired to recorded session list entries, out of order, to verify newest-first sorting and auto names. */
   listedSessions: { adapter(): AgentAdapter; expected: SessionSummary[] }
   /** Adapter wired to recorded model entries (and their effort levels). */
@@ -135,6 +140,39 @@ export function adapterContract(agent: string, recordings: ContractRecordings): 
       const succeeded = afterApproval.filter((e) => e.type === 'tool-call-completed' && !e.isError)
       expect(succeeded.length).toBeGreaterThanOrEqual(2)
       expect(events.at(-1)).toEqual({ type: 'turn-ended', outcome: 'success' })
+      adapter.close()
+    })
+
+    it('interrupts a turn natively: it ends as interrupted, and the Session takes the next turn', async () => {
+      const adapter = recordings.interrupted.adapter()
+      await adapter.startSession({ cwd })
+      await adapter.startTurn('write a long essay')
+      const first: AgentEvent[] = []
+      for await (const event of adapter.events) {
+        first.push(event)
+        if (event.type === 'message-delta') break
+      }
+      adapter.interruptTurn()
+      first.push(...(await untilTurnEnds(adapter)))
+
+      expect(first.filter((e) => e.type === 'turn-ended')).toEqual([{ type: 'turn-ended', outcome: 'interrupted' }])
+      expect(first.at(-1)).toEqual({ type: 'turn-ended', outcome: 'interrupted' })
+
+      await adapter.startTurn('reply ok')
+      const second = await untilTurnEnds(adapter)
+      expect(second).toContainEqual(expect.objectContaining({ type: 'message-completed', text: recordings.interrupted.nextReply }))
+      expect(second.at(-1)).toEqual({ type: 'turn-ended', outcome: 'success' })
+      adapter.close()
+    })
+
+    it('ignores an interrupt with no open turn', async () => {
+      const adapter = recordings.twoTurnText.adapter()
+      await adapter.startSession({ cwd })
+      adapter.interruptTurn()
+      await adapter.startTurn('first')
+      const events = await untilTurnEnds(adapter)
+      expect(events.at(-1)).toEqual({ type: 'turn-ended', outcome: 'success' })
+      adapter.interruptTurn()
       adapter.close()
     })
 

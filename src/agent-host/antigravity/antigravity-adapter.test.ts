@@ -14,6 +14,7 @@ const twoTurnText = recording('two-turn-text')
 const writeApproved = recording('write-approved')
 const writeDenied = recording('write-denied')
 const sameCommandTwice = recording('same-command-approved-for-session')
+const interrupted = recording('interrupted')
 
 const adapterFor = (transcript: TranscriptLine[]): AgentAdapter => createAntigravityAdapter({ spawn: replayTranscript(transcript) })
 const cwd = 'C:\\project'
@@ -32,6 +33,7 @@ adapterContract('Antigravity', {
   denied: () => adapterFor(writeDenied),
   answersAfterDenial: false,
   approvedForSession: () => adapterFor(sameCommandTwice),
+  interrupted: { adapter: () => adapterFor(interrupted), nextReply: 'ok' },
   listedSessions: {
     adapter: () =>
       createAntigravityAdapter({

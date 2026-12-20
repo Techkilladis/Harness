@@ -1,5 +1,6 @@
 import type { AgentCapabilities, AgentEvent, AgentId, ModelOption, SlashCommand, ToolKind } from '../shared/agent'
 import type { FileDiff, LoggedEvent } from '../shared/event-log'
+import type { QueuedPrompt } from '../shared/prompt-queue'
 
 export interface ToolCall {
   id: string
@@ -24,6 +25,8 @@ export type ChatItem =
   | { kind: 'tools'; id: string; calls: ToolCall[] }
   | { kind: 'diff'; id: string; source: 'git' | 'tools'; files: FileDiff[] }
   | { kind: 'error'; id: string; text: string }
+  /** Where the user stopped a turn. */
+  | { kind: 'interrupted'; id: string }
 
 export interface PanelState {
   id: string
@@ -39,10 +42,29 @@ export interface PanelState {
   /** Permission cards waiting for an answer, oldest first. */
   permissions: PermissionRequest[]
   working: boolean
+  /** Stop was pressed; the turn is winding down. */
+  interrupting: boolean
+  /** Prompts sent during a turn, waiting to go out in order. */
+  queue: readonly QueuedPrompt[]
+  /** The last turn failed, so pending prompts wait until a turn succeeds. */
+  queueHeld: boolean
 }
 
 export function newPanel(id: string, agent: AgentId): PanelState {
-  return { id, agent, sessionId: null, capabilities: null, models: [], commands: [], items: [], permissions: [], working: false }
+  return {
+    id,
+    agent,
+    sessionId: null,
+    capabilities: null,
+    models: [],
+    commands: [],
+    items: [],
+    permissions: [],
+    working: false,
+    interrupting: false,
+    queue: [],
+    queueHeld: false,
+  }
 }
 
 /** Folds one Event Log entry (AgentEvent or user prompt) into an Agent Panel's chat. */
@@ -115,7 +137,8 @@ export function applyAgentEvent(panel: PanelState, event: AgentEvent): PanelStat
       if (event.outcome === 'error') {
         items.push({ kind: 'error', id: `error-${items.length}`, text: event.error ?? 'The turn failed.' })
       }
-      return { ...panel, items, permissions: [], working: false }
+      if (event.outcome === 'interrupted') items.push({ kind: 'interrupted', id: `interrupted-${items.length}` })
+      return { ...panel, items, permissions: [], working: false, interrupting: false, queueHeld: event.outcome === 'error' }
     }
   }
 }

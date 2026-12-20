@@ -84,6 +84,10 @@ interface PanelEntry {
   nextPrompt: number
   diffTracker: TurnDiffTracker
   nextTurn: number
+  /** Resolves once the last ended turn's diff is taken, so the next turn doesn't start mid-diff. */
+  settled: Promise<void>
+  /** The turn being started; an interrupt waits for it, or the adapter would see no open turn. */
+  starting: Promise<void>
 }
 
 function serve(port: MessagePortMain): void {
@@ -120,11 +124,18 @@ function serve(port: MessagePortMain): void {
       send({ type: 'agent-event', panelId, event })
       if (event.type === 'turn-ended') {
         const turnId = `turn-${panel.nextTurn++}`
-        const result = await panel.diffTracker.endTurn(turnId)
-        if (result) {
-          const diff = { type: 'turn-diff' as const, id: `diff-${turnId}`, source: result.source, files: result.files }
-          record(panel, diff)
-          send({ type: 'turn-diff', panelId, diff })
+        let settle = () => {}
+        panel.settled = new Promise((resolve) => (settle = resolve))
+        try {
+          const result = await panel.diffTracker.endTurn(turnId)
+          if (result) {
+            const diff = { type: 'turn-diff' as const, id: `diff-${turnId}`, source: result.source, files: result.files }
+            record(panel, diff)
+            send({ type: 'turn-diff', panelId, diff })
+          }
+        } finally {
+          settle()
+          send({ type: 'turn-settled', panelId })
         }
       }
     }
@@ -150,6 +161,8 @@ function serve(port: MessagePortMain): void {
           nextPrompt: 0,
           diffTracker: createTurnDiffTracker(message.cwd, message.panelId),
           nextTurn: 1,
+          settled: Promise.resolve(),
+          starting: Promise.resolve(),
         }
         panels.set(message.panelId, panel)
         void forward(message.panelId, panel)
@@ -220,9 +233,20 @@ function serve(port: MessagePortMain): void {
       case 'start-turn': {
         const panel = panels.get(message.panelId)
         if (!panel) return
-        await panel.diffTracker.beginTurn()
-        record(panel, { type: 'user-prompt', id: `user-${panel.nextPrompt++}`, text: message.prompt })
-        await panel.adapter.startTurn(message.prompt)
+        panel.starting = (async () => {
+          await panel.settled
+          await panel.diffTracker.beginTurn()
+          record(panel, { type: 'user-prompt', id: `user-${panel.nextPrompt++}`, text: message.prompt })
+          await panel.adapter.startTurn(message.prompt)
+        })()
+        await panel.starting
+        return
+      }
+      case 'interrupt-turn': {
+        const panel = panels.get(message.panelId)
+        if (!panel) return
+        await panel.starting.catch(() => {})
+        panel.adapter.interruptTurn()
         return
       }
       case 'respond-permission':
