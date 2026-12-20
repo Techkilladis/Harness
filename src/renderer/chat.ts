@@ -1,8 +1,26 @@
-import type { AgentEvent, AgentId } from '../shared/agent'
+import type { AgentEvent, AgentId, ToolKind } from '../shared/agent'
+
+export interface ToolCall {
+  id: string
+  toolName: string
+  kind: ToolKind
+  detail: string
+  status: 'running' | 'done' | 'failed'
+  output?: string
+}
+
+export interface PermissionRequest {
+  requestId: string
+  toolName: string
+  detail: string
+  title?: string
+}
 
 export type ChatItem =
   | { kind: 'user'; id: string; text: string }
   | { kind: 'assistant'; id: string; text: string; streaming: boolean }
+  /** Consecutive tool calls, shown as one collapsed group. */
+  | { kind: 'tools'; id: string; calls: ToolCall[] }
   | { kind: 'error'; id: string; text: string }
 
 export interface PanelState {
@@ -10,11 +28,13 @@ export interface PanelState {
   agent: AgentId
   sessionId: string | null
   items: ChatItem[]
+  /** Permission cards waiting for an answer, oldest first. */
+  permissions: PermissionRequest[]
   working: boolean
 }
 
 export function newPanel(id: string, agent: AgentId): PanelState {
-  return { id, agent, sessionId: null, items: [], working: false }
+  return { id, agent, sessionId: null, items: [], permissions: [], working: false }
 }
 
 /** Folds one AgentEvent into an Agent Panel's chat. */
@@ -36,12 +56,42 @@ export function applyAgentEvent(panel: PanelState, event: AgentEvent): PanelStat
       const items = panel.items.with(index, { ...current, text, streaming })
       return { ...panel, items }
     }
+    case 'tool-call-started': {
+      const { toolCallId: id, toolName, kind, detail } = event
+      const call: ToolCall = { id, toolName, kind, detail, status: 'running' }
+      const last = panel.items.at(-1)
+      if (last?.kind === 'tools') {
+        return { ...panel, items: panel.items.with(-1, { ...last, calls: [...last.calls, call] }) }
+      }
+      return { ...panel, items: [...panel.items, { kind: 'tools', id: `tools-${call.id}`, calls: [call] }] }
+    }
+    case 'tool-call-completed': {
+      const items = panel.items.map((item) =>
+        item.kind !== 'tools' || !item.calls.some((call) => call.id === event.toolCallId)
+          ? item
+          : {
+              ...item,
+              calls: item.calls.map((call) =>
+                call.id === event.toolCallId
+                  ? { ...call, status: event.isError ? ('failed' as const) : ('done' as const), output: event.output }
+                  : call,
+              ),
+            },
+      )
+      return { ...panel, items }
+    }
+    case 'permission-requested': {
+      const { requestId, toolName, detail, title } = event
+      return { ...panel, permissions: [...panel.permissions, { requestId, toolName, detail, ...(title ? { title } : {}) }] }
+    }
+    case 'permission-resolved':
+      return { ...panel, permissions: panel.permissions.filter((p) => p.requestId !== event.requestId) }
     case 'turn-ended': {
       const items = panel.items.map((item) => (item.kind === 'assistant' ? { ...item, streaming: false } : item))
       if (event.outcome === 'error') {
         items.push({ kind: 'error', id: `error-${items.length}`, text: event.error ?? 'The turn failed.' })
       }
-      return { ...panel, items, working: false }
+      return { ...panel, items, permissions: [], working: false }
     }
   }
 }

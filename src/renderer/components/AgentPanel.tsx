@@ -3,17 +3,20 @@ import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import type { PanelState } from '../chat'
 import { useHarness } from '../store'
+import { PermissionCard } from './PermissionCard'
+import { ToolGroup } from './ToolGroup'
 
 const AGENT_NAMES = { claude: 'Claude' } as const
 
 export function AgentPanel({ panel }: { panel: PanelState }) {
   const sendPrompt = useHarness((s) => s.sendPrompt)
+  const respondToPermission = useHarness((s) => s.respondToPermission)
   const [draft, setDraft] = useState('')
   const messagesEnd = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     messagesEnd.current?.scrollIntoView({ block: 'end' })
-  }, [panel.items])
+  }, [panel.items, panel.permissions])
 
   function send() {
     const prompt = draft.trim()
@@ -54,6 +57,8 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
                   <Markdown remarkPlugins={[remarkGfm]}>{item.text}</Markdown>
                 </div>
               )
+            case 'tools':
+              return <ToolGroup key={item.id} calls={item.calls} />
             case 'error':
               return (
                 <div key={item.id} className="message error" role="alert">
@@ -62,7 +67,15 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
               )
           }
         })}
-        {panel.working && <div className="working">Working…</div>}
+        {panel.permissions.map((request) => (
+          <PermissionCard
+            key={request.requestId}
+            agentName={AGENT_NAMES[panel.agent]}
+            request={request}
+            onAnswer={(decision) => respondToPermission(panel.id, request.requestId, decision)}
+          />
+        ))}
+        {panel.working && panel.permissions.length === 0 && <div className="working">Working…</div>}
         <div ref={messagesEnd} />
       </div>
 

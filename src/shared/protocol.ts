@@ -1,10 +1,11 @@
 // The typed contract on the MessagePort between a renderer and the Agent host (ADR 0002),
 // plus the small API the preload exposes to the renderer. Main only brokers the port.
-import type { AgentEvent, AgentId } from './agent'
+import type { AgentEvent, AgentId, PermissionDecision } from './agent'
 
 export type RendererToHost =
   | { type: 'open-panel'; panelId: string; agent: AgentId; cwd: string }
   | { type: 'start-turn'; panelId: string; prompt: string }
+  | { type: 'respond-permission'; panelId: string; requestId: string; decision: PermissionDecision }
   | { type: 'close-panel'; panelId: string }
 
 export type HostToRenderer = { type: 'agent-event'; panelId: string; event: AgentEvent }

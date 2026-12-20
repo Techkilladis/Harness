@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import type { PermissionDecision } from '../shared/agent'
 import { onHostMessage, sendToHost } from './agent-port'
 import { applyAgentEvent, newPanel, type PanelState } from './chat'
 
@@ -7,6 +8,7 @@ interface HarnessState {
   panels: PanelState[]
   openProject(folder: string): void
   sendPrompt(panelId: string, prompt: string): void
+  respondToPermission(panelId: string, requestId: string, decision: PermissionDecision): void
 }
 
 let nextPanel = 1
@@ -32,6 +34,10 @@ export const useHarness = create<HarnessState>((set, get) => ({
       ),
     }))
     sendToHost({ type: 'start-turn', panelId, prompt })
+  },
+
+  respondToPermission(panelId, requestId, decision) {
+    sendToHost({ type: 'respond-permission', panelId, requestId, decision })
   },
 }))
 

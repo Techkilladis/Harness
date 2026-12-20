@@ -1,12 +1,7 @@
-import { _electron as electron, expect, test } from '@playwright/test'
-import { mkdtempSync } from 'node:fs'
+import { expect, test } from '@playwright/test'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
-
-// The Agent host replays a recorded Claude transcript, so this runs without claude.exe or a sign-in.
-const transcript = resolve('test/fixtures/claude/two-turn-text.jsonl')
+import { openProject, sendPrompt } from './harness'
 
 let targetApp: Server
 let targetUrl: string
@@ -23,31 +18,19 @@ test.beforeAll(async () => {
 test.afterAll(() => targetApp.close())
 
 test('open a folder, stream a Claude reply, load a URL on the Stage', async () => {
-  const project = mkdtempSync(join(tmpdir(), 'harness-e2e-'))
-  const app = await electron.launch({
-    args: ['.'],
-    env: { ...process.env, HARNESS_CLAUDE_TRANSCRIPT: transcript },
-  })
-  await app.evaluate(({ dialog }, folder) => {
-    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [folder] })
-  }, project)
-
-  const window = await app.firstWindow()
-  await window.getByRole('button', { name: 'Open folder…' }).click()
-
-  const panel = window.getByRole('region', { name: 'Claude Agent Panel' })
+  // Replays a recorded Claude transcript, so this runs without claude.exe or a sign-in.
+  const { harness, window, panel } = await openProject('test/fixtures/claude/two-turn-text.jsonl')
   await expect(panel).toBeVisible()
 
-  await panel.getByRole('textbox', { name: 'Prompt' }).fill('Say hello')
-  await panel.getByRole('textbox', { name: 'Prompt' }).press('Enter')
+  await sendPrompt(panel, 'Say hello')
   await expect(panel.getByText('Say hello')).toBeVisible()
   await expect(panel.getByText('Hello from Harness, streaming works.')).toBeVisible()
 
   await window.getByRole('textbox', { name: 'Stage URL' }).fill(targetUrl)
   await window.getByRole('textbox', { name: 'Stage URL' }).press('Enter')
   await expect
-    .poll(() => app.evaluate(({ webContents }) => webContents.getAllWebContents().map((contents) => contents.getTitle())))
+    .poll(() => harness.evaluate(({ webContents }) => webContents.getAllWebContents().map((contents) => contents.getTitle())))
     .toContain('Fixture Target App')
 
-  await app.close()
+  await harness.close()
 })

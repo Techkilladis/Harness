@@ -1,8 +1,18 @@
 // The AgentAdapter contract (ADR 0002): one native adapter per Agent, normalizing each CLI's
 // protocol into AgentEvents. One adapter instance drives one Session.
-// P1.1 covers streaming text; later slices add tool calls, permissions, Subagents, models and Sessions.
+// So far: streaming text (P1.1), tool calls and permissions (P1.2). Later slices add Subagents,
+// models, effort, permission modes and Sessions.
 
 export type AgentId = 'claude'
+
+/** The user's answer to a permission card. */
+export type PermissionDecision = 'approve' | 'approve-session' | 'deny'
+
+/** How a permission request closed: answered, or cancelled because the turn stopped first. */
+export type PermissionOutcome = PermissionDecision | 'cancelled'
+
+/** What a tool call does, so the Agent Panel can summarize a group ("Explored 3 files"). */
+export type ToolKind = 'read' | 'edit' | 'run' | 'other'
 
 export type AgentEvent =
   /** The CLI reported its Session id (Claude: system/init). */
@@ -12,11 +22,41 @@ export type AgentEvent =
   | { type: 'message-delta'; messageId: string; text: string }
   /** The full text of an assistant message, once it is complete. */
   | { type: 'message-completed'; messageId: string; text: string }
+  | {
+      type: 'tool-call-started'
+      toolCallId: string
+      toolName: string
+      kind: ToolKind
+      /** The one argument worth showing: a project-relative path, a command, a pattern or a URL. */
+      detail: string
+      input: Record<string, unknown>
+    }
+  | { type: 'tool-call-completed'; toolCallId: string; output: string; isError: boolean }
+  /**
+   * The Agent waits for an answer through `respondToPermission(requestId, …)`. `toolCallId` links the
+   * card to its tool call; Claude uses the same value for both.
+   */
+  | {
+      type: 'permission-requested'
+      requestId: string
+      toolCallId: string
+      toolName: string
+      detail: string
+      input: Record<string, unknown>
+      /** The CLI's own wording for the prompt, when it gives one ("Claude wants to read foo.txt"). */
+      title?: string
+    }
+  | { type: 'permission-resolved'; requestId: string; decision: PermissionOutcome }
   | { type: 'turn-ended'; outcome: 'success' | 'error'; error?: string }
 
 export interface AgentAdapter {
   startSession(options: { cwd: string }): Promise<void>
   startTurn(prompt: string): Promise<void>
+  /**
+   * Answers an open permission request. "approve-session" stops asking again in this Session: for that
+   * tool, or for a shell tool, that exact command.
+   */
+  respondToPermission(requestId: string, decision: PermissionDecision): void
   /** Every event of the Session, in order, across CLI restarts. Ends when the adapter is closed. */
   readonly events: AsyncIterable<AgentEvent>
   close(): void

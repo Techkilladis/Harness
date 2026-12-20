@@ -8,6 +8,8 @@
   --fg: #0a0a0a;
   --fg-2: #666;
   --fg-3: #a3a3a3;
+  --add: #1a7f37;
+  --on-add: #fff;
   --del: #cf222e;
   --claude: #d97757;
   color-scheme: light dark;
@@ -23,6 +25,7 @@
     --fg: #ededed;
     --fg-2: #a1a1a1;
     --fg-3: #666;
+    --add: #3fb950;
     --del: #f85149;
   }
 }
@@ -307,4 +310,147 @@ input {
   background: var(--surface);
   color: var(--fg-3);
   text-align: center;
+}
+
+/* Tool calls: one collapsed line per group, rows on a thin rail. */
+.tool-group > summary,
+.tool-call > summary {
+  cursor: pointer;
+  list-style: none;
+}
+
+.tool-group > summary::-webkit-details-marker,
+.tool-call > summary::-webkit-details-marker {
+  display: none;
+}
+
+.tool-group > summary {
+  color: var(--fg-2);
+}
+
+.tool-group > summary::after {
+  content: ' ⌄';
+  color: var(--fg-3);
+}
+
+.tool-group[open] > summary::after {
+  content: ' ⌃';
+}
+
+.tool-running {
+  color: var(--fg-3);
+}
+
+.tool-rail {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 8px 0 0 4px;
+  padding-left: 12px;
+  border-left: 1px solid var(--border);
+}
+
+.tool-name {
+  font-weight: 600;
+}
+
+.tool-call code {
+  font-family: ui-monospace, 'Cascadia Mono', monospace;
+  font-size: 12.5px;
+  color: var(--fg-2);
+}
+
+.tool-failed {
+  color: var(--del);
+}
+
+.tool-output {
+  max-height: 240px;
+  overflow: auto;
+  margin: 6px 0 0;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--bg);
+  font-family: ui-monospace, 'Cascadia Mono', monospace;
+  font-size: 12px;
+  white-space: pre-wrap;
+}
+
+/* Permission card: inverted, with a soft pulsing ring while it waits. */
+.permission-card {
+  padding: 16px 18px;
+  border-radius: 18px;
+  background: var(--fg);
+  color: var(--bg);
+  animation: attention 2.2s ease-in-out infinite;
+}
+
+@keyframes attention {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgb(128 128 128 / 0.45);
+  }
+  50% {
+    box-shadow: 0 0 0 6px rgb(128 128 128 / 0);
+  }
+}
+
+.permission-label {
+  margin: 0;
+  font-size: 12.5px;
+  opacity: 0.7;
+}
+
+.permission-question {
+  margin: 4px 0 10px;
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 24px;
+}
+
+.permission-argument {
+  margin: 0 0 14px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: rgb(128 128 128 / 0.18);
+  font-family: ui-monospace, 'Cascadia Mono', monospace;
+  font-size: 12.5px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.permission-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.pill.approve {
+  background: var(--add);
+  color: var(--on-add);
+}
+
+.pill.deny {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--del);
+  color: var(--del);
+}
+
+.quiet {
+  border: 0;
+  background: none;
+  color: inherit;
+  opacity: 0.7;
+  cursor: pointer;
+}
+
+.quiet:hover {
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .permission-card {
+    animation: none;
+  }
 }

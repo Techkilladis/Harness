@@ -35,6 +35,9 @@ function serve(port: MessagePortMain): void {
       case 'start-turn':
         await panels.get(message.panelId)?.startTurn(message.prompt)
         return
+      case 'respond-permission':
+        panels.get(message.panelId)?.respondToPermission(message.requestId, message.decision)
+        return
       case 'close-panel':
         panels.get(message.panelId)?.close()
         panels.delete(message.panelId)

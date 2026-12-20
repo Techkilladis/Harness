@@ -1,35 +1,73 @@
 import { readFileSync } from 'node:fs'
-import type { SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
+import type { PermissionResult, PermissionUpdate, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
 import type { ClaudeQuery } from './claude-adapter'
 
+/** A permission prompt the recorder answered, in the order the CLI asked it. */
+export interface CanUseToolRecord {
+  type: 'harness:can_use_tool'
+  tool_name: string
+  input: Record<string, unknown>
+  tool_use_id: string
+  suggestions?: PermissionUpdate[]
+  title?: string
+  description?: string
+  answer: PermissionResult
+}
+
+export type TranscriptLine = SDKMessage | CanUseToolRecord
+
 /** Reads a transcript recorded by scripts/record-claude-transcript.mjs. */
-export function loadTranscript(path: string): SDKMessage[] {
+export function loadTranscript(path: string): TranscriptLine[] {
   return readFileSync(path, 'utf8')
     .split('\n')
     .filter((line) => line.trim() !== '')
-    .map((line) => JSON.parse(line) as SDKMessage)
+    .map((line) => JSON.parse(line) as TranscriptLine)
 }
 
 /**
  * A stand-in for the Agent SDK's query() that replays a recorded transcript: each prompt it
  * receives answers with the next recorded turn (everything up to and including a `result`).
+ * Recorded permission prompts go through `options.canUseTool`; an answer that differs from the
+ * recording throws, because the rest of the transcript would no longer match.
  */
-export function replayTranscript(transcript: SDKMessage[]): ClaudeQuery {
-  const turns: SDKMessage[][] = [[]]
-  for (const message of transcript) {
-    turns.at(-1)!.push(message)
-    if (message.type === 'result') turns.push([])
+export function replayTranscript(transcript: TranscriptLine[]): ClaudeQuery {
+  const turns: TranscriptLine[][] = [[]]
+  for (const line of transcript) {
+    turns.at(-1)!.push(line)
+    if (line.type === 'result') turns.push([])
   }
 
-  return ({ prompt }) => {
+  return ({ prompt, options }) => {
     let closed = false
+    const abort = new AbortController()
     async function* replay(): AsyncGenerator<SDKMessage> {
       let turn = 0
       for await (const _message of prompt as AsyncIterable<SDKUserMessage>) {
-        if (closed) return
-        for (const message of turns[turn++] ?? []) yield message
+        for (const line of turns[turn++] ?? []) {
+          if (closed) return
+          if (line.type !== 'harness:can_use_tool') {
+            yield line
+            continue
+          }
+          if (!options.canUseTool) throw new Error('Transcript asks for permission but no canUseTool was given')
+          const answer = await options.canUseTool(line.tool_name, line.input, {
+            signal: abort.signal,
+            requestId: `replay-${line.tool_use_id}`,
+            toolUseID: line.tool_use_id,
+            ...(line.suggestions ? { suggestions: line.suggestions } : {}),
+            ...(line.title ? { title: line.title } : {}),
+          })
+          if (answer?.behavior !== line.answer.behavior) {
+            throw new Error(`Replay expected ${line.tool_name} to be answered "${line.answer.behavior}", got "${answer?.behavior}"`)
+          }
+        }
       }
     }
-    return Object.assign(replay(), { close: () => void (closed = true) })
+    return Object.assign(replay(), {
+      close: () => {
+        closed = true
+        abort.abort()
+      },
+    })
   }
 }

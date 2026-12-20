@@ -61,7 +61,7 @@ Lucide, 16px, 1.5 stroke, round caps and joins, `currentColor`.
 - **Tool calls:** grouped and collapsed by default ("Explored 3 files · 0.4s ⌄"); expanded, they list on a thin left rail with icon, verb, mono argument and meta; each row expands to a mono output block.
 - **Edit / diff:** a card with a header (pencil, mono path, `+n −n`), expanding to a unified diff on `bg` with tinted add/delete lines.
 - **Plan:** a card with check circles; done items struck through in `fg-3`.
-- **Permission card:** inverted (`fg` on `bg`), radius 18, pulsing ring. Small label, the question in 17/600, the command in a mono block, then a green **Approve** pill, an outlined red **Deny**, and a quiet "Always allow".
+- **Permission card:** inverted (`fg` on `bg`), radius 18, pulsing ring. Small label, the question in 17/600, the command in a mono block, then a green **Approve** pill, an outlined red **Deny**, and a quiet "Approve for this session".
 - **Turn summary:** a centred pill: "2 files changed +7 −4 [Review diff]".
 - **Tray card:** Sonner-style, radius 16, shadowed, stacked with scale 0.94 / 0.88 and fanned on hover. Identity dot, Agent · Session, status, one line of detail; Approve/Deny pills when it needs approval.
 

@@ -1,6 +1,7 @@
-import type { Options, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
-import type { AgentAdapter, AgentEvent } from '../../shared/agent'
+import type { CanUseTool, Options, PermissionResult, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
+import type { AgentAdapter, AgentEvent, PermissionOutcome } from '../../shared/agent'
 import { EventQueue } from '../event-queue'
+import { describeClaudeTool, sessionApprovalKey } from './tool-display'
 
 /** One running claude.exe process: its messages, and a way to stop it. */
 export type ClaudeSession = AsyncIterable<SDKMessage> & { close(): void }
@@ -15,10 +16,22 @@ export interface ClaudeAdapterDeps {
 }
 
 const NOT_SIGNED_IN = 'Claude Code is not signed in. Run `claude auth login` in a terminal, then send your prompt again.'
+const DENIED = 'The user denied this tool call.'
+const CANCELLED = 'The turn stopped before the user answered this permission request.'
+
+/** A tool_result block's content: a string, or text (and other) blocks. */
+function toolResultText(content: unknown): string {
+  if (typeof content === 'string') return content
+  if (!Array.isArray(content)) return ''
+  return content
+    .flatMap((block: { type?: string; text?: string }) => (block.type === 'text' && block.text ? [block.text] : []))
+    .join('\n')
+}
 
 /**
- * Drives one Claude Code Session over the Agent SDK's streaming-input mode. If claude.exe exits,
- * the next turn starts it again, resuming the same Session.
+ * Drives one Claude Code Session over the Agent SDK's streaming-input mode, in Ask mode: every tool
+ * call that needs permission becomes a permission-requested event. If claude.exe exits, the next turn
+ * starts it again, resuming the same Session.
  */
 export function createClaudeAdapter({ query, claudePath }: ClaudeAdapterDeps): AgentAdapter {
   const events = new EventQueue<AgentEvent>()
@@ -29,6 +42,10 @@ export function createClaudeAdapter({ query, claudePath }: ClaudeAdapterDeps): A
   let turnOpen = false
   let authFailed = false
   let streamingMessageId = ''
+  /** Open permission requests, by request id; settling one reports permission-resolved straight away. */
+  const waiting = new Map<string, (outcome: PermissionOutcome) => void>()
+  /** What the user approved for the rest of this Session (see sessionApprovalKey). */
+  const approvedForSession = new Set<string>()
 
   function endTurn(event: Extract<AgentEvent, { type: 'turn-ended' }>): void {
     if (!turnOpen) return
@@ -37,8 +54,47 @@ export function createClaudeAdapter({ query, claudePath }: ClaudeAdapterDeps): A
     events.push(event)
   }
 
+  const canUseTool: CanUseTool = async (toolName, input, { signal, suggestions, toolUseID, title }) => {
+    const approvalKey = sessionApprovalKey(toolName, input)
+    if (approvedForSession.has(approvalKey)) return { behavior: 'allow', updatedInput: input }
+
+    const requestId = toolUseID
+    events.push({
+      type: 'permission-requested',
+      requestId,
+      toolCallId: toolUseID,
+      toolName,
+      detail: describeClaudeTool(toolName, input, cwd).detail,
+      input,
+      ...(title ? { title } : {}),
+    })
+    const decision = await new Promise<PermissionOutcome>((resolve) => {
+      const settle = (answer: PermissionOutcome) => {
+        if (!waiting.delete(requestId)) return
+        events.push({ type: 'permission-resolved', requestId, decision: answer })
+        resolve(answer)
+      }
+      waiting.set(requestId, settle)
+      signal.addEventListener('abort', () => settle('cancelled'), { once: true })
+    })
+
+    switch (decision) {
+      case 'approve':
+        return { behavior: 'allow', updatedInput: input }
+      case 'approve-session': {
+        approvedForSession.add(approvalKey)
+        const updatedPermissions = (suggestions ?? []).map((update) => ({ ...update, destination: 'session' as const }))
+        return { behavior: 'allow', updatedInput: input, updatedPermissions } satisfies PermissionResult
+      }
+      case 'deny':
+        return { behavior: 'deny', message: DENIED }
+      case 'cancelled':
+        return { behavior: 'deny', message: CANCELLED }
+    }
+  }
+
   function translate(message: SDKMessage): void {
-    // Subagent traffic (parent_tool_use_id set) belongs to later slices.
+    // Subagent traffic (parent_tool_use_id set) belongs to P1.15.
     if ('parent_tool_use_id' in message && message.parent_tool_use_id !== null) return
 
     switch (message.type) {
@@ -61,8 +117,34 @@ export function createClaudeAdapter({ query, claudePath }: ClaudeAdapterDeps): A
           authFailed = true
           return
         }
-        const text = message.message.content.flatMap((block) => (block.type === 'text' ? [block.text] : [])).join('')
+        const content = message.message.content
+        const text = content.flatMap((block) => (block.type === 'text' ? [block.text] : [])).join('')
         if (text !== '') events.push({ type: 'message-completed', messageId: message.message.id, text })
+        for (const block of content) {
+          if (block.type !== 'tool_use') continue
+          const input = (block.input ?? {}) as Record<string, unknown>
+          events.push({
+            type: 'tool-call-started',
+            toolCallId: block.id,
+            toolName: block.name,
+            ...describeClaudeTool(block.name, input, cwd),
+            input,
+          })
+        }
+        return
+      }
+      case 'user': {
+        const content = message.message.content
+        if (!Array.isArray(content)) return
+        for (const block of content) {
+          if (block.type !== 'tool_result') continue
+          events.push({
+            type: 'tool-call-completed',
+            toolCallId: block.tool_use_id,
+            output: toolResultText(block.content),
+            isError: block.is_error === true,
+          })
+        }
         return
       }
       case 'result':
@@ -78,13 +160,19 @@ export function createClaudeAdapter({ query, claudePath }: ClaudeAdapterDeps): A
     }
   }
 
+  function cancelOpenRequests(): void {
+    for (const settle of [...waiting.values()]) settle('cancelled')
+  }
+
   async function pump(running: ClaudeSession): Promise<void> {
+    let stopped = 'Claude Code stopped before finishing the turn.'
     try {
       for await (const message of running) translate(message)
-      endTurn({ type: 'turn-ended', outcome: 'error', error: 'Claude Code stopped before finishing the turn.' })
     } catch (error) {
-      endTurn({ type: 'turn-ended', outcome: 'error', error: error instanceof Error ? error.message : String(error) })
+      stopped = error instanceof Error ? error.message : String(error)
     } finally {
+      cancelOpenRequests()
+      endTurn({ type: 'turn-ended', outcome: 'error', error: stopped })
       if (session === running) session = null
     }
   }
@@ -97,6 +185,9 @@ export function createClaudeAdapter({ query, claudePath }: ClaudeAdapterDeps): A
         cwd,
         pathToClaudeCodeExecutable: claudePath,
         includePartialMessages: true,
+        // Ask mode; the other permission modes arrive in P1.9.
+        permissionMode: 'default',
+        canUseTool,
         ...(sessionId ? { resume: sessionId } : {}),
       },
     })
@@ -116,7 +207,11 @@ export function createClaudeAdapter({ query, claudePath }: ClaudeAdapterDeps): A
       events.push({ type: 'turn-started' })
       prompts.push({ type: 'user', message: { role: 'user', content: prompt }, parent_tool_use_id: null })
     },
+    respondToPermission(requestId, decision) {
+      waiting.get(requestId)?.(decision)
+    },
     close() {
+      cancelOpenRequests()
       prompts.close()
       session?.close()
       session = null
