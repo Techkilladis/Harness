@@ -80,4 +80,42 @@ describe('project store', () => {
     })
     expect(await reopened.loadAgentSettings('C:\\work\\other')).toEqual({})
   })
+
+  it('stores Dock layout per project folder, across store instances', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'harness-store-'))
+    const store = createProjectStore(root)
+    expect(await store.loadDockLayout('C:\\work\\app')).toBeNull()
+
+    await store.saveDockLayout('C:\\work\\app', {
+      side: 'right',
+      width: 520,
+      hidden: false,
+      splitRatio: 0.4,
+      areas: [
+        { id: 'area-1', panelIds: ['p1'], activePanelId: 'p1' },
+        { id: 'area-2', panelIds: ['p2'], activePanelId: 'p2' },
+      ],
+      panels: [
+        { id: 'p1', agent: 'claude', sessionId: 's1' },
+        { id: 'p2', agent: 'codex', sessionId: 's2' },
+      ],
+    })
+
+    const reopened = createProjectStore(root)
+    expect(await reopened.loadDockLayout('c:/Work/App/')).toEqual({
+      side: 'right',
+      width: 520,
+      hidden: false,
+      splitRatio: 0.4,
+      areas: [
+        { id: 'area-1', panelIds: ['p1'], activePanelId: 'p1' },
+        { id: 'area-2', panelIds: ['p2'], activePanelId: 'p2' },
+      ],
+      panels: [
+        { id: 'p1', agent: 'claude', sessionId: 's1' },
+        { id: 'p2', agent: 'codex', sessionId: 's2' },
+      ],
+    })
+    expect(await reopened.loadDockLayout('C:\\work\\other')).toBeNull()
+  })
 })

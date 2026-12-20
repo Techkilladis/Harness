@@ -5,8 +5,8 @@ import { openProject, sendPrompt } from './harness'
 const fixture = (name: string) => `test/fixtures/antigravity/${name}.jsonl`
 
 test('an Antigravity reply streams into its Agent Panel', async () => {
-  const { harness, panel } = await openProject(fixture('two-turn-text'), 'Antigravity')
-  await expect(panel.getByRole('tab', { name: 'Antigravity' })).toBeVisible()
+  const { harness, window, panel } = await openProject(fixture('two-turn-text'), 'Antigravity')
+  await expect(window.getByRole('tab', { name: /Antigravity/ })).toBeVisible()
 
   await sendPrompt(panel, 'Say hello')
   await expect(panel.locator('.message.assistant[data-streaming="false"]')).toHaveText(

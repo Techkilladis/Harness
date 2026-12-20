@@ -5,8 +5,8 @@ import { openProject, sendPrompt } from './harness'
 const fixture = (name: string) => `test/fixtures/codex/${name}.jsonl`
 
 test('a Codex reply streams into its Agent Panel', async () => {
-  const { harness, panel } = await openProject(fixture('two-turn-text'), 'Codex')
-  await expect(panel.getByRole('tab', { name: 'Codex' })).toBeVisible()
+  const { harness, window, panel } = await openProject(fixture('two-turn-text'), 'Codex')
+  await expect(window.getByRole('tab', { name: /Codex/ })).toBeVisible()
 
   await sendPrompt(panel, 'Say hello')
   await expect(panel.locator('.message.assistant[data-streaming="false"]')).toHaveText('Hello from Harness, streaming works.')

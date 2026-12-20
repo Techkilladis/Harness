@@ -1,5 +1,19 @@
 import { create } from 'zustand'
 import type { AgentEvent, AgentId, AgentSettings, ModelOption, PermissionDecision, PermissionMode, SessionSummary } from '../shared/agent'
+import {
+  addPanelToLayout,
+  clampDockWidth,
+  clampSplitRatio,
+  createDefaultDockLayout,
+  createEmptyDockLayout,
+  movePanelToArea,
+  removePanelFromLayout,
+  replacePanelInLayout,
+  setActivePanel,
+  updatePanelSession,
+  type DockLayout,
+  type DockSide,
+} from '../shared/dock-layout'
 import { findLocalUrls, markAllSeen, recordDetectedUrl, selectStageUrl, shouldAutoSwitch, type StageUrls } from '../shared/stage-urls'
 import { onHostMessage, sendToHost } from './agent-port'
 import { applyAgentEvent, applyLoggedEvent, newPanel, type PanelState } from './chat'
@@ -13,6 +27,7 @@ interface HarnessState {
   project: string | null
   recentProjects: string[]
   panels: PanelState[]
+  dock: DockLayout
   focusedPanelId: string | null
   closedSession: ClosedSession | null
   /** Custom Harness display names for Sessions in the current project, keyed by sessionId. */
@@ -29,8 +44,17 @@ interface HarnessState {
   serving: Record<string, boolean>
   loadRecentProjects(): Promise<void>
   openProject(folder: string, agent: AgentId): void
+  addPanel(agent: AgentId, areaId?: string): void
   focusPanel(panelId: string): void
   closePanel(panelId: string): void
+  setDockSide(side: DockSide): void
+  toggleDockSide(): void
+  setDockWidth(width: number): void
+  setDockHidden(hidden: boolean): void
+  toggleDockHidden(): void
+  setSplitRatio(ratio: number): void
+  selectTab(areaId: string, panelId: string): void
+  movePanel(panelId: string, targetAreaId: string | 'new-bottom'): void
   reopenSession(): void
   newSession(panelId: string): void
   /** Resumes a Session in `panelId`, or focuses its panel if it is already open. */
@@ -60,11 +84,21 @@ let nextListRequest = 1
 const pendingListRequests = new Map<string, AgentId>()
 /** The project whose remembered Stage URLs have been read back; nothing is saved before then. */
 let restoredProject: string | null = null
+/** The project whose saved Dock layout has been read back; nothing is saved before then. */
+let restoredLayoutProject: string | null = null
+
+function syncNextPanelId(panelIds: string[]): void {
+  for (const id of panelIds) {
+    const match = /^panel-(\d+)$/.exec(id)
+    if (match) nextPanel = Math.max(nextPanel, Number(match[1]) + 1)
+  }
+}
 
 export const useHarness = create<HarnessState>((set, get) => ({
   project: null,
   recentProjects: [],
   panels: [],
+  dock: createEmptyDockLayout(),
   focusedPanelId: null,
   closedSession: null,
   sessionNames: {},
@@ -83,12 +117,13 @@ export const useHarness = create<HarnessState>((set, get) => ({
 
   openProject(folder, agent) {
     for (const panel of get().panels) sendToHost({ type: 'close-panel', panelId: panel.id })
-    // One Agent Panel per project until P1.10 brings several.
-    const panel = newPanel(`panel-${nextPanel++}`, agent)
+    restoredProject = null
+    restoredLayoutProject = null
     set({
       project: folder,
-      panels: [panel],
-      focusedPanelId: panel.id,
+      panels: [],
+      dock: createEmptyDockLayout(),
+      focusedPanelId: null,
       closedSession: null,
       sessionNames: {},
       sessions: { claude: [], codex: [], antigravity: [] },
@@ -101,16 +136,35 @@ export const useHarness = create<HarnessState>((set, get) => ({
     void window.harness.project.loadSessionNames(folder).then((sessionNames) => {
       if (get().project === folder) set({ sessionNames })
     })
-    void window.harness.project.loadAgentSettings(folder).then((loaded) => {
+    void Promise.all([
+      window.harness.project.loadAgentSettings(folder),
+      window.harness.project.loadDockLayout(folder),
+    ]).then(([loaded, savedLayout]) => {
       if (get().project !== folder) return
       const merged: Record<AgentId, AgentSettings> = {
         claude: { ...DEFAULT_AGENT_SETTINGS.claude, ...loaded.claude },
         codex: { ...DEFAULT_AGENT_SETTINGS.codex, ...loaded.codex },
         antigravity: { ...DEFAULT_AGENT_SETTINGS.antigravity, ...loaded.antigravity },
       }
-      set({ agentSettings: merged })
-      sendToHost({ type: 'open-panel', panelId: panel.id, agent: panel.agent, cwd: folder, ...merged[panel.agent] })
-      sendToHost({ type: 'list-models', panelId: panel.id })
+      const dock =
+        savedLayout ??
+        createDefaultDockLayout({ id: `panel-${nextPanel++}`, agent, sessionId: null })
+      syncNextPanelId(dock.panels.map((p) => p.id))
+      const panels = dock.panels.map((ref) => ({ ...newPanel(ref.id, ref.agent), sessionId: ref.sessionId }))
+      const focusedPanelId = dock.areas[0]?.activePanelId ?? panels[0]?.id ?? null
+      restoredLayoutProject = folder
+      set({ agentSettings: merged, dock, panels, focusedPanelId })
+      for (const panel of panels) {
+        sendToHost({
+          type: 'open-panel',
+          panelId: panel.id,
+          agent: panel.agent,
+          cwd: folder,
+          ...(panel.sessionId ? { sessionId: panel.sessionId } : {}),
+          ...merged[panel.agent],
+        })
+        sendToHost({ type: 'list-models', panelId: panel.id })
+      }
     })
     void window.harness.project.loadStageUrls(folder).then((remembered) => {
       if (get().project !== folder) return
@@ -122,30 +176,99 @@ export const useHarness = create<HarnessState>((set, get) => ({
     })
   },
 
+  addPanel(agent, areaId) {
+    const { project, agentSettings } = get()
+    if (!project) return
+    const panel = newPanel(`panel-${nextPanel++}`, agent)
+    const ref = { id: panel.id, agent: panel.agent, sessionId: null }
+    set(({ panels, dock }) => ({
+      panels: [...panels, panel],
+      dock: { ...addPanelToLayout(dock, ref, areaId), hidden: false },
+      focusedPanelId: panel.id,
+      closedSession: null,
+    }))
+    sendToHost({ type: 'open-panel', panelId: panel.id, agent: panel.agent, cwd: project, ...agentSettings[agent] })
+    sendToHost({ type: 'list-models', panelId: panel.id })
+  },
+
   focusPanel(panelId) {
-    set({ focusedPanelId: panelId })
+    set(({ dock }) => {
+      const area = dock.areas.find((a) => a.panelIds.includes(panelId))
+      return {
+        focusedPanelId: panelId,
+        dock: area && area.activePanelId !== panelId ? setActivePanel(dock, area.id, panelId) : dock,
+      }
+    })
   },
 
   closePanel(panelId) {
     const target = get().panels.find((p) => p.id === panelId)
     if (!target) return
     sendToHost({ type: 'close-panel', panelId })
-    set(({ panels, closedSession, focusedPanelId }) => {
+    set(({ panels, dock, closedSession, focusedPanelId }) => {
       const remaining = panels.filter((p) => p.id !== panelId)
+      const nextDock = removePanelFromLayout(dock, panelId)
+      const nextFocused =
+        focusedPanelId === panelId ? (nextDock.areas[0]?.activePanelId ?? remaining[0]?.id ?? null) : focusedPanelId
       return {
         panels: remaining,
-        focusedPanelId: focusedPanelId === panelId ? (remaining[0]?.id ?? null) : focusedPanelId,
+        dock: nextDock,
+        focusedPanelId: nextFocused,
         closedSession: target.sessionId ? { agent: target.agent, sessionId: target.sessionId } : closedSession,
       }
     })
   },
 
+  setDockSide(side) {
+    set(({ dock }) => ({ dock: dock.side === side ? dock : { ...dock, side } }))
+  },
+
+  toggleDockSide() {
+    set(({ dock }) => ({ dock: { ...dock, side: dock.side === 'left' ? 'right' : 'left' } }))
+  },
+
+  setDockWidth(width) {
+    set(({ dock }) => {
+      const clamped = clampDockWidth(width)
+      return dock.width === clamped ? {} : { dock: { ...dock, width: clamped } }
+    })
+  },
+
+  setDockHidden(hidden) {
+    set(({ dock }) => (dock.hidden === hidden ? {} : { dock: { ...dock, hidden } }))
+  },
+
+  toggleDockHidden() {
+    set(({ dock }) => ({ dock: { ...dock, hidden: !dock.hidden } }))
+  },
+
+  setSplitRatio(ratio) {
+    set(({ dock }) => {
+      const clamped = clampSplitRatio(ratio)
+      return dock.splitRatio === clamped ? {} : { dock: { ...dock, splitRatio: clamped } }
+    })
+  },
+
+  selectTab(areaId, panelId) {
+    set(({ dock }) => ({ dock: setActivePanel(dock, areaId, panelId), focusedPanelId: panelId }))
+  },
+
+  movePanel(panelId, targetAreaId) {
+    set(({ dock }) => ({ dock: movePanelToArea(dock, panelId, targetAreaId), focusedPanelId: panelId }))
+  },
+
   reopenSession() {
     const { project, closedSession, agentSettings } = get()
     if (!project || !closedSession) return
-    const panel = newPanel(`panel-${nextPanel++}`, closedSession.agent)
+    const panel = { ...newPanel(`panel-${nextPanel++}`, closedSession.agent), sessionId: closedSession.sessionId }
     const settings = agentSettings[panel.agent]
-    set({ panels: [panel], focusedPanelId: panel.id, closedSession: null })
+    const ref = { id: panel.id, agent: panel.agent, sessionId: panel.sessionId }
+    set(({ panels, dock }) => ({
+      panels: [...panels, panel],
+      dock: { ...addPanelToLayout(dock, ref), hidden: false },
+      focusedPanelId: panel.id,
+      closedSession: null,
+    }))
     sendToHost({
       type: 'open-panel',
       panelId: panel.id,
@@ -163,10 +286,11 @@ export const useHarness = create<HarnessState>((set, get) => ({
     sendToHost({ type: 'close-panel', panelId })
     const replacement = newPanel(`panel-${nextPanel++}`, current.agent)
     const settings = agentSettings[replacement.agent]
-    set({
-      panels: panels.map((p) => (p.id === panelId ? replacement : p)),
+    set(({ panels: prev, dock }) => ({
+      panels: prev.map((p) => (p.id === panelId ? replacement : p)),
+      dock: replacePanelInLayout(dock, panelId, { id: replacement.id, agent: replacement.agent, sessionId: null }),
       focusedPanelId: replacement.id,
-    })
+    }))
     sendToHost({ type: 'open-panel', panelId: replacement.id, agent: replacement.agent, cwd: project, ...settings })
   },
 
@@ -176,16 +300,21 @@ export const useHarness = create<HarnessState>((set, get) => ({
     if (!project || !current) return
     const existing = panels.find((p) => p.agent === current.agent && p.sessionId === sessionId)
     if (existing) {
-      set({ focusedPanelId: existing.id })
+      set(({ dock }) => {
+        const area = dock.areas.find((a) => a.panelIds.includes(existing.id))
+        const nextDock = area ? setActivePanel(dock, area.id, existing.id) : dock
+        return { focusedPanelId: existing.id, dock: { ...nextDock, hidden: false } }
+      })
       return
     }
     sendToHost({ type: 'close-panel', panelId })
     const replacement = { ...newPanel(`panel-${nextPanel++}`, current.agent), sessionId }
     const settings = agentSettings[replacement.agent]
-    set({
-      panels: panels.map((p) => (p.id === panelId ? replacement : p)),
+    set(({ panels: prev, dock }) => ({
+      panels: prev.map((p) => (p.id === panelId ? replacement : p)),
+      dock: replacePanelInLayout(dock, panelId, { id: replacement.id, agent: replacement.agent, sessionId }),
       focusedPanelId: replacement.id,
-    })
+    }))
     sendToHost({ type: 'open-panel', panelId: replacement.id, agent: replacement.agent, cwd: project, sessionId, ...settings })
   },
 
@@ -337,9 +466,12 @@ onHostMessage((message) => {
     return
   }
 
-  useHarness.setState(({ panels }) => ({
-    panels: panels.map((panel) => (panel.id === message.panelId ? applyAgentEvent(panel, message.event) : panel)),
-  }))
+  useHarness.setState(({ panels, dock }) => {
+    const nextPanels = panels.map((panel) => (panel.id === message.panelId ? applyAgentEvent(panel, message.event) : panel))
+    const nextDock =
+      message.event.type === 'session-started' ? updatePanelSession(dock, message.panelId, message.event.sessionId) : dock
+    return nextDock === dock ? { panels: nextPanels } : { panels: nextPanels, dock: nextDock }
+  })
 
   const panel = useHarness.getState().panels.find((p) => p.id === message.panelId)
   if (!panel) return
@@ -361,9 +493,12 @@ onHostMessage((message) => {
   }
 })
 
-// Each project remembers its detected URLs.
+// Each project remembers its detected URLs and Dock layout.
 useHarness.subscribe((state, previous) => {
   if (state.project && state.project === restoredProject && state.stageUrls.entries !== previous.stageUrls.entries) {
     void window.harness.project.saveStageUrls(state.project, state.stageUrls.entries)
+  }
+  if (state.project && state.project === restoredLayoutProject && state.dock !== previous.dock) {
+    void window.harness.project.saveDockLayout(state.project, state.dock)
   }
 })

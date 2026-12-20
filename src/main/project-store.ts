@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { join, win32 } from 'node:path'
 import type { AgentId, AgentSettings } from '../shared/agent'
+import { normalizeDockLayout, type DockLayout } from '../shared/dock-layout'
 import type { StageUrlEntry } from '../shared/stage-urls'
 
 const MAX_RECENT_PROJECTS = 10
@@ -26,6 +27,8 @@ export interface ProjectStore {
   saveSessionNames(folder: string, names: Record<string, string>): Promise<void>
   loadAgentSettings(folder: string): Promise<Partial<Record<AgentId, AgentSettings>>>
   saveAgentSettings(folder: string, settings: Partial<Record<AgentId, AgentSettings>>): Promise<void>
+  loadDockLayout(folder: string): Promise<DockLayout | null>
+  saveDockLayout(folder: string, layout: DockLayout): Promise<void>
 }
 
 /** `root` is Harness's app data folder (`%APPDATA%\Harness`). */
@@ -82,6 +85,13 @@ export function createProjectStore(root: string): ProjectStore {
     },
     async saveAgentSettings(folder, settings) {
       await writeJsonAt(dirFor(folder), 'agent-settings.json', { folder, settings })
+    },
+    async loadDockLayout(folder) {
+      const data = await readJsonAt<{ layout?: DockLayout }>(dirFor(folder), 'dock-layout.json')
+      return normalizeDockLayout(data?.layout)
+    },
+    async saveDockLayout(folder, layout) {
+      await writeJsonAt(dirFor(folder), 'dock-layout.json', { folder, layout })
     },
   }
 }

@@ -1,6 +1,7 @@
 // The typed contract on the MessagePort between a renderer and the Agent host (ADR 0002),
 // plus the small API the preload exposes to the renderer. Main only brokers the port.
 import type { AgentEvent, AgentId, AgentSettings, ModelOption, PermissionDecision, PermissionMode, SessionSummary } from './agent'
+import type { DockLayout } from './dock-layout'
 import type { LoggedEvent, TurnDiffEvent } from './event-log'
 import type { StageUrlEntry } from './stage-urls'
 
@@ -50,6 +51,8 @@ export const IPC = {
   saveSessionNames: 'project:save-session-names',
   loadAgentSettings: 'project:load-agent-settings',
   saveAgentSettings: 'project:save-agent-settings',
+  loadDockLayout: 'project:load-dock-layout',
+  saveDockLayout: 'project:save-dock-layout',
   updateReady: 'update:ready',
   updateRestart: 'update:restart',
 } as const
@@ -91,6 +94,9 @@ export interface HarnessApi {
     /** Remembered model, effort and permission-mode defaults per Agent for this project folder. */
     loadAgentSettings(folder: string): Promise<Partial<Record<AgentId, AgentSettings>>>
     saveAgentSettings(folder: string, settings: Partial<Record<AgentId, AgentSettings>>): Promise<void>
+    /** Saved Dock layout (side, width, hidden, tabs, stacked areas, Sessions) for this project folder. */
+    loadDockLayout(folder: string): Promise<DockLayout | null>
+    saveDockLayout(folder: string, layout: DockLayout): Promise<void>
   }
   update: {
     /** Calls `listener` with the new version when an update is downloaded and ready to install. */

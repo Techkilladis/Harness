@@ -131,12 +131,6 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
       data-focused={focused}
       onMouseDown={() => focusPanel(panel.id)}
     >
-      <div className="tab-track" role="tablist">
-        <span className="tab active" role="tab" aria-selected="true">
-          <span className={`agent-dot ${panel.agent}`} />
-          {AGENT_NAMES[panel.agent]}
-        </span>
-      </div>
       <header className="panel-header">
         <button
           className="ghost session-trigger"

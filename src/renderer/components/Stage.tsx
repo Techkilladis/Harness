@@ -11,6 +11,8 @@ export function Stage() {
   const viewport = useRef<HTMLDivElement>(null)
   const stageUrls = useHarness((s) => s.stageUrls)
   const loadStageUrl = useHarness((s) => s.loadStageUrl)
+  const dockHidden = useHarness((s) => s.dock.hidden)
+  const toggleDockHidden = useHarness((s) => s.toggleDockHidden)
   const [url, setUrl] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [menuOpen, setMenuOpen] = useState(false)
@@ -114,6 +116,15 @@ export function Stage() {
           {menuOpen && <DetectedUrls entries={stageUrls.entries} current={stageUrls.current} onPick={pick} onClose={closeMenu} />}
         </div>
         {error && <span className="stage-error">{error}</span>}
+        <button
+          type="button"
+          className="quiet dock-toggle"
+          aria-label={dockHidden ? 'Show Dock' : 'Hide Dock'}
+          title={dockHidden ? 'Show Dock (Ctrl+B)' : 'Hide Dock (Ctrl+B)'}
+          onClick={toggleDockHidden}
+        >
+          {dockHidden ? 'Show Dock' : 'Hide Dock'}
+        </button>
       </form>
       <div ref={viewport} className="stage-viewport">
         {still && <img className="stage-still" src={still} alt="" />}
