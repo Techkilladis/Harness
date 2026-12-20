@@ -17,6 +17,8 @@ export interface LaunchOptions {
   userData?: string
   /** The project folder to open. Defaults to a fresh temp folder. */
   folder?: string
+  /** Optional path to a JSON file mapping AgentId -> SessionSummary[] for the Session picker. */
+  testSessions?: string
 }
 
 export const tempDir = (): string => mkdtempSync(join(tmpdir(), 'harness-e2e-'))
@@ -28,6 +30,7 @@ export const tempDir = (): string => mkdtempSync(join(tmpdir(), 'harness-e2e-'))
 export async function openProject(transcript?: string, agent: Agent = 'Claude', options: LaunchOptions = {}): Promise<OpenProject> {
   const env = { ...process.env, HARNESS_USER_DATA: options.userData ?? tempDir() } as Record<string, string>
   if (transcript) env[`HARNESS_${agent.toUpperCase()}_TRANSCRIPT`] = resolve(transcript)
+  if (options.testSessions) env.HARNESS_TEST_SESSIONS = resolve(options.testSessions)
   const harness = await electron.launch({ args: ['.'], env })
   await harness.evaluate(({ dialog }, folder) => {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [folder] })

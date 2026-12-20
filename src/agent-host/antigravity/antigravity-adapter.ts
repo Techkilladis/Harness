@@ -1,4 +1,4 @@
-import type { AgentAdapter, AgentEvent, PermissionDecision, PermissionOutcome } from '../../shared/agent'
+import type { AgentAdapter, AgentEvent, PermissionDecision, PermissionOutcome, SessionSummary } from '../../shared/agent'
 import { EventQueue } from '../event-queue'
 import {
   PROTOCOL_VERSION,
@@ -282,13 +282,59 @@ export function createAntigravityAdapter({ spawn }: AntigravityAdapterDeps): Age
     endTurn(error ? { type: 'turn-ended', outcome: 'error', error } : { type: 'turn-ended', outcome: 'success' })
   }
 
+  async function listAcpSessions(dir: string): Promise<SessionSummary[]> {
+    const temp = spawn({ cwd: dir })
+    const waiters = new Map<RequestId, { resolve(result: unknown): void; reject(error: Error): void }>()
+    let tempId = 1
+    const ask = (method: string, params: unknown) =>
+      new Promise<unknown>((resolve, reject) => {
+        const id = tempId++
+        waiters.set(id, { resolve, reject })
+        temp.send({ id, method, params })
+      })
+    const reader = (async () => {
+      try {
+        for await (const incoming of temp.messages) {
+          if ('method' in incoming || !('id' in incoming)) continue
+          const waiter = waiters.get(incoming.id)
+          waiters.delete(incoming.id)
+          if ('error' in incoming) waiter?.reject(new AcpError(incoming.error.message, incoming.error.code))
+          else waiter?.resolve(incoming.result)
+        }
+      } catch (error) {
+        for (const waiter of waiters.values()) waiter.reject(error instanceof Error ? error : new Error(String(error)))
+        waiters.clear()
+      }
+    })()
+    try {
+      await ask('initialize', { protocolVersion: PROTOCOL_VERSION, clientCapabilities: CLIENT_CAPABILITIES, clientInfo: CLIENT_INFO })
+      const result = (await ask('session/list', { cwd: dir })) as {
+        sessions?: { sessionId: string; title?: string | null; updatedAt?: string | null }[]
+      }
+      return (result.sessions ?? [])
+        .map((s) => ({
+          sessionId: s.sessionId,
+          name: s.title?.trim() || s.sessionId,
+          updatedAt: s.updatedAt ? Date.parse(s.updatedAt) || 0 : 0,
+        }))
+        .sort((a, b) => b.updatedAt - a.updatedAt)
+    } finally {
+      temp.close()
+      await reader.catch(() => {})
+    }
+  }
+
   return {
     events,
     async startSession(options) {
       cwd = options.cwd
+      if (options.sessionId) sessionId = options.sessionId
       ready = connect()
       // Errors surface on the first turn, which starts agy.exe again.
       await ready.catch(() => {})
+    },
+    listSessions(dir) {
+      return listAcpSessions(dir)
     },
     async startTurn(prompt) {
       if (!cwd) throw new Error('startTurn before startSession')

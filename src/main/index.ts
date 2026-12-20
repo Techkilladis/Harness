@@ -90,8 +90,12 @@ ipcMain.handle(IPC.stageIsServing, (_event, urls: string[]) => Promise.all(urls.
 void app.whenReady().then(() => {
   const userData = app.getPath('userData')
   const projects = createProjectStore(userData)
+  ipcMain.handle(IPC.loadRecentProjects, () => projects.loadRecentProjects())
+  ipcMain.handle(IPC.addRecentProject, (_event, folder: string) => projects.addRecentProject(folder))
   ipcMain.handle(IPC.loadStageUrls, (_event, folder: string) => projects.loadStageUrls(folder))
   ipcMain.handle(IPC.saveStageUrls, (_event, folder: string, urls: StageUrlEntry[]) => projects.saveStageUrls(folder, urls))
+  ipcMain.handle(IPC.loadSessionNames, (_event, folder: string) => projects.loadSessionNames(folder))
+  ipcMain.handle(IPC.saveSessionNames, (_event, folder: string, names: Record<string, string>) => projects.saveSessionNames(folder, names))
 
   const agentHost = startAgentHost(userData)
   createWindow(agentHost)

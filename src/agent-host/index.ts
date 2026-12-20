@@ -1,10 +1,11 @@
 // The Agent host: an Electron utilityProcess that drives every Agent CLI (ADR 0002).
 // Main hands it one MessagePort per renderer; each Agent Panel gets its own adapter.
-import { query } from '@anthropic-ai/claude-agent-sdk'
+import { listSessions as sdkListSessions, query } from '@anthropic-ai/claude-agent-sdk'
 import type { MessagePortMain } from 'electron'
+import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import type { AgentAdapter, AgentId } from '../shared/agent'
+import type { AgentAdapter, AgentId, SessionSummary } from '../shared/agent'
 import type { LoggedEvent } from '../shared/event-log'
 import type { HostToRenderer, RendererToHost } from '../shared/protocol'
 import type { SpawnAcp } from './antigravity/acp'
@@ -24,9 +25,13 @@ const {
   HARNESS_CLAUDE_TRANSCRIPT,
   HARNESS_CODEX_TRANSCRIPT,
   HARNESS_ANTIGRAVITY_TRANSCRIPT,
+  HARNESS_TEST_SESSIONS,
   HARNESS_USER_DATA,
   LOCALAPPDATA = '',
 } = process.env
+const testSessions = HARNESS_TEST_SESSIONS
+  ? (JSON.parse(readFileSync(HARNESS_TEST_SESSIONS, 'utf8')) as Partial<Record<AgentId, SessionSummary[]>>)
+  : null
 const claudeQuery: ClaudeQuery = HARNESS_CLAUDE_TRANSCRIPT
   ? claudeReplay.replayTranscript(claudeReplay.loadTranscript(HARNESS_CLAUDE_TRANSCRIPT))
   : query
@@ -41,9 +46,21 @@ const spawnAgy: SpawnAcp = HARNESS_ANTIGRAVITY_TRANSCRIPT
   : stdioAgy(agyPath)
 
 const ADAPTERS: Record<AgentId, () => AgentAdapter> = {
-  claude: () => createClaudeAdapter({ query: claudeQuery, claudePath }),
+  claude: () => createClaudeAdapter({ query: claudeQuery, claudePath, listSessions: sdkListSessions }),
   codex: () => createCodexAdapter({ spawn: spawnCodex }),
   antigravity: () => createAntigravityAdapter({ spawn: spawnAgy }),
+}
+
+async function listAgentSessions(agent: AgentId, cwd: string): Promise<SessionSummary[]> {
+  if (testSessions) {
+    return [...(testSessions[agent] ?? [])].sort((a, b) => b.updatedAt - a.updatedAt)
+  }
+  const adapter = ADAPTERS[agent]()
+  try {
+    return await adapter.listSessions(cwd)
+  } finally {
+    adapter.close()
+  }
 }
 
 interface PanelEntry {
@@ -88,18 +105,30 @@ function serve(port: MessagePortMain): void {
     switch (message.type) {
       case 'open-panel': {
         const adapter = ADAPTERS[message.agent]()
-        // Replaying opens the old log read-only and closes it immediately so a fresh CLI session never writes into it.
-        // shortcut: reopen replays history without CLI resume, P1.7 adds resumeSession.
+        let log: EventLog | null = null
         if (message.sessionId && HARNESS_USER_DATA) {
-          const oldLog = openEventLog(HARNESS_USER_DATA, message.cwd, message.sessionId)
-          const replayed = oldLog.readAll()
-          oldLog.close()
+          log = openEventLog(HARNESS_USER_DATA, message.cwd, message.sessionId)
+          const replayed = log.readAll()
           if (replayed.length > 0) send({ type: 'session-replay', panelId: message.panelId, events: replayed })
         }
-        const panel: PanelEntry = { adapter, cwd: message.cwd, log: null, pending: [], nextPrompt: 0 }
+        const panel: PanelEntry = { adapter, cwd: message.cwd, log, pending: [], nextPrompt: 0 }
         panels.set(message.panelId, panel)
         void forward(message.panelId, panel)
-        await adapter.startSession({ cwd: message.cwd })
+        await adapter.startSession({ cwd: message.cwd, ...(message.sessionId ? { sessionId: message.sessionId } : {}) })
+        return
+      }
+      case 'list-sessions': {
+        try {
+          const sessions = await listAgentSessions(message.agent, message.cwd)
+          send({ type: 'sessions-listed', requestId: message.requestId, sessions })
+        } catch (error) {
+          send({
+            type: 'sessions-listed',
+            requestId: message.requestId,
+            sessions: [],
+            error: error instanceof Error ? error.message : String(error),
+          })
+        }
         return
       }
       case 'start-turn': {

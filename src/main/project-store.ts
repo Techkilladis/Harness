@@ -4,24 +4,34 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { join, win32 } from 'node:path'
 import type { StageUrlEntry } from '../shared/stage-urls'
 
+const MAX_RECENT_PROJECTS = 10
+
+function normalizeFolderKey(folder: string): string {
+  return win32.resolve(folder).toLowerCase()
+}
+
 /** Per-project app data folder (`%APPDATA%\Harness\projects\<id>`). Windows paths ignore case and trailing separators. */
 export function projectDir(root: string, folder: string): string {
-  const hash = createHash('sha256').update(win32.resolve(folder).toLowerCase()).digest('hex').slice(0, 16)
+  const hash = createHash('sha256').update(normalizeFolderKey(folder)).digest('hex').slice(0, 16)
   return join(root, 'projects', hash)
 }
 
 export interface ProjectStore {
+  loadRecentProjects(): Promise<string[]>
+  addRecentProject(folder: string): Promise<string[]>
   loadStageUrls(folder: string): Promise<StageUrlEntry[]>
   saveStageUrls(folder: string, urls: StageUrlEntry[]): Promise<void>
+  loadSessionNames(folder: string): Promise<Record<string, string>>
+  saveSessionNames(folder: string, names: Record<string, string>): Promise<void>
 }
 
 /** `root` is Harness's app data folder (`%APPDATA%\Harness`). */
 export function createProjectStore(root: string): ProjectStore {
   const dirFor = (folder: string) => projectDir(root, folder)
 
-  async function readJson<T>(folder: string, file: string): Promise<T | null> {
+  async function readJsonAt<T>(dir: string, file: string): Promise<T | null> {
     try {
-      return JSON.parse(await readFile(join(dirFor(folder), file), 'utf8')) as T
+      return JSON.parse(await readFile(join(dir, file), 'utf8')) as T
     } catch {
       return null
     }
@@ -29,9 +39,8 @@ export function createProjectStore(root: string): ProjectStore {
 
   // One write at a time, so quick saves land in order and never share the temp file.
   let writes = Promise.resolve()
-  function writeJson(folder: string, file: string, data: unknown): Promise<void> {
+  function writeJsonAt(dir: string, file: string, data: unknown): Promise<void> {
     const write = writes.then(async () => {
-      const dir = dirFor(folder)
       await mkdir(dir, { recursive: true })
       // Write then rename, so a crash mid-write never leaves half a file.
       const temp = join(dir, `${file}.tmp`)
@@ -43,11 +52,27 @@ export function createProjectStore(root: string): ProjectStore {
   }
 
   return {
+    async loadRecentProjects() {
+      return (await readJsonAt<{ folders: string[] }>(root, 'recent-projects.json'))?.folders ?? []
+    },
+    async addRecentProject(folder) {
+      const existing = await this.loadRecentProjects()
+      const key = normalizeFolderKey(folder)
+      const folders = [folder, ...existing.filter((entry) => normalizeFolderKey(entry) !== key)].slice(0, MAX_RECENT_PROJECTS)
+      await writeJsonAt(root, 'recent-projects.json', { folders })
+      return folders
+    },
     async loadStageUrls(folder) {
-      return (await readJson<{ urls: StageUrlEntry[] }>(folder, 'stage.json'))?.urls ?? []
+      return (await readJsonAt<{ urls: StageUrlEntry[] }>(dirFor(folder), 'stage.json'))?.urls ?? []
     },
     async saveStageUrls(folder, urls) {
-      await writeJson(folder, 'stage.json', { folder, urls })
+      await writeJsonAt(dirFor(folder), 'stage.json', { folder, urls })
+    },
+    async loadSessionNames(folder) {
+      return (await readJsonAt<{ names: Record<string, string> }>(dirFor(folder), 'session-names.json'))?.names ?? {}
+    },
+    async saveSessionNames(folder, names) {
+      await writeJsonAt(dirFor(folder), 'session-names.json', { folder, names })
     },
   }
 }

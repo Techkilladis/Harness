@@ -35,4 +35,32 @@ describe('project store', () => {
     await store.saveStageUrls('C:\\work\\b', [entry])
     expect(readdirSync(join(root, 'projects'))).toHaveLength(2)
   })
+
+  it('tracks recent projects most recent first, deduplicated across Windows spellings, capped at 10', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'harness-store-'))
+    const store = createProjectStore(root)
+    expect(await store.loadRecentProjects()).toEqual([])
+
+    for (let i = 0; i < 12; i++) await store.addRecentProject(`C:\\work\\p${i}`)
+    const recent = await store.loadRecentProjects()
+    expect(recent).toHaveLength(10)
+    expect(recent[0]).toBe('C:\\work\\p11')
+    expect(recent[9]).toBe('C:\\work\\p2')
+
+    await store.addRecentProject('c:/work/p5/')
+    const reopened = await createProjectStore(root).loadRecentProjects()
+    expect(reopened[0]).toBe('c:/work/p5/')
+    expect(reopened.filter((p) => p.toLowerCase().includes('p5'))).toHaveLength(1)
+  })
+
+  it('stores Session display names per project folder, across store instances', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'harness-store-'))
+    const store = createProjectStore(root)
+    expect(await store.loadSessionNames('C:\\work\\app')).toEqual({})
+
+    await store.saveSessionNames('C:\\work\\app', { s1: 'Auth refactor', s2: 'Bug fix' })
+    const reopened = createProjectStore(root)
+    expect(await reopened.loadSessionNames('c:/Work/App/')).toEqual({ s1: 'Auth refactor', s2: 'Bug fix' })
+    expect(await reopened.loadSessionNames('C:\\work\\other')).toEqual({})
+  })
 })

@@ -1,4 +1,4 @@
-import type { AgentAdapter, AgentEvent, PermissionDecision, PermissionOutcome } from '../../shared/agent'
+import type { AgentAdapter, AgentEvent, PermissionDecision, PermissionOutcome, SessionSummary } from '../../shared/agent'
 import { EventQueue } from '../event-queue'
 import type {
   ApprovalDecision,
@@ -221,13 +221,63 @@ export function createCodexAdapter({ spawn }: CodexAdapterDeps): AgentAdapter {
     })
   }
 
+  async function listThreads(dir: string): Promise<SessionSummary[]> {
+    const temp = spawn({ cwd: dir })
+    const waiters = new Map<RequestId, { resolve(result: unknown): void; reject(error: Error): void }>()
+    let tempId = 1
+    const ask = (method: string, params: unknown) =>
+      new Promise<unknown>((resolve, reject) => {
+        const id = tempId++
+        waiters.set(id, { resolve, reject })
+        temp.send({ id, method, params })
+      })
+    const reader = (async () => {
+      try {
+        for await (const message of temp.messages) {
+          if ('method' in message || !('id' in message)) continue
+          const waiter = waiters.get(message.id)
+          waiters.delete(message.id)
+          if ('error' in message) waiter?.reject(new Error(message.error.message))
+          else waiter?.resolve(message.result)
+        }
+      } catch (error) {
+        for (const waiter of waiters.values()) waiter.reject(error instanceof Error ? error : new Error(String(error)))
+        waiters.clear()
+      }
+    })()
+    try {
+      await ask('initialize', { clientInfo: CLIENT_INFO, capabilities: null })
+      temp.send({ method: 'initialized' })
+      const result = (await ask('thread/list', { cwd: dir })) as {
+        data?: { id: string; name?: string | null; preview?: string | null; updatedAt?: number }[]
+      }
+      return (result.data ?? [])
+        .map((t) => {
+          const raw = t.updatedAt ?? 0
+          return {
+            sessionId: t.id,
+            name: t.name?.trim() || t.preview?.trim() || t.id,
+            updatedAt: raw > 0 && raw < 1e12 ? raw * 1000 : raw,
+          }
+        })
+        .sort((a, b) => b.updatedAt - a.updatedAt)
+    } finally {
+      temp.close()
+      await reader.catch(() => {})
+    }
+  }
+
   return {
     events,
     async startSession(options) {
       cwd = options.cwd
+      if (options.sessionId) threadId = options.sessionId
       ready = connect()
       // Errors surface on the first turn, which starts codex.exe again.
       await ready.catch(() => {})
+    },
+    listSessions(dir) {
+      return listThreads(dir)
     },
     async startTurn(prompt) {
       if (!cwd) throw new Error('startTurn before startSession')

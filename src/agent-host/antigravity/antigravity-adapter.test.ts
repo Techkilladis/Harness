@@ -29,6 +29,28 @@ adapterContract('Antigravity', {
   denied: () => adapterFor(writeDenied),
   answersAfterDenial: false,
   approvedForSession: () => adapterFor(sameCommandTwice),
+  listedSessions: {
+    adapter: () =>
+      createAntigravityAdapter({
+        spawn: fakeAgy((message, server) => {
+          if ('method' in message && 'id' in message && message.method === 'session/list') {
+            server.push({
+              id: message.id,
+              result: {
+                sessions: [
+                  { sessionId: 'old-1', title: 'First prompt', updatedAt: '2026-01-01T00:00:01.000Z' },
+                  { sessionId: 'new-2', title: 'Latest prompt', updatedAt: '2026-01-01T00:00:02.000Z' },
+                ],
+              },
+            })
+          }
+        }).spawn,
+      }),
+    expected: [
+      { sessionId: 'new-2', name: 'Latest prompt', updatedAt: Date.parse('2026-01-01T00:00:02.000Z') },
+      { sessionId: 'old-1', name: 'First prompt', updatedAt: Date.parse('2026-01-01T00:00:01.000Z') },
+    ],
+  },
 })
 
 /** Records what the adapter sends to a replayed agy. */

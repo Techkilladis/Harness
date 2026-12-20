@@ -26,6 +26,28 @@ adapterContract('Codex', {
   approved: () => adapterFor(writeApproved),
   denied: () => adapterFor(writeDenied),
   approvedForSession: () => adapterFor(sameCommandTwice),
+  listedSessions: {
+    adapter: () =>
+      createCodexAdapter({
+        spawn: fakeCodex((message, server) => {
+          if ('method' in message && 'id' in message && message.method === 'thread/list') {
+            server.push({
+              id: message.id,
+              result: {
+                data: [
+                  { id: 'old-1', name: null, preview: 'First prompt', updatedAt: 1 },
+                  { id: 'new-2', name: 'Latest thread', preview: 'Second prompt', updatedAt: 2 },
+                ],
+              },
+            })
+          }
+        }).spawn,
+      }),
+    expected: [
+      { sessionId: 'new-2', name: 'Latest thread', updatedAt: 2000 },
+      { sessionId: 'old-1', name: 'First prompt', updatedAt: 1000 },
+    ],
+  },
 })
 
 /** Records what the adapter sends to a replayed Codex. */

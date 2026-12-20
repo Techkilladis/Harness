@@ -12,8 +12,12 @@ const api: HarnessApi = {
     resume: () => ipcRenderer.send(IPC.stageResume),
   },
   project: {
+    loadRecent: () => ipcRenderer.invoke(IPC.loadRecentProjects),
+    addRecent: (folder) => ipcRenderer.invoke(IPC.addRecentProject, folder),
     loadStageUrls: (folder) => ipcRenderer.invoke(IPC.loadStageUrls, folder),
     saveStageUrls: (folder, urls) => ipcRenderer.invoke(IPC.saveStageUrls, folder, urls),
+    loadSessionNames: (folder) => ipcRenderer.invoke(IPC.loadSessionNames, folder),
+    saveSessionNames: (folder, names) => ipcRenderer.invoke(IPC.saveSessionNames, folder, names),
   },
 }
 contextBridge.exposeInMainWorld('harness', api)

@@ -1,5 +1,5 @@
-import type { CanUseTool, Options, PermissionResult, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
-import type { AgentAdapter, AgentEvent, PermissionOutcome } from '../../shared/agent'
+import type { CanUseTool, Options, PermissionResult, SDKMessage, SDKSessionInfo, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
+import type { AgentAdapter, AgentEvent, PermissionOutcome, SessionSummary } from '../../shared/agent'
 import { EventQueue } from '../event-queue'
 import { describeClaudeTool, sessionApprovalKey } from './tool-display'
 
@@ -9,10 +9,14 @@ export type ClaudeSession = AsyncIterable<SDKMessage> & { close(): void }
 /** The slice of the Agent SDK's query() the adapter relies on; tests replace it with a recorded transcript. */
 export type ClaudeQuery = (params: { prompt: AsyncIterable<SDKUserMessage>; options: Options }) => ClaudeSession
 
+/** The slice of the Agent SDK's listSessions() the adapter relies on. */
+export type ClaudeListSessions = (options?: { dir?: string }) => Promise<SDKSessionInfo[]>
+
 export interface ClaudeAdapterDeps {
   query: ClaudeQuery
   /** The user's native claude.exe. Never run with --bare: it drops subscription sign-in. */
   claudePath: string
+  listSessions?: ClaudeListSessions
 }
 
 const NOT_SIGNED_IN = 'Claude Code is not signed in. Run `claude auth login` in a terminal, then send your prompt again.'
@@ -33,7 +37,7 @@ function toolResultText(content: unknown): string {
  * call that needs permission becomes a permission-requested event. If claude.exe exits, the next turn
  * starts it again, resuming the same Session.
  */
-export function createClaudeAdapter({ query, claudePath }: ClaudeAdapterDeps): AgentAdapter {
+export function createClaudeAdapter({ query, claudePath, listSessions }: ClaudeAdapterDeps): AgentAdapter {
   const events = new EventQueue<AgentEvent>()
   let cwd = ''
   let session: ClaudeSession | null = null
@@ -198,7 +202,15 @@ export function createClaudeAdapter({ query, claudePath }: ClaudeAdapterDeps): A
     events,
     async startSession(options) {
       cwd = options.cwd
+      if (options.sessionId) sessionId = options.sessionId
       start()
+    },
+    async listSessions(dir): Promise<SessionSummary[]> {
+      if (!listSessions) return []
+      const sessions = await listSessions({ dir })
+      return sessions
+        .map((s) => ({ sessionId: s.sessionId, name: s.summary || s.sessionId, updatedAt: s.lastModified }))
+        .sort((a, b) => b.updatedAt - a.updatedAt)
     },
     async startTurn(prompt) {
       if (!cwd) throw new Error('startTurn before startSession')

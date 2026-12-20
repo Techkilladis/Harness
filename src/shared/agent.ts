@@ -63,8 +63,19 @@ export type AgentEvent =
   | { type: 'permission-resolved'; requestId: string; decision: PermissionOutcome }
   | { type: 'turn-ended'; outcome: 'success' | 'error'; error?: string }
 
+/** One Session reported by an Agent CLI's own store. */
+export interface SessionSummary {
+  sessionId: string
+  /** Auto name from the CLI's store (first prompt or summary). */
+  name: string
+  /** Last modified time in ms since epoch. */
+  updatedAt: number
+}
+
 export interface AgentAdapter {
-  startSession(options: { cwd: string }): Promise<void>
+  startSession(options: { cwd: string; sessionId?: string }): Promise<void>
+  /** Lists this project folder's Sessions from the Agent's own store, newest first. */
+  listSessions(cwd: string): Promise<SessionSummary[]>
   startTurn(prompt: string): Promise<void>
   /**
    * Answers an open permission request. "approve-session" stops asking again in this Session: for that

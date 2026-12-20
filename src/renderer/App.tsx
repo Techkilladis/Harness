@@ -1,17 +1,27 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { AgentId } from '../shared/agent'
 import { AGENT_NAMES } from './agents'
 import { AgentPanel } from './components/AgentPanel'
 import { Stage } from './components/Stage'
 import { useHarness } from './store'
 
+function folderName(folder: string): string {
+  return folder.replace(/[\\/]+$/, '').split(/[\\/]/).at(-1) || folder
+}
+
 export function App() {
   const project = useHarness((s) => s.project)
+  const recentProjects = useHarness((s) => s.recentProjects)
   const panels = useHarness((s) => s.panels)
   const closedSession = useHarness((s) => s.closedSession)
+  const loadRecentProjects = useHarness((s) => s.loadRecentProjects)
   const openProject = useHarness((s) => s.openProject)
   const reopenSession = useHarness((s) => s.reopenSession)
   const [agent, setAgent] = useState<AgentId>('claude')
+
+  useEffect(() => {
+    if (!project) void loadRecentProjects()
+  }, [project, loadRecentProjects])
 
   async function pickFolder() {
     const folder = await window.harness.pickProjectFolder()
@@ -40,6 +50,21 @@ export function App() {
         <button className="pill primary" onClick={pickFolder}>
           Open folder…
         </button>
+        {recentProjects.length > 0 && (
+          <section className="recent-projects" aria-label="Recent projects">
+            <h2>Recent projects</h2>
+            <ul>
+              {recentProjects.map((folder) => (
+                <li key={folder}>
+                  <button className="recent-project" onClick={() => openProject(folder, agent)}>
+                    <span className="recent-name">{folderName(folder)}</span>
+                    <span className="recent-path">{folder}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
       </main>
     )
   }

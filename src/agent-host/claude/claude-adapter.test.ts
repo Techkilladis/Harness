@@ -24,6 +24,21 @@ adapterContract('Claude', {
   approved: () => adapterFor(writeApproved),
   denied: () => adapterFor(writeDenied),
   approvedForSession: () => adapterFor(writeTwice),
+  listedSessions: {
+    adapter: () =>
+      createClaudeAdapter({
+        query: replayTranscript(twoTurnText),
+        claudePath: 'claude.exe',
+        listSessions: async () => [
+          { sessionId: 'old-1', summary: 'First prompt', lastModified: 1000, fileSize: 10 },
+          { sessionId: 'new-2', summary: 'Latest prompt', lastModified: 2000, fileSize: 20 },
+        ],
+      }),
+    expected: [
+      { sessionId: 'new-2', name: 'Latest prompt', updatedAt: 2000 },
+      { sessionId: 'old-1', name: 'First prompt', updatedAt: 1000 },
+    ],
+  },
 })
 
 describe('Claude AgentAdapter (recorded transcripts)', () => {

@@ -1,11 +1,12 @@
 // The typed contract on the MessagePort between a renderer and the Agent host (ADR 0002),
 // plus the small API the preload exposes to the renderer. Main only brokers the port.
-import type { AgentEvent, AgentId, PermissionDecision } from './agent'
+import type { AgentEvent, AgentId, PermissionDecision, SessionSummary } from './agent'
 import type { LoggedEvent } from './event-log'
 import type { StageUrlEntry } from './stage-urls'
 
 export type RendererToHost =
   | { type: 'open-panel'; panelId: string; agent: AgentId; cwd: string; sessionId?: string }
+  | { type: 'list-sessions'; requestId: string; agent: AgentId; cwd: string }
   | { type: 'start-turn'; panelId: string; prompt: string }
   | { type: 'respond-permission'; panelId: string; requestId: string; decision: PermissionDecision }
   | { type: 'close-panel'; panelId: string }
@@ -13,6 +14,7 @@ export type RendererToHost =
 export type HostToRenderer =
   | { type: 'agent-event'; panelId: string; event: AgentEvent }
   | { type: 'session-replay'; panelId: string; events: LoggedEvent[] }
+  | { type: 'sessions-listed'; requestId: string; sessions: SessionSummary[]; error?: string }
 
 /** Posted to the renderer's main world with the Agent host port attached. */
 export const AGENT_PORT_MESSAGE = 'harness:agent-port'
@@ -20,6 +22,8 @@ export const AGENT_PORT_MESSAGE = 'harness:agent-port'
 /** ipcMain / ipcRenderer channels behind HarnessApi. */
 export const IPC = {
   pickProject: 'project:pick',
+  loadRecentProjects: 'project:load-recent',
+  addRecentProject: 'project:add-recent',
   stageLoad: 'stage:load',
   stageBounds: 'stage:bounds',
   stageIsServing: 'stage:is-serving',
@@ -27,6 +31,8 @@ export const IPC = {
   stageResume: 'stage:resume',
   loadStageUrls: 'project:load-stage-urls',
   saveStageUrls: 'project:save-stage-urls',
+  loadSessionNames: 'project:load-session-names',
+  saveSessionNames: 'project:save-session-names',
 } as const
 
 export interface StageBounds {
@@ -54,8 +60,14 @@ export interface HarnessApi {
     resume(): void
   }
   project: {
+    /** Recently opened project folders, most recent first. */
+    loadRecent(): Promise<string[]>
+    addRecent(folder: string): Promise<string[]>
     /** The detected Stage URLs this project folder remembers. */
     loadStageUrls(folder: string): Promise<StageUrlEntry[]>
     saveStageUrls(folder: string, urls: StageUrlEntry[]): Promise<void>
+    /** Custom Harness display names for Sessions in this project folder. */
+    loadSessionNames(folder: string): Promise<Record<string, string>>
+    saveSessionNames(folder: string, names: Record<string, string>): Promise<void>
   }
 }
