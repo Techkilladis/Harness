@@ -1,0 +1,663 @@
+<!doctype html>
+<!--
+  PROTOTYPE — throwaway. Answers: "What should the Agent Panel and Stage look and feel like?"
+  Three structurally different variants of the Harness window, switchable via ?variant=A|B|C
+  and the floating bar at the bottom (or ← / → keys). No real agents are connected.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Harness Layout Prototype</title>
+<style>
+:root{--bg:#0f1115;--panel:#161922;--panel2:#1c2030;--line:#262b36;--text:#d7dbe4;--muted:#8a92a3;--accent:#7aa2f7;--ok:#4fbf7f;--bad:#e5676b;--warn:#e0b04f;--radius:6px;--fs:12.5px;--pad:8px}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden}
+body{background:var(--bg);color:var(--text);font:var(--fs)/1.45 "Segoe UI",Inter,system-ui,sans-serif}
+button,select,textarea,input{font:inherit;color:inherit}
+button{cursor:pointer}
+body.vB{--bg:#08090c;--panel:rgba(20,22,30,.97);--panel2:rgba(34,37,50,.98);--line:rgba(255,255,255,.08);--text:#e8eaf0;--muted:#9097a8;--accent:#a78bfa;--radius:14px;--fs:13.5px;--pad:12px}
+body.vC{--bg:#f4f2ee;--panel:#ffffff;--panel2:#f7f5f1;--line:#e6e1d8;--text:#1d1b18;--muted:#7a746a;--accent:#2f6feb;--ok:#1f9d55;--bad:#d14343;--warn:#b7791f;--radius:12px;--fs:14px;--pad:14px}
+#app{position:absolute;inset:0;display:flex;flex-direction:column}
+body.dragging iframe{pointer-events:none}
+body.dragging{user-select:none}
+
+/* ---------- shared: top bar ---------- */
+.topbar{height:36px;display:flex;align-items:center;gap:10px;padding:0 10px;border-bottom:1px solid var(--line);background:var(--panel);flex:none}
+.brand{font-weight:700;letter-spacing:.02em}
+.proj{color:var(--muted);border:1px solid var(--line);border-radius:var(--radius);padding:2px 8px}
+.spacer{flex:1}
+.tbtn{background:transparent;border:1px solid var(--line);border-radius:var(--radius);padding:3px 9px}
+.tbtn:hover{background:var(--panel2)}
+.menu{position:absolute;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:0 10px 30px rgba(0,0,0,.35);padding:4px;z-index:50;min-width:170px}
+.menu button{display:flex;align-items:center;gap:8px;width:100%;text-align:left;background:none;border:0;padding:6px 8px;border-radius:4px}
+.menu button:hover{background:var(--panel2)}
+
+/* ---------- shared: Agent Panel (chat) ---------- */
+.chat{display:flex;flex-direction:column;min-height:0;min-width:0;height:100%;background:var(--panel)}
+.chat-head{display:flex;align-items:center;gap:6px;padding:6px var(--pad);border-bottom:1px solid var(--line);cursor:grab;flex:none}
+.dot{width:9px;height:9px;border-radius:50%;flex:none}
+.aname{font-weight:600;white-space:nowrap}
+.chat-head select{max-width:130px}
+.hbtns{margin-left:auto;display:flex;gap:2px}
+.hbtns button{background:none;border:0;color:var(--muted);padding:2px 5px;border-radius:4px;font-size:13px}
+.hbtns button:hover{background:var(--panel2);color:var(--text)}
+select{background:var(--panel2);border:1px solid var(--line);border-radius:4px;padding:1px 4px}
+.chat-sub{display:flex;gap:6px;align-items:center;padding:5px var(--pad);border-bottom:1px solid var(--line);color:var(--muted);flex:none;flex-wrap:wrap}
+.chat-sub label{display:flex;gap:4px;align-items:center}
+.pill{border:1px solid var(--line);border-radius:999px;padding:0 8px;font-size:.9em}
+.msgs{flex:1;overflow:auto;padding:var(--pad);display:flex;flex-direction:column;gap:8px;min-height:0}
+.m-user{align-self:flex-end;background:var(--accent);color:#fff;padding:6px 10px;border-radius:var(--radius);max-width:88%}
+.m-text{max-width:100%}
+details.tool{border:1px solid var(--line);border-radius:var(--radius);background:var(--panel2)}
+details.tool summary{cursor:pointer;padding:4px 8px;color:var(--muted);list-style:none;display:flex;gap:6px;align-items:center}
+details.tool summary::before{content:"▸";font-size:10px}
+details.tool[open] summary::before{content:"▾"}
+.tool .tname{color:var(--text);font-weight:600}
+.tool .tbody{padding:4px 8px 8px;font-family:Consolas,ui-monospace,monospace;font-size:.88em;white-space:pre-wrap}
+.diff{font-family:Consolas,ui-monospace,monospace;font-size:.86em;border-top:1px solid var(--line);overflow-x:auto}
+.msgs{overflow-x:hidden}
+.diff div{padding:0 8px;white-space:pre}
+.diff .add{background:rgba(79,191,127,.14);color:var(--ok)}
+.diff .del{background:rgba(229,103,107,.14);color:var(--bad)}
+.diff .hunk{color:var(--muted)}
+.stat-add{color:var(--ok)}.stat-del{color:var(--bad)}
+.perm{border:1px solid var(--warn);border-radius:var(--radius);padding:8px;background:rgba(224,176,79,.08)}
+.perm code{display:block;margin:4px 0 8px;font-family:Consolas,monospace}
+.perm .row{display:flex;gap:6px}
+.perm button{border:0;border-radius:4px;padding:3px 12px}
+.perm .yes{background:var(--ok);color:#fff}.perm .no{background:var(--panel2);border:1px solid var(--line)}
+.perm .always{background:none;border:1px solid var(--line)}
+.perm.done{border-color:var(--line);background:none;color:var(--muted)}
+.todo{border:1px solid var(--line);border-radius:var(--radius);padding:6px 8px}
+.todo div{color:var(--muted)}.todo .d{text-decoration:line-through}.todo .c{color:var(--text)}
+.changes{display:flex;justify-content:space-between;align-items:center;border:1px dashed var(--line);border-radius:var(--radius);padding:5px 8px;color:var(--muted)}
+.changes button{background:none;border:1px solid var(--line);border-radius:4px;padding:1px 8px}
+.typing{color:var(--muted)}
+.typing::after{content:"▍";animation:blink 1s steps(2) infinite}
+@keyframes blink{50%{opacity:0}}
+.composer{border-top:1px solid var(--line);padding:var(--pad);position:relative;flex:none}
+.composer textarea{width:100%;resize:none;height:54px;background:var(--panel2);border:1px solid var(--line);border-radius:var(--radius);padding:6px 8px;outline:none}
+.composer textarea:focus{border-color:var(--accent)}
+.comp-foot{display:flex;gap:6px;align-items:center;margin-top:5px;color:var(--muted);font-size:.9em}
+.comp-foot .ph3{opacity:.45;border:1px dashed var(--line);border-radius:999px;padding:0 8px}
+.comp-foot .send{margin-left:auto;background:var(--accent);color:#fff;border:0;border-radius:4px;padding:2px 12px}
+.pop{position:absolute;left:var(--pad);right:var(--pad);bottom:100%;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:0 -8px 24px rgba(0,0,0,.3);display:none;max-height:180px;overflow:auto;z-index:20}
+.pop.show{display:block}
+.pop button{display:flex;justify-content:space-between;width:100%;background:none;border:0;padding:5px 8px;text-align:left}
+.pop button:hover{background:var(--panel2)}
+.pop small{color:var(--muted)}
+
+/* ---------- shared: Stage ---------- */
+.stage{display:flex;flex-direction:column;min-width:0;min-height:0;height:100%;position:relative;background:var(--bg)}
+.stage-bar{display:flex;gap:6px;align-items:center;padding:5px 8px;border-bottom:1px solid var(--line);background:var(--panel);flex:none}
+.stage-bar input{flex:1;max-width:380px;background:var(--panel2);border:1px solid var(--line);border-radius:var(--radius);padding:2px 8px}
+.stage-bar .seg{display:flex;border:1px solid var(--line);border-radius:var(--radius);overflow:hidden}
+.stage-bar .seg button{background:none;border:0;padding:2px 8px;color:var(--muted)}
+.stage-bar .seg button.on{background:var(--panel2);color:var(--text)}
+.editing{color:var(--muted);font-size:.9em;margin-left:auto;white-space:nowrap}
+.editing b{color:var(--text);font-weight:600}
+.stage-body{flex:1;display:flex;justify-content:center;align-items:stretch;min-height:0;padding:10px;overflow:auto}
+.stage-body iframe{border:1px solid var(--line);border-radius:4px;background:#fff;width:100%;height:100%;transition:width .2s}
+.frozen{position:absolute;inset:36px 0 0 0;display:none;align-items:center;justify-content:center;background:repeating-linear-gradient(45deg,rgba(122,162,247,.07) 0 12px,transparent 12px 24px);color:var(--muted);font-size:13px;z-index:5;text-align:center}
+body.dragging .A .frozen{display:flex}
+
+/* ---------- Variant A: IDE Dock ---------- */
+.A .ws{flex:1;display:flex;min-height:0;position:relative}
+.A .dock{display:flex;min-width:0;flex:none;background:var(--panel)}
+.A .dock.col{flex-direction:column}.A .dock.row{flex-direction:row}
+.A .dock>.slot{flex:1;min-width:0;min-height:0;border:0 solid var(--line)}
+.A .dock.col>.slot+.slot{border-top-width:3px}
+.A .dock.row>.slot+.slot{border-left-width:3px}
+.A .gutter{width:5px;cursor:col-resize;background:var(--line);flex:none}
+.A .gutter:hover{background:var(--accent)}
+.A .stagewrap{flex:1;min-width:240px;position:relative}
+.A .strip{width:24px;flex:none;background:var(--panel);border:0 solid var(--line);display:flex;flex-direction:column;gap:4px;padding:4px 0;align-items:center}
+.A .strip.left{border-right-width:1px}.A .strip.right{border-left-width:1px}
+.A .strip button{writing-mode:vertical-rl;background:var(--panel2);border:1px solid var(--line);border-radius:4px;padding:8px 2px;display:flex;gap:6px;align-items:center;font-size:11px}
+.A .strip.left button{transform:rotate(180deg)}
+.A .float{position:absolute;border:1px solid var(--accent);box-shadow:0 14px 40px rgba(0,0,0,.5);resize:both;overflow:hidden;z-index:10;min-width:280px;min-height:240px;border-radius:var(--radius)}
+.A .zones{position:absolute;inset:0;display:none;z-index:30;pointer-events:none}
+body.dragging .A .zones{display:block}
+.A .zone{position:absolute;top:8px;bottom:8px;width:90px;border:2px dashed var(--accent);border-radius:8px;background:rgba(122,162,247,.12);display:flex;align-items:center;justify-content:center;color:var(--accent);font-weight:600}
+.A .zone.l{left:8px}.A .zone.r{right:8px}
+.A .zone.hot{background:rgba(122,162,247,.35)}
+.A .dockbar{display:flex;justify-content:flex-end;padding:2px 4px;border-bottom:1px solid var(--line);background:var(--panel2);flex:none}
+.A .dockbar button{background:none;border:0;color:var(--muted);font-size:11px}
+.A .dockwrap{display:flex;flex-direction:column;flex:none;min-width:0}
+.A .dockwrap>.dock{flex:1;min-height:0}
+.ghost{position:fixed;pointer-events:none;z-index:100;background:var(--panel);border:1px solid var(--accent);border-radius:6px;padding:6px 12px;opacity:.9}
+
+/* ---------- Variant B: Floating Canvas ---------- */
+.B .ws{flex:1;position:relative;min-height:0;background:radial-gradient(1200px 600px at 70% -10%,rgba(167,139,250,.12),transparent),var(--bg)}
+.B .stagewrap{position:absolute;inset:0;transition:padding .15s}
+.B .stage{background:transparent}
+.B .stage-bar{margin:10px 10px 0;border:1px solid var(--line);border-radius:var(--radius);backdrop-filter:blur(10px)}
+.B .stage-body iframe{border-radius:10px;border:0;box-shadow:0 20px 60px rgba(0,0,0,.5)}
+.B .win{position:absolute;border:1px solid var(--line);border-radius:var(--radius);overflow:hidden;box-shadow:0 24px 60px rgba(0,0,0,.55);backdrop-filter:blur(18px);resize:both;min-width:300px;min-height:260px;z-index:10}
+.B .win.snapped{resize:none;border-radius:0;top:0!important;bottom:0;height:auto!important}
+.B .win .chat{background:transparent}
+.B .tray{position:absolute;left:12px;bottom:14px;display:flex;gap:8px;z-index:20}
+.B .tray button{display:flex;gap:6px;align-items:center;background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:6px 12px;backdrop-filter:blur(12px)}
+.B .snaphint{position:absolute;top:0;bottom:0;width:6px;background:var(--accent);opacity:0;z-index:25;transition:opacity .1s}
+.B .snaphint.l{left:0}.B .snaphint.r{right:0}
+.B .snaphint.on{opacity:.8}
+
+/* ---------- Variant C: Agent Rail ---------- */
+.C .topbar{height:46px;background:var(--bg);border-bottom:0}
+.C .ws{flex:1;display:flex;min-height:0;position:relative;padding:0 10px 10px;gap:10px}
+.C .ws.flip{flex-direction:row-reverse}
+.C .rail{width:56px;flex:none;display:flex;flex-direction:column;align-items:center;gap:10px;padding-top:6px}
+.C .av{width:40px;height:40px;border-radius:12px;border:2px solid transparent;display:flex;align-items:center;justify-content:center;color:#fff;font-weight:700;position:relative;cursor:pointer}
+.C .av.open{border-color:var(--text)}
+.C .av .badge{position:absolute;top:-5px;right:-5px;background:var(--warn);color:#fff;border-radius:999px;font-size:10px;padding:0 5px}
+.C .av .st{position:absolute;bottom:-3px;right:-3px;width:11px;height:11px;border-radius:50%;border:2px solid var(--bg)}
+.C .railbtn{width:40px;height:32px;border-radius:10px;border:1px dashed var(--line);background:none;color:var(--muted)}
+.C .drawer{display:flex;gap:10px;flex:none;min-height:0}
+.C .drawer.overlay{position:absolute;top:0;bottom:10px;z-index:15}
+.C .ws:not(.flip) .drawer.overlay{left:76px}.C .ws.flip .drawer.overlay{right:76px}
+.C .drawer.overlay .tile{box-shadow:0 20px 50px rgba(0,0,0,.18)}
+.C .tile{width:380px;border:1px solid var(--line);border-radius:var(--radius);overflow:hidden;display:flex;flex-direction:column;min-height:0}
+.C .stagewrap{flex:1;min-width:300px;border:1px solid var(--line);border-radius:var(--radius);overflow:hidden}
+.C .chat-head{cursor:default}
+.C .m-user{border-radius:14px 14px 4px 14px}
+.C details.tool{background:none;border:0;border-left:2px solid var(--line);border-radius:0}
+.C details.tool summary{padding:2px 8px}
+
+/* ---------- Variant D: B2 Docked Minimal ---------- */
+body.vD.dark{--bg:#000;--panel:#000;--panel2:#0e0e0e;--line:#232323;--text:#ededed;--muted:#8a8a8a;--accent:#ededed;--ok:#3fb46f;--bad:#e5484d;--warn:#d9a441;--radius:10px;--fs:13px;--pad:12px}
+body.vD.light{--bg:#fff;--panel:#fff;--panel2:#f6f6f6;--line:#e9e9e9;--text:#111;--muted:#7a7a7a;--accent:#111;--ok:#1f9d55;--bad:#d14343;--warn:#b7791f;--radius:10px;--fs:13px;--pad:12px}
+.D .topbar{border-bottom:1px solid var(--line)}
+.D .m-user{background:var(--panel2);color:var(--text);border:1px solid var(--line)}
+.D .comp-foot .send{background:var(--text);color:var(--bg)}
+.D .composer textarea:focus{border-color:var(--muted)}
+.D .ws{flex:1;display:flex;min-height:0;position:relative}
+.D .ws.right{flex-direction:row-reverse}
+.D .dock{display:flex;flex-direction:column;flex:none;min-width:0;position:relative;background:var(--panel)}
+.D .dockbar{height:34px;display:flex;align-items:center;gap:6px;padding:0 8px 0 12px;border-bottom:1px solid var(--line);color:var(--muted);cursor:grab;flex:none;font-size:12px;letter-spacing:.04em;text-transform:uppercase}
+.D .dockbar button{background:none;border:0;color:var(--muted);border-radius:6px;padding:2px 6px;font-size:13px;text-transform:none}
+.D .dockbar button:hover{background:var(--panel2);color:var(--text)}
+.D .group{flex:1;display:flex;flex-direction:column;min-height:0}
+.D .group+.group{border-top:1px solid var(--line)}
+.D .tabs{display:flex;align-items:flex-end;gap:2px;padding:6px 8px 0;border-bottom:1px solid var(--line);flex:none;min-height:36px}
+.D .tabs.hot{background:var(--panel2)}
+.D .tab{display:flex;gap:7px;align-items:center;padding:5px 10px;border:1px solid transparent;border-bottom:0;border-radius:8px 8px 0 0;margin-bottom:-1px;color:var(--muted);cursor:grab;white-space:nowrap}
+.D .tab.on{color:var(--text);background:var(--panel);border-color:var(--line)}
+.D .tab .x{opacity:0;padding:0 2px;border-radius:4px}
+.D .tab:hover .x{opacity:.7}.D .tab .x:hover{background:var(--panel2)}
+.D .tabadd{background:none;border:0;color:var(--muted);padding:4px 8px;align-self:center}
+.D .group .chat-head{cursor:default}
+.D .group .chat-head .aname,.D .group .chat-head>.dot{display:none}
+.D .splitzone{position:absolute;left:8px;right:8px;bottom:8px;height:42%;border:1.5px dashed var(--muted);border-radius:10px;display:none;align-items:center;justify-content:center;color:var(--muted);background:var(--panel);opacity:.92;z-index:5}
+body.dtab-drag .D .splitzone{display:flex}
+.D .splitzone.hot{border-color:var(--text);color:var(--text)}
+.D .gutter{width:1px;background:var(--line);flex:none;cursor:col-resize;position:relative}
+.D .gutter::after{content:"";position:absolute;inset:0 -4px}
+.D .gutter:hover{background:var(--muted)}
+.D .stagewrap{flex:1;min-width:300px;position:relative}
+.D .stage-bar{margin:10px 10px 0;border:1px solid var(--line);border-radius:var(--radius)}
+.D .stage-body iframe{border-radius:10px;border:1px solid var(--line)}
+body.dragging .D .frozen{display:flex}
+.D .frozen{inset:0;background:var(--bg);opacity:.9;flex-direction:column;gap:4px}
+.D .frozen.nodrop{color:var(--bad)}
+.D .edgehint{position:absolute;top:0;bottom:0;width:50%;display:none;z-index:30;pointer-events:none;align-items:center;justify-content:center;color:var(--muted)}
+body.dhandle-drag .D .edgehint{display:flex}
+.D .edgehint.l{left:0}.D .edgehint.r{right:0}
+.D .edgehint.hot{color:var(--text)}
+.D .edgehint.hot::before{content:"";position:absolute;top:0;bottom:0;width:420px;border:1.5px dashed var(--text);border-radius:10px;margin:8px;opacity:.6}
+.D .edgehint.l.hot::before{left:0}.D .edgehint.r.hot::before{right:0}
+.D .tray{position:absolute;bottom:18px;width:300px;z-index:20}
+.D .tray .tlabel{position:absolute;bottom:calc(var(--h0) + 10px);font-size:11px;color:var(--muted);opacity:0;transition:opacity .2s}
+.D .tray:hover .tlabel{opacity:1;bottom:calc(var(--full) + 6px)}
+.D .tray{height:calc(var(--h0) + 22px)}
+.D .tray:hover{height:calc(var(--full) + 24px)}
+.D .tcard{position:absolute;left:0;right:0;bottom:0;background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:12px;padding:10px 12px;box-shadow:0 8px 28px rgba(0,0,0,.16);cursor:pointer;transform-origin:bottom center;
+  transform:translateY(calc(var(--i) * -9px)) scale(calc(1 - var(--i) * .05));opacity:calc(1 - var(--i) * .25);transition:transform .28s cubic-bezier(.2,.8,.2,1),opacity .28s;z-index:calc(10 - var(--i))}
+.D .tray:hover .tcard{transform:translateY(calc(var(--off) * -1));opacity:1}
+.D .tcard .row1{display:flex;align-items:center;gap:8px}
+.D .tcard .st{color:var(--muted);font-size:12px;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.D .tcard.need{border-color:var(--warn);animation:pulse 1.6s ease-in-out infinite}
+@keyframes pulse{50%{box-shadow:0 0 0 4px rgba(217,164,65,.22),0 8px 28px rgba(0,0,0,.16)}}
+.D .tcard .acts{display:flex;gap:6px;margin-top:8px}
+.D .tcard .acts button{border:1px solid var(--line);background:var(--panel2);border-radius:6px;padding:2px 10px}
+.D .tcard .acts .yes{background:var(--ok);border-color:var(--ok);color:#fff}
+.D .tray.hot .tcard:first-of-type{border-color:var(--text)}
+.D .traydrop{position:absolute;bottom:18px;width:300px;height:56px;border:1.5px dashed var(--muted);border-radius:12px;display:none;align-items:center;justify-content:center;color:var(--muted);z-index:19}
+body.dtab-drag .D .traydrop{display:flex}
+.D .traydrop.hot{border-color:var(--text);color:var(--text)}
+
+/* ---------- prototype switcher ---------- */
+#switcher{position:fixed;left:50%;top:3px;transform:translateX(-50%);z-index:999;display:flex;align-items:center;gap:6px;background:#111;color:#fff;border:2px solid #ffde59;border-radius:999px;padding:4px 6px;box-shadow:0 8px 24px rgba(0,0,0,.5);font:600 12px/1 system-ui}
+#switcher button{background:#ffde59;color:#111;border:0;border-radius:999px;width:26px;height:26px;font-weight:800}
+#switcher span{padding:0 10px;white-space:nowrap}
+#switcher small{opacity:.6;font-weight:400}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<div id="switcher"><button id="prev">←</button><span id="vlabel"></span><button id="next">→</button></div>
+<script>
+// ===== shared fake data =====
+const AGENTS = {
+  claude:{name:'Claude Code',short:'C',color:'#d97757',models:['Opus 5.5','Sonnet 5.5','Haiku 5.5'],efforts:['low','medium','high','max'],sessions:['Hero redesign','Fix nav jump','+ New session'],
+    cmds:[['/compact','compact context'],['/clear','new conversation'],['/review','review changes'],['/grilling','skill'],['/wayfinder','skill'],['/prototype','skill'],['/mcp','MCP servers']]},
+  codex:{name:'Codex',short:'X',color:'#3fa37a',models:['gpt-5.5-codex','gpt-5.5'],efforts:['minimal','low','medium','high'],sessions:['Pricing section','+ New session'],
+    cmds:[['/new','new thread'],['/diff','show git diff'],['/review','review'],['/approvals','approval mode'],['/model','pick model']]},
+  agy:{name:'Antigravity',short:'A',color:'#4c7df0',models:['Gemini 3.5 Pro','Gemini 3.5 Flash'],efforts:['low','high'],sessions:['Nav bug','+ New session'],
+    cmds:[['/plan','plan mode'],['/review','review'],['/skills','list skills']]},
+};
+const FILES = ['src/components/Hero.tsx','src/components/Nav.tsx','src/sections/Pricing.tsx','src/App.tsx','src/index.css','package.json'];
+const HERO_DIFF = `@@ -8,9 +8,12 @@ export function Hero() {
+-  <section className="hero">
+-    <h1 className="text-4xl">Notes that think with you</h1>
++  <section className="hero bg-gradient-to-br from-indigo-600 to-fuchsia-500">
++    <h1 className="text-6xl font-black tracking-tight">
++      Notes that think with you
++    </h1>
+     <p className="lead">Capture, link and recall anything.</p>
+-    <a className="btn">Get started</a>
++    <a className="btn btn-lg">Start free</a>
+   </section>`;
+const PRICING_DIFF = `@@ -0,0 +1,6 @@
++export function Pricing() {
++  const tiers = [
++    { name: 'Free', price: 0 },
++    { name: 'Pro', price: 8 },
++    { name: 'Team', price: 20 },
++  ];`;
+const msgs = {
+  claude:[
+    {t:'user',x:'Make the hero bolder — bigger headline and a gradient background.'},
+    {t:'tool',n:'Read',a:'src/components/Hero.tsx',meta:'42 lines',body:'export function Hero() { … }'},
+    {t:'tool',n:'Edit',a:'src/components/Hero.tsx',add:6,del:3,diff:HERO_DIFF,open:true},
+    {t:'text',x:'Headline is now 56px / black weight, and the hero has an indigo→fuchsia gradient. The Stage reloaded with the change.'},
+    {t:'perm',cmd:'npm install @fontsource/inter',why:'Bash — install a font package',state:'pending'},
+  ],
+  codex:[
+    {t:'user',x:'Add a pricing section with 3 tiers under the features.'},
+    {t:'todo',items:[['Create Pricing component','d'],['Mount it in App.tsx','c'],['Match card styles','']]},
+    {t:'tool',n:'Write',a:'src/sections/Pricing.tsx',add:48,del:0,diff:PRICING_DIFF},
+    {t:'changes',files:2,add:54,del:1},
+    {t:'typing',x:'Wiring Pricing into App.tsx'},
+  ],
+  agy:[
+    {t:'user',x:'Why does the nav jump when I scroll?'},
+    {t:'tool',n:'Read',a:'src/components/Nav.tsx',meta:'31 lines',body:'const [stuck, setStuck] = useState(false) …'},
+    {t:'text',x:'The nav switches from static to fixed at 80px without reserving its height, so content shifts by 64px. Want me to add a spacer or use position: sticky?'},
+  ],
+};
+const sel = {claude:{model:0,effort:1,session:0},codex:{model:0,effort:2,session:0},agy:{model:0,effort:1,session:0}};
+const esc = s => String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+function diffHTML(d){return '<div class="diff">'+d.split('\n').map(l=>`<div class="${l.startsWith('@@')?'hunk':l[0]==='+'?'add':l[0]==='-'?'del':''}">${esc(l)}</div>`).join('')+'</div>'}
+function msgHTML(m,id,i){
+  switch(m.t){
+    case 'user':return `<div class="m-user">${esc(m.x)}</div>`;
+    case 'text':return `<div class="m-text">${esc(m.x)}</div>`;
+    case 'typing':return `<div class="typing">${esc(m.x)}</div>`;
+    case 'tool':return `<details class="tool" ${m.open?'open':''}><summary><span class="tname">${m.n}</span> ${esc(m.a)} ${m.add!=null?`<span class="stat-add">+${m.add}</span> <span class="stat-del">−${m.del}</span>`:`<small>${m.meta||''}</small>`}</summary>${m.diff?diffHTML(m.diff):`<div class="tbody">${esc(m.body||'')}</div>`}</details>`;
+    case 'perm':return m.state==='pending'
+      ?`<div class="perm"><b>${AGENTS[id].name} wants to run a command</b><code>$ ${esc(m.cmd)}</code><div class="row"><button class="yes" data-act="perm" data-a="${id}" data-i="${i}" data-v="approved">Approve</button><button class="always" data-act="perm" data-a="${id}" data-i="${i}" data-v="approved (always for npm)">Always</button><button class="no" data-act="perm" data-a="${id}" data-i="${i}" data-v="denied">Deny</button></div></div>`
+      :`<div class="perm done">$ ${esc(m.cmd)} — ${m.state}</div>`;
+    case 'todo':return `<div class="todo"><b>Plan</b>${m.items.map(([x,s])=>`<div class="${s}">${s==='d'?'✓':s==='c'?'▶':'○'} ${esc(x)}</div>`).join('')}</div>`;
+    case 'changes':return `<div class="changes"><span>${m.files} files changed <span class="stat-add">+${m.add}</span> <span class="stat-del">−${m.del}</span> this turn</span><button data-act="alldiff" data-a="${id}">Review diff</button></div>`;
+  }
+}
+function msgsHTML(id){return msgs[id].map((m,i)=>msgHTML(m,id,i)).join('')}
+function opts(arr,cur){return arr.map((x,i)=>`<option ${i===cur?'selected':''} value="${i}">${esc(x)}</option>`).join('')}
+// headBtns: layout-specific buttons injected into the panel header
+function chatHTML(id,headBtns=''){
+  const a=AGENTS[id],s=sel[id];
+  return `<div class="chat" data-agent="${id}">
+    <div class="chat-head" data-drag="${id}"><span class="dot" style="background:${a.color}"></span><span class="aname">${a.name}</span>
+      <select data-sel="session" data-a="${id}" title="Session">${opts(a.sessions,s.session)}</select>
+      <div class="hbtns">${headBtns}</div></div>
+    <div class="chat-sub"><label>Model <select data-sel="model" data-a="${id}">${opts(a.models,s.model)}</select></label>
+      <label>Effort <select data-sel="effort" data-a="${id}">${opts(a.efforts,s.effort)}</select></label>
+      <span class="pill" title="Permission mode">Ask before commands</span></div>
+    <div class="msgs">${msgsHTML(id)}</div>
+    <div class="composer"><div class="pop"></div>
+      <textarea data-comp="${id}" placeholder="Ask ${a.name}…  @ for files, / for commands & skills"></textarea>
+      <div class="comp-foot"><span>@ files</span><span>/ skills</span><span class="ph3" title="Phase 3">📷 Snapshot</span><span class="ph3" title="Phase 3">● Record</span><button class="send" data-act="send" data-a="${id}">Send</button></div>
+    </div></div>`;
+}
+function refreshMsgs(id){const el=document.querySelector(`.chat[data-agent="${id}"] .msgs`);if(el){el.innerHTML=msgsHTML(id);el.scrollTop=el.scrollHeight}}
+
+const SITE = `<!doctype html><html><head><style>
+body{margin:0;font-family:system-ui;color:#111}nav{display:flex;justify-content:space-between;padding:14px 32px;border-bottom:1px solid #eee}
+.hero{padding:70px 32px;color:#fff;background:linear-gradient(135deg,#4f46e5,#d946ef)}h1{font-size:52px;margin:0 0 10px;font-weight:900;letter-spacing:-.02em}
+.btn{display:inline-block;margin-top:18px;background:#fff;color:#4f46e5;padding:12px 22px;border-radius:8px;font-weight:700}
+.f{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:16px;padding:32px}.f div{border:1px solid #eee;border-radius:10px;padding:18px}
+</style></head><body><nav><b>Acme Notes</b><span>Features · Pricing · Login</span></nav>
+<section class="hero"><h1>Notes that think with you</h1><p>Capture, link and recall anything.</p><a class="btn">Start free</a></section>
+<section class="f"><div><b>Linked</b><p>Backlinks everywhere.</p></div><div><b>Fast</b><p>Search in 20ms.</p></div><div><b>Private</b><p>Local first.</p></div></section></body></html>`;
+let device='Desktop';
+function stageHTML(extra=''){
+  const w={Desktop:'100%',Tablet:'820px',Phone:'390px'}[device];
+  return `<div class="stage"><div class="stage-bar"><button class="tbtn" title="Reload">↻</button><input value="http://localhost:5173/" />
+    <div class="seg">${['Desktop','Tablet','Phone'].map(d=>`<button data-act="device" data-v="${d}" class="${d===device?'on':''}">${d}</button>`).join('')}</div>
+    <span class="editing"><span class="dot" style="display:inline-block;background:${AGENTS.codex.color}"></span> <b>Codex</b> editing App.tsx · auto-reload on</span></div>
+    <div class="stage-body"><iframe style="width:${w}" srcdoc="${esc(SITE)}"></iframe></div>${extra}</div>`;
+}
+
+// ===== Variant A: IDE Dock =====
+const A = {left:['claude'],right:['codex','agy'],leftW:370,rightW:390,leftDir:'col',rightDir:'col',floating:{},min:{}};
+function aSideOf(id){return A.left.includes(id)?'left':A.right.includes(id)?'right':null}
+function aDetach(id){A.left=A.left.filter(x=>x!==id);A.right=A.right.filter(x=>x!==id);delete A.floating[id];delete A.min[id]}
+function aBtns(id,isFloat){return `<button data-act="a-dock" data-a="${id}" data-v="left" title="Dock left">◧</button><button data-act="a-dock" data-a="${id}" data-v="right" title="Dock right">◨</button>${isFloat?'':`<button data-act="a-float" data-a="${id}" title="Float">⧉</button>`}<button data-act="a-min" data-a="${id}" title="Minimize to edge">—</button><button data-act="close" data-a="${id}" title="Close">✕</button>`}
+function aDock(side){
+  const ids=A[side].filter(id=>!A.min[id]);
+  if(!ids.length)return '';
+  const dock=`<div class="dockwrap" style="width:${A[side+'W']}px"><div class="dockbar"><button data-act="a-dir" data-v="${side}" title="Toggle split direction">${A[side+'Dir']==='col'?'⇵ stacked':'⇆ side by side'}</button></div><div class="dock ${A[side+'Dir']}">${ids.map(id=>`<div class="slot">${chatHTML(id,aBtns(id))}</div>`).join('')}</div></div>`;
+  const g=`<div class="gutter" data-gutter="${side}"></div>`;
+  return side==='left'?dock+g:g+dock;
+}
+function aStrip(side){const ids=Object.keys(A.min).filter(id=>A.min[id]===side);return ids.length?`<div class="strip ${side}">${ids.map(id=>`<button data-act="a-restore" data-a="${id}"><span class="dot" style="background:${AGENTS[id].color}"></span>${AGENTS[id].name}</button>`).join('')}</div>`:''}
+function renderA(){
+  return `<div class="A" style="display:flex;flex-direction:column;height:100%">${topbar('IDE Dock')}
+  <div class="ws" id="ws">${aStrip('left')}${aDock('left')}
+    <div class="stagewrap">${stageHTML('<div class="frozen">Stage paused while you drag<br><small>(option a: native view hidden / swapped for a screenshot during overlays)</small></div>')}</div>
+    ${aDock('right')}${aStrip('right')}
+    ${Object.entries(A.floating).map(([id,f])=>`<div class="float" data-float="${id}" style="left:${f.x}px;top:${f.y}px;width:${f.w}px;height:${f.h}px">${chatHTML(id,aBtns(id,true))}</div>`).join('')}
+    <div class="zones"><div class="zone l" data-zone="left">Dock left</div><div class="zone r" data-zone="right">Dock right</div></div>
+  </div></div>`;
+}
+
+// ===== Variant B: Floating Canvas =====
+const B = {wins:{claude:{x:20,y:70,w:400,h:600,snap:null},codex:{x:null,y:90,w:400,h:560,snap:'right'}},min:['agy']};
+function bBtns(id){return `<button data-act="b-snap" data-a="${id}" data-v="left" title="Snap left">⇤</button><button data-act="b-snap" data-a="${id}" data-v="right" title="Snap right">⇥</button><button data-act="b-min" data-a="${id}" title="Minimize">—</button><button data-act="close" data-a="${id}" title="Close">✕</button>`}
+function renderB(){
+  const pl=Object.values(B.wins).filter(w=>w.snap==='left').reduce((s,w)=>Math.max(s,w.w),0);
+  const pr=Object.values(B.wins).filter(w=>w.snap==='right').reduce((s,w)=>Math.max(s,w.w),0);
+  return `<div class="B" style="display:flex;flex-direction:column;height:100%">${topbar('Floating Canvas')}
+  <div class="ws" id="ws"><div class="stagewrap" style="padding-left:${pl}px;padding-right:${pr}px">${stageHTML()}</div>
+    ${Object.entries(B.wins).map(([id,w])=>{
+      const pos=w.snap==='left'?'left:0;':w.snap==='right'?'right:0;':`left:${w.x}px;top:${w.y}px;height:${w.h}px;`;
+      return `<div class="win ${w.snap?'snapped':''}" data-win="${id}" style="${pos}width:${w.w}px;${w.snap?'height:100%;':''}">${chatHTML(id,bBtns(id))}</div>`}).join('')}
+    <div class="snaphint l"></div><div class="snaphint r"></div>
+    <div class="tray">${B.min.map(id=>`<button data-act="b-restore" data-a="${id}"><span class="dot" style="background:${AGENTS[id].color}"></span>${AGENTS[id].name}</button>`).join('')}</div>
+  </div></div>`;
+}
+
+// ===== Variant C: Agent Rail =====
+const C = {open:['claude'],pinned:true,flip:false};
+const status = {claude:{c:'#e0b04f',badge:1},codex:{c:'#4fbf7f'},agy:{c:'#9aa3b2'}};
+function renderC(){
+  const ids=Object.keys(AGENTS).filter(id=>!closed.has(id));
+  return `<div class="C" style="display:flex;flex-direction:column;height:100%">${topbar('Agent Rail')}
+  <div class="ws ${C.flip?'flip':''}" id="ws">
+    <div class="rail">${ids.map(id=>`<div class="av ${C.open.includes(id)?'open':''}" style="background:${AGENTS[id].color}" data-act="c-toggle" data-a="${id}" title="${AGENTS[id].name}">${AGENTS[id].short}${status[id].badge?`<span class="badge">${status[id].badge}</span>`:''}<span class="st" style="background:${status[id].c}"></span></div>`).join('')}
+      <button class="railbtn" data-act="add" title="New Agent Panel">+</button><div style="flex:1"></div>
+      <button class="railbtn" data-act="c-pin" title="Pin drawer (push Stage) / unpin (overlay)">${C.pinned?'📌':'📍'}</button>
+      <button class="railbtn" data-act="c-flip" title="Move rail to other side">⇄</button></div>
+    ${C.open.length?`<div class="drawer ${C.pinned?'':'overlay'}">${C.open.map(id=>`<div class="tile">${chatHTML(id,`<button data-act="c-left" data-a="${id}" title="Move earlier">‹</button><button data-act="c-right" data-a="${id}" title="Move later">›</button><button data-act="c-toggle" data-a="${id}" title="Collapse to rail">—</button>`)}</div>`).join('')}</div>`:''}
+    <div class="stagewrap">${stageHTML()}</div>
+  </div></div>`;
+}
+
+// ===== Variant D: B2 Docked Minimal (one Dock: tabs + up to 2 stacked areas, Tray, no floating) =====
+const D = {side:'right',w:420,collapsed:false,groups:[{tabs:['claude','codex'],active:'claude'}],tray:['agy'],
+  theme:matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'};
+function dStatus(id){
+  if(msgs[id].some(m=>m.t==='perm'&&m.state==='pending'))return ['need','Needs approval'];
+  const last=msgs[id][msgs[id].length-1];
+  if(last.t==='typing')return ['busy',last.x+'…'];
+  return ['done','Done ✓ · '+(last.x||'').slice(0,46)];
+}
+function dRemove(id){
+  D.tray=D.tray.filter(x=>x!==id);
+  D.groups.forEach(g=>{g.tabs=g.tabs.filter(x=>x!==id);if(g.active===id)g.active=g.tabs[0]});
+  D.groups=D.groups.filter(g=>g.tabs.length);
+}
+function dAdd(id,group){
+  if(!group){if(!D.groups.length)D.groups.push({tabs:[],active:null});group=D.groups[0]}
+  group.tabs.push(id);group.active=id;D.collapsed=false;
+}
+function dTrayIds(){const ids=D.collapsed?[...D.tray,...D.groups.flatMap(g=>g.tabs)]:[...D.tray];return ids.sort((a,b)=>(dStatus(b)[0]==='need')-(dStatus(a)[0]==='need'))}
+function dTray(){
+  const ids=dTrayIds(),edge=(D.collapsed||!D.groups.length?0:D.w)+18;
+  const pos=D.side==='right'?`right:${edge}px`:`left:${edge}px`;
+  const drop=`<div class="traydrop" data-traydrop style="${pos};z-index:25">Drop to minimize</div>`;
+  if(!ids.length)return drop;
+  const hs=ids.map(id=>dStatus(id)[0]==='need'?98:60);
+  let off=0;const offs=hs.map(h=>{const o=off;off+=h+8;return o});
+  return drop+`<div class="tray" style="${pos};--h0:${hs[0]}px;--full:${off-8}px"><div class="tlabel">Minimized · ${ids.length}</div>${ids.map((id,i)=>{
+    const [k,s]=dStatus(id),pi=msgs[id].findIndex(m=>m.t==='perm'&&m.state==='pending');
+    return `<div class="tcard ${k}" style="--i:${i};--off:${offs[i]}px;height:${hs[i]}px" data-act="d-restore" data-a="${id}">
+      <div class="row1"><span class="dot" style="background:${AGENTS[id].color}"></span><b>${AGENTS[id].name}</b><small style="margin-left:auto;color:var(--muted)">${AGENTS[id].sessions[sel[id].session]}</small></div>
+      <div class="st">${esc(s)}</div>
+      ${k==='need'?`<div class="acts"><button class="yes" data-act="perm" data-a="${id}" data-i="${pi}" data-v="approved">Approve</button><button data-act="perm" data-a="${id}" data-i="${pi}" data-v="denied">Deny</button><button data-act="d-restore" data-a="${id}">Open</button></div>`:''}
+    </div>`}).join('')}</div>`;
+}
+function renderD(){
+  const showDock=!D.collapsed&&D.groups.length;
+  const dock=showDock?`<div class="dock" style="width:${D.w}px">
+      <div class="dockbar" data-dhandle><span>⠿ Agents</span><span class="spacer"></span>
+        <button data-act="d-side" title="Move Dock to the other side">⇄</button><button data-act="d-collapse" title="Hide Dock (Ctrl+B)">${D.side==='right'?'⟩':'⟨'}</button></div>
+      ${D.groups.map((g,gi)=>`<div class="group" data-group="${gi}">
+        <div class="tabs" data-tabs="${gi}">${g.tabs.map(id=>`<div class="tab ${id===g.active?'on':''}" data-dtab="${id}" data-g="${gi}"><span class="dot" style="background:${AGENTS[id].color}"></span>${AGENTS[id].name}<span class="x" data-act="d-min" data-a="${id}" title="Minimize to Tray">—</span></div>`).join('')}
+          <button class="tabadd" data-act="add" title="New Agent Panel">+</button></div>
+        ${chatHTML(g.active,`<button data-act="d-min" data-a="${g.active}" title="Minimize to Tray">—</button><button data-act="close" data-a="${g.active}" title="Close">✕</button>`)}
+      </div>`).join('')}
+      ${D.groups.length<2?'<div class="splitzone" data-splitzone>Drop here to stack below</div>':''}
+    </div><div class="gutter" data-dgutter></div>`:'';
+  return `<div class="D" style="display:flex;flex-direction:column;height:100%">
+    <div class="topbar"><span class="brand">Harness</span><span class="proj">📁 acme-site ▾</span><span style="color:var(--muted)">variant: B2 Docked Minimal</span><span class="spacer"></span>
+      <button class="tbtn" data-act="d-collapse" title="Ctrl+B">${D.collapsed?'Show Dock':'Hide Dock'} <small style="color:var(--muted)">Ctrl+B</small></button>
+      <button class="tbtn" data-act="d-theme" title="Theme">${D.theme==='dark'?'○ Light':'● Dark'}</button>
+      <button class="tbtn" data-act="add">+ Agent Panel</button></div>
+    <div class="ws ${D.side}" id="ws">${dock}
+      <div class="stagewrap">${stageHTML('<div class="frozen" id="dfrozen"><span>Stage paused while you drag</span><small>(native view hidden; nothing can be dropped on the Stage)</small></div>')}</div>
+      ${dTray()}
+      <div class="edgehint l">Dock left</div><div class="edgehint r">Dock right</div>
+    </div></div>`;
+}
+
+// ===== shell =====
+const closed = new Set();
+function topbar(name){return `<div class="topbar"><span class="brand">Harness</span><span class="proj">📁 acme-site ▾</span><span style="color:var(--muted)">variant: ${name}</span><span class="spacer"></span><button class="tbtn" data-act="add">+ Agent Panel</button></div>`}
+const VARIANTS = {D:['B2 Docked Minimal',renderD],A:['IDE Dock',renderA],B:['Floating Canvas',renderB],C:['Agent Rail',renderC]};
+const KEYS = Object.keys(VARIANTS);
+let V = new URLSearchParams(location.search).get('variant'); if(!VARIANTS[V]) V='D';
+function render(){
+  document.body.className='v'+V+(V==='D'?' '+D.theme:'');
+  document.getElementById('app').innerHTML=VARIANTS[V][1]();
+  document.getElementById('vlabel').innerHTML=`${V} (${VARIANTS[V][0]}) <small>← → to switch</small>`;
+  document.querySelectorAll('.msgs').forEach(m=>m.scrollTop=m.scrollHeight);
+}
+function go(d){V=KEYS[(KEYS.indexOf(V)+d+KEYS.length)%KEYS.length];const u=new URL(location);u.searchParams.set('variant',V);history.replaceState(null,'',u);render()}
+document.getElementById('prev').onclick=()=>go(-1);document.getElementById('next').onclick=()=>go(1);
+addEventListener('keydown',e=>{if(e.target.closest('input,textarea,select,[contenteditable]'))return;if(e.key==='ArrowLeft')go(-1);if(e.key==='ArrowRight')go(1)});
+
+function openAgent(id){
+  closed.delete(id);
+  if(V==='A'){aDetach(id);A.right.push(id)}
+  if(V==='B'){B.min=B.min.filter(x=>x!==id);B.wins[id]={x:120+Math.random()*200,y:80+Math.random()*80,w:380,h:520,snap:null}}
+  if(V==='C'){if(!C.open.includes(id))C.open.push(id)}
+  if(V==='D'){dRemove(id);dAdd(id)}
+  render();
+}
+function closeAgent(id){
+  closed.add(id);aDetach(id);dRemove(id);delete B.wins[id];B.min=B.min.filter(x=>x!==id);C.open=C.open.filter(x=>x!==id);render();
+}
+
+// ===== clicks =====
+document.addEventListener('click',e=>{
+  const t=e.target.closest('[data-act]');
+  document.querySelectorAll('.menu').forEach(m=>{if(!m.contains(e.target))m.remove()});
+  if(!t)return;
+  const act=t.dataset.act,id=t.dataset.a,v=t.dataset.v;
+  if(act==='perm'){msgs[id][+t.dataset.i].state=v;msgs[id].push({t:'text',x:v.startsWith('approved')?'Installed @fontsource/inter and imported it in index.css.':'OK — skipped the install. I can use a system font stack instead.'});if(id==='claude')status.claude.badge=0;if(V==='D')render();else refreshMsgs(id)}
+  // D
+  if(act==='d-min'){dRemove(id);D.tray.push(id);render()}
+  if(act==='d-restore'){const was=D.collapsed;dRemove(id);dAdd(id);if(was)D.collapsed=false;render()}
+  if(act==='d-side'){D.side=D.side==='right'?'left':'right';render()}
+  if(act==='d-collapse'){D.collapsed=!D.collapsed;render()}
+  if(act==='d-theme'){D.theme=D.theme==='dark'?'light':'dark';render()}
+  if(act==='alldiff'){msgs[id].push({t:'tool',n:'git diff',a:'2 files',add:54,del:1,diff:PRICING_DIFF+'\n@@ App.tsx @@\n-      <Features />\n+      <Features />\n+      <Pricing />',open:true});refreshMsgs(id)}
+  if(act==='send')send(id);
+  if(act==='device'){device=v;render()}
+  if(act==='add'){
+    const r=t.getBoundingClientRect(),m=document.createElement('div');m.className='menu';
+    m.style.left=Math.min(r.left,innerWidth-190)+'px';m.style.top=(r.bottom+4)+'px';
+    m.innerHTML=Object.entries(AGENTS).map(([k,a])=>`<button data-act="open" data-a="${k}"><span class="dot" style="background:${a.color}"></span>${a.name}</button>`).join('');
+    setTimeout(()=>document.body.appendChild(m));
+  }
+  if(act==='open'){t.closest('.menu').remove();openAgent(id)}
+  if(act==='close')closeAgent(id);
+  // A
+  if(act==='a-dock'){aDetach(id);A[v].push(id);render()}
+  if(act==='a-float'){const r=t.closest('.chat').getBoundingClientRect(),ws=document.getElementById('ws').getBoundingClientRect();aDetach(id);A.floating[id]={x:Math.max(40,r.left-ws.left+40),y:40,w:380,h:520};render()}
+  if(act==='a-min'){const side=aSideOf(id)||'right';aDetach(id);A[side].push(id);A.min[id]=side;render()}
+  if(act==='a-restore'){delete A.min[id];render()}
+  if(act==='a-dir'){A[v+'Dir']=A[v+'Dir']==='col'?'row':'col';render()}
+  // B
+  if(act==='b-snap'){B.wins[id].snap=B.wins[id].snap===v?null:v;if(!B.wins[id].snap){B.wins[id].x=v==='left'?40:innerWidth-B.wins[id].w-60;B.wins[id].y=80}render()}
+  if(act==='b-min'){delete B.wins[id];B.min.push(id);render()}
+  if(act==='b-restore'){openAgent(id)}
+  // C
+  if(act==='c-toggle'){C.open=C.open.includes(id)?C.open.filter(x=>x!==id):[...C.open,id];render()}
+  if(act==='c-pin'){C.pinned=!C.pinned;render()}
+  if(act==='c-flip'){C.flip=!C.flip;render()}
+  if(act==='c-left'||act==='c-right'){const i=C.open.indexOf(id),j=i+(act==='c-left'?-1:1);if(j>=0&&j<C.open.length){[C.open[i],C.open[j]]=[C.open[j],C.open[i]];render()}}
+});
+document.addEventListener('change',e=>{
+  const s=e.target.closest('[data-sel]');if(!s)return;
+  const id=s.dataset.a,k=s.dataset.sel,a=AGENTS[id];
+  sel[id][k]=+s.value;
+  const label={session:a.sessions,model:a.models,effort:a.efforts}[k][+s.value];
+  msgs[id].push({t:'text',x:`— ${k} → ${label} —`});refreshMsgs(id);
+});
+
+// ===== composer: send + @ / popups =====
+function send(id){
+  const ta=document.querySelector(`[data-comp="${id}"]`);const x=ta.value.trim();if(!x)return;ta.value='';
+  msgs[id].push({t:'user',x},{t:'typing',x:'Thinking'});refreshMsgs(id);
+  setTimeout(()=>{msgs[id].pop();msgs[id].push({t:'tool',n:'Read',a:'src/App.tsx',meta:'58 lines',body:'…'},{t:'text',x:'(prototype) No real Agent is connected — this is where the streamed reply would appear.'});refreshMsgs(id)},900);
+}
+document.addEventListener('keydown',e=>{
+  const ta=e.target.closest('[data-comp]');if(!ta)return;
+  if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();send(ta.dataset.comp)}
+  if(e.key==='Escape')ta.parentElement.querySelector('.pop').classList.remove('show');
+});
+document.addEventListener('input',e=>{
+  const ta=e.target.closest('[data-comp]');if(!ta)return;
+  const pop=ta.parentElement.querySelector('.pop'),tok=(ta.value.slice(0,ta.selectionStart).match(/(^|\s)([@/][^\s]*)$/)||[])[2];
+  if(!tok){pop.classList.remove('show');return}
+  const q=tok.slice(1).toLowerCase(),id=ta.dataset.comp;
+  const items=tok[0]==='/'?AGENTS[id].cmds.filter(([c])=>c.slice(1).startsWith(q)):FILES.filter(f=>f.toLowerCase().includes(q)).map(f=>[f,'file']);
+  pop.innerHTML=items.map(([c,d])=>`<button data-ins="${esc(tok[0]==='/'?c:'@'+c)}" data-tok="${esc(tok)}"><span>${esc(c)}</span><small>${esc(d)}</small></button>`).join('')||'<button disabled><small>no matches</small></button>';
+  pop.classList.add('show');
+});
+document.addEventListener('mousedown',e=>{
+  const b=e.target.closest('[data-ins]');if(!b)return;e.preventDefault();
+  const ta=b.closest('.composer').querySelector('textarea'),pos=ta.selectionStart,before=ta.value.slice(0,pos);
+  ta.value=before.slice(0,before.length-b.dataset.tok.length)+b.dataset.ins+' '+ta.value.slice(pos);
+  b.parentElement.classList.remove('show');ta.focus();
+});
+
+// ===== dragging: gutters (A), panel headers (A, B) =====
+let drag=null;
+document.addEventListener('mousedown',e=>{
+  const g=e.target.closest('[data-gutter]');
+  if(g){drag={kind:'gutter',side:g.dataset.gutter,x0:e.clientX,w0:A[g.dataset.gutter+'W']};document.body.classList.add('dragging');e.preventDefault();return}
+  const h=e.target.closest('[data-drag]');
+  if(!h||e.target.closest('select,button'))return;
+  const id=h.dataset.drag;
+  if(V==='A'){const f=h.closest('[data-float]');drag={kind:'a',id,x0:e.clientX,y0:e.clientY,el:f,started:false,ox:f?e.clientX-f.offsetLeft:0,oy:f?e.clientY-f.offsetTop:0}}
+  if(V==='B'){const w=h.closest('[data-win]');drag={kind:'b',id,el:w,ox:e.clientX-w.offsetLeft,oy:e.clientY-w.offsetTop}}
+});
+document.addEventListener('mousemove',e=>{
+  if(!drag)return;
+  if(drag.kind==='gutter'){const dx=e.clientX-drag.x0;A[drag.side+'W']=Math.max(260,Math.min(720,drag.w0+(drag.side==='left'?dx:-dx)));const w=document.querySelectorAll('.A .dockwrap');const el=drag.side==='left'?w[0]:w[w.length-1];if(el)el.style.width=A[drag.side+'W']+'px';return}
+  if(drag.kind==='a'){
+    if(!drag.started&&Math.hypot(e.clientX-drag.x0,e.clientY-drag.y0)<6)return;
+    if(!drag.started){drag.started=true;document.body.classList.add('dragging');if(!drag.el){drag.ghost=document.createElement('div');drag.ghost.className='ghost';drag.ghost.textContent=AGENTS[drag.id].name;document.body.appendChild(drag.ghost)}}
+    if(drag.el){drag.el.style.left=(e.clientX-drag.ox)+'px';drag.el.style.top=(e.clientY-drag.oy)+'px'}
+    else{drag.ghost.style.left=(e.clientX+12)+'px';drag.ghost.style.top=(e.clientY+12)+'px'}
+    document.querySelectorAll('.zone').forEach(z=>{const r=z.getBoundingClientRect();z.classList.toggle('hot',e.clientX>=r.left&&e.clientX<=r.right&&e.clientY>=r.top&&e.clientY<=r.bottom)});
+  }
+  if(drag.kind==='b'){
+    document.body.classList.add('dragging');
+    const w=B.wins[drag.id];if(w.snap){w.snap=null;drag.el.classList.remove('snapped');drag.el.style.right='';drag.el.style.height=w.h+'px';document.querySelector('.B .stagewrap').style.padding='0'}
+    w.x=e.clientX-drag.ox;w.y=Math.max(0,e.clientY-drag.oy-36);drag.el.style.left=w.x+'px';drag.el.style.top=w.y+'px';
+    document.querySelector('.snaphint.l').classList.toggle('on',e.clientX<48);document.querySelector('.snaphint.r').classList.toggle('on',e.clientX>innerWidth-48);
+  }
+});
+document.addEventListener('mouseup',e=>{
+  if(!drag)return;const d=drag;drag=null;document.body.classList.remove('dragging');
+  if(d.kind==='gutter')return;
+  if(d.kind==='a'&&d.started){
+    d.ghost&&d.ghost.remove();
+    const hot=document.querySelector('.zone.hot');
+    if(hot){aDetach(d.id);A[hot.dataset.zone].push(d.id);render()}
+    else if(d.el){A.floating[d.id].x=d.el.offsetLeft;A.floating[d.id].y=d.el.offsetTop}
+    else{const ws=document.getElementById('ws').getBoundingClientRect();aDetach(d.id);A.floating[d.id]={x:e.clientX-ws.left-60,y:Math.max(0,e.clientY-ws.top-14),w:380,h:520};render()}
+  }
+  if(d.kind==='b'){
+    const w=B.wins[d.id];w.w=d.el.offsetWidth;w.h=d.el.offsetHeight;
+    if(e.clientX<48)w.snap='left';else if(e.clientX>innerWidth-48)w.snap='right';
+    render();
+  }
+});
+// remember CSS-resized floating sizes (A floats, B windows)
+document.addEventListener('mouseup',()=>{
+  document.querySelectorAll('[data-float]').forEach(el=>{const f=A.floating[el.dataset.float];if(f){f.w=el.offsetWidth;f.h=el.offsetHeight}});
+  document.querySelectorAll('[data-win]').forEach(el=>{const w=B.wins[el.dataset.win];if(w&&!w.snap){w.w=el.offsetWidth;w.h=el.offsetHeight}});
+},true);
+
+// ===== D dragging: tabs (reorder groups / stack / minimize), Dock handle (switch side), gutter (resize) =====
+let dd=null;
+function hit(x,y){
+  const el=document.elementFromPoint(x,y);if(!el)return null;
+  const tabs=el.closest('[data-tabs]');if(tabs)return {k:'tabs',gi:+tabs.dataset.tabs,el:tabs};
+  const sz=el.closest('[data-splitzone]');if(sz)return {k:'split',el:sz};
+  const tr=el.closest('[data-traydrop],.tray');if(tr)return {k:'tray',el:document.querySelector('[data-traydrop]')};
+  if(el.closest('.stagewrap'))return {k:'stage'};
+  return null;
+}
+document.addEventListener('mousedown',e=>{
+  if(V!=='D')return;
+  if(e.target.closest('[data-dgutter]')){dd={k:'gutter',x0:e.clientX,w0:D.w};document.body.classList.add('dragging');e.preventDefault();return}
+  if(e.target.closest('[data-act]'))return;
+  const t=e.target.closest('[data-dtab]');
+  if(t){dd={k:'tab',id:t.dataset.dtab,gi:+t.dataset.g,x0:e.clientX,y0:e.clientY,started:false};e.preventDefault();return}
+  if(e.target.closest('[data-dhandle]')){dd={k:'handle',x0:e.clientX,y0:e.clientY,started:false};e.preventDefault()}
+});
+document.addEventListener('mousemove',e=>{
+  if(!dd)return;
+  if(dd.k==='gutter'){const dx=e.clientX-dd.x0;D.w=Math.max(300,Math.min(760,dd.w0+(D.side==='left'?dx:-dx)));const el=document.querySelector('.D .dock');if(el)el.style.width=D.w+'px';return}
+  if(!dd.started){if(Math.hypot(e.clientX-dd.x0,e.clientY-dd.y0)<6)return;dd.started=true;document.body.classList.add('dragging',dd.k==='tab'?'dtab-drag':'dhandle-drag');
+    if(dd.k==='tab'){dd.ghost=document.createElement('div');dd.ghost.className='ghost';dd.ghost.textContent=AGENTS[dd.id].name;document.body.appendChild(dd.ghost)}}
+  if(dd.k==='tab'){
+    dd.ghost.style.left=(e.clientX+12)+'px';dd.ghost.style.top=(e.clientY+12)+'px';
+    document.querySelectorAll('.D .hot').forEach(x=>x.classList.remove('hot'));
+    const h=hit(e.clientX,e.clientY);dd.target=h;
+    if(h&&h.el)h.el.classList.add('hot');
+    const fr=document.getElementById('dfrozen');if(fr)fr.classList.toggle('nodrop',!!h&&h.k==='stage');
+  }
+  if(dd.k==='handle'){dd.side=e.clientX<innerWidth/2?'left':'right';document.querySelector('.D .edgehint.l').classList.toggle('hot',dd.side==='left');document.querySelector('.D .edgehint.r').classList.toggle('hot',dd.side==='right')}
+});
+document.addEventListener('mouseup',()=>{
+  if(!dd)return;const d=dd;dd=null;document.body.classList.remove('dragging','dtab-drag','dhandle-drag');
+  if(d.k==='gutter')return;
+  if(d.k==='tab'){
+    d.ghost&&d.ghost.remove();
+    if(!d.started){D.groups[d.gi].active=d.id;render();return}
+    const h=d.target;
+    if(h&&h.k==='tabs'){const g=D.groups[h.gi];dRemove(d.id);dAdd(d.id,D.groups.includes(g)?g:undefined)}
+    else if(h&&h.k==='split'){dRemove(d.id);D.groups.push({tabs:[d.id],active:d.id})}
+    else if(h&&h.k==='tray'){dRemove(d.id);D.tray.push(d.id)}
+    // anything else (incl. the Stage) snaps back
+    render();
+  }
+  if(d.k==='handle'&&d.started){D.side=d.side;render()}
+});
+addEventListener('keydown',e=>{if(V==='D'&&e.ctrlKey&&e.key.toLowerCase()==='b'){e.preventDefault();D.collapsed=!D.collapsed;render()}});
+
+// B: codex starts snapped right; compute x lazily
+if(B.wins.codex.x==null)B.wins.codex.x=innerWidth-460;
+render();
+</script>
+</body>
+</html>
