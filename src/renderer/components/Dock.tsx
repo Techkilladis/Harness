@@ -127,7 +127,8 @@ export function Dock() {
     movePanel(id, 'new-bottom')
   }
 
-  if (panels.length === 0) {
+  const dockPanelCount = dock.areas.reduce((sum, area) => sum + area.panelIds.length, 0)
+  if (dockPanelCount === 0) {
     return (
       <aside ref={dockRef} className={`dock dock-${dock.side}`} aria-label="Dock">
         <div className="empty-dock">

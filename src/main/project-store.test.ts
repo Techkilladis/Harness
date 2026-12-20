@@ -99,6 +99,7 @@ describe('project store', () => {
         { id: 'p1', agent: 'claude', sessionId: 's1' },
         { id: 'p2', agent: 'codex', sessionId: 's2' },
       ],
+      minimizedPanelIds: ['p2'],
     })
 
     const reopened = createProjectStore(root)
@@ -109,12 +110,12 @@ describe('project store', () => {
       splitRatio: 0.4,
       areas: [
         { id: 'area-1', panelIds: ['p1'], activePanelId: 'p1' },
-        { id: 'area-2', panelIds: ['p2'], activePanelId: 'p2' },
       ],
       panels: [
         { id: 'p1', agent: 'claude', sessionId: 's1' },
         { id: 'p2', agent: 'codex', sessionId: 's2' },
       ],
+      minimizedPanelIds: ['p2'],
     })
     expect(await reopened.loadDockLayout('C:\\work\\other')).toBeNull()
   })

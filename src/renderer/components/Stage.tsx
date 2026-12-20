@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 're
 import type { StageUrlEntry } from '../../shared/stage-urls'
 import { AGENT_NAMES } from '../agents'
 import { useHarness } from '../store'
+import { Tray } from './Tray'
 
 /** How often an open dropdown re-checks which servers still answer. */
 const SERVING_POLL_MS = 3000
@@ -135,6 +136,7 @@ export function Stage() {
             or ask an Agent to start it: the first localhost URL it prints loads here.
           </p>
         )}
+        <Tray />
       </div>
     </section>
   )

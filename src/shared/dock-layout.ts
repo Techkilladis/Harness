@@ -22,6 +22,7 @@ export interface DockLayout {
   splitRatio: number
   areas: DockArea[]
   panels: DockPanelRef[]
+  minimizedPanelIds: string[]
 }
 
 export const DEFAULT_DOCK_WIDTH = 440
@@ -49,6 +50,7 @@ export function createEmptyDockLayout(): DockLayout {
     splitRatio: 0.5,
     areas: [{ id: 'area-1', panelIds: [], activePanelId: null }],
     panels: [],
+    minimizedPanelIds: [],
   }
 }
 
@@ -60,6 +62,7 @@ export function createDefaultDockLayout(panel: DockPanelRef): DockLayout {
     splitRatio: 0.5,
     areas: [{ id: 'area-1', panelIds: [panel.id], activePanelId: panel.id }],
     panels: [panel],
+    minimizedPanelIds: [],
   }
 }
 
@@ -78,6 +81,7 @@ export function addPanelToLayout(layout: DockLayout, panel: DockPanelRef, areaId
 
 export function removePanelFromLayout(layout: DockLayout, panelId: string): DockLayout {
   const panels = layout.panels.filter((p) => p.id !== panelId)
+  const minimizedPanelIds = layout.minimizedPanelIds.filter((id) => id !== panelId)
   const stripped = layout.areas.map((area) => {
     if (!area.panelIds.includes(panelId)) return area
     const panelIds = area.panelIds.filter((id) => id !== panelId)
@@ -85,11 +89,54 @@ export function removePanelFromLayout(layout: DockLayout, panelId: string): Dock
     return { ...area, panelIds, activePanelId }
   })
   const nonEmpty = stripped.filter((area) => area.panelIds.length > 0)
-  return { ...layout, panels, areas: nonEmpty.length > 0 ? nonEmpty : [{ id: 'area-1', panelIds: [], activePanelId: null }] }
+  return {
+    ...layout,
+    panels,
+    minimizedPanelIds,
+    areas: nonEmpty.length > 0 ? nonEmpty : [{ id: 'area-1', panelIds: [], activePanelId: null }],
+  }
+}
+
+export function minimizePanel(layout: DockLayout, panelId: string): DockLayout {
+  if (!layout.panels.some((p) => p.id === panelId)) return layout
+  if (layout.minimizedPanelIds.includes(panelId)) return layout
+  const stripped = layout.areas.map((area) => {
+    if (!area.panelIds.includes(panelId)) return area
+    const panelIds = area.panelIds.filter((id) => id !== panelId)
+    const activePanelId = area.activePanelId === panelId ? (panelIds[0] ?? null) : area.activePanelId
+    return { ...area, panelIds, activePanelId }
+  })
+  const nonEmpty = stripped.filter((area) => area.panelIds.length > 0)
+  return {
+    ...layout,
+    areas: nonEmpty.length > 0 ? nonEmpty : [{ id: 'area-1', panelIds: [], activePanelId: null }],
+    minimizedPanelIds: [...layout.minimizedPanelIds, panelId],
+  }
+}
+
+export function restorePanel(layout: DockLayout, panelId: string): DockLayout {
+  if (!layout.panels.some((p) => p.id === panelId)) return layout
+  const minimizedPanelIds = layout.minimizedPanelIds.filter((id) => id !== panelId)
+  const existingArea = layout.areas.find((a) => a.panelIds.includes(panelId))
+  if (existingArea) {
+    return {
+      ...setActivePanel(layout, existingArea.id, panelId),
+      hidden: false,
+      minimizedPanelIds,
+    }
+  }
+  const targetId = layout.areas[0]?.id ?? 'area-1'
+  const areas = layout.areas.length > 0
+    ? layout.areas.map((area) =>
+        area.id === targetId ? { ...area, panelIds: [...area.panelIds, panelId], activePanelId: panelId } : area,
+      )
+    : [{ id: 'area-1', panelIds: [panelId], activePanelId: panelId }]
+  return { ...layout, hidden: false, minimizedPanelIds, areas }
 }
 
 export function replacePanelInLayout(layout: DockLayout, oldPanelId: string, replacement: DockPanelRef): DockLayout {
   const panels = layout.panels.map((p) => (p.id === oldPanelId ? replacement : p))
+  const minimizedPanelIds = layout.minimizedPanelIds.map((id) => (id === oldPanelId ? replacement.id : id))
   const areas = layout.areas.map((area) => {
     if (!area.panelIds.includes(oldPanelId)) return area
     return {
@@ -98,7 +145,7 @@ export function replacePanelInLayout(layout: DockLayout, oldPanelId: string, rep
       activePanelId: area.activePanelId === oldPanelId ? replacement.id : area.activePanelId,
     }
   })
-  return { ...layout, panels, areas }
+  return { ...layout, panels, minimizedPanelIds, areas }
 }
 
 export function updatePanelSession(layout: DockLayout, panelId: string, sessionId: string | null): DockLayout {
@@ -177,13 +224,24 @@ export function normalizeDockLayout(raw: Partial<DockLayout> | null | undefined)
   if (panels.length === 0) return null
 
   const validIds = new Set(panels.map((p) => p.id))
+  const minimizedPanelIds: string[] = []
+  const minimizedSet = new Set<string>()
+  if (Array.isArray(raw.minimizedPanelIds)) {
+    for (const id of raw.minimizedPanelIds) {
+      if (typeof id === 'string' && validIds.has(id) && !minimizedSet.has(id)) {
+        minimizedSet.add(id)
+        minimizedPanelIds.push(id)
+      }
+    }
+  }
+
   const assigned = new Set<string>()
   const areas: DockArea[] = []
   for (const area of raw.areas) {
     if (!area || typeof area.id !== 'string' || !Array.isArray(area.panelIds)) continue
     const ids: string[] = []
     for (const id of area.panelIds) {
-      if (typeof id === 'string' && validIds.has(id) && !assigned.has(id)) {
+      if (typeof id === 'string' && validIds.has(id) && !assigned.has(id) && !minimizedSet.has(id)) {
         assigned.add(id)
         ids.push(id)
       }
@@ -197,10 +255,10 @@ export function normalizeDockLayout(raw: Partial<DockLayout> | null | undefined)
     }
   }
 
-  // Ensure any unassigned panel ends up in an area.
-  const leftovers = panels.map((p) => p.id).filter((id) => !assigned.has(id))
+  // Ensure any unassigned, non-minimized panel ends up in an area.
+  const leftovers = panels.map((p) => p.id).filter((id) => !assigned.has(id) && !minimizedSet.has(id))
   if (areas.length === 0) {
-    areas.push({ id: 'area-1', panelIds: panels.map((p) => p.id), activePanelId: panels[0]!.id })
+    areas.push({ id: 'area-1', panelIds: leftovers, activePanelId: leftovers[0] ?? null })
   } else if (leftovers.length > 0) {
     areas[areas.length - 1]!.panelIds.push(...leftovers)
   }
@@ -212,5 +270,6 @@ export function normalizeDockLayout(raw: Partial<DockLayout> | null | undefined)
     splitRatio: clampSplitRatio(raw.splitRatio ?? 0.5),
     areas,
     panels,
+    minimizedPanelIds,
   }
 }

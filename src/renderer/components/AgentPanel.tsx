@@ -30,6 +30,7 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
   const modelsLoading = useHarness((s) => s.modelsLoading)
   const focusPanel = useHarness((s) => s.focusPanel)
   const sendPrompt = useHarness((s) => s.sendPrompt)
+  const minimizePanel = useHarness((s) => s.minimizePanel)
   const closePanel = useHarness((s) => s.closePanel)
   const newSession = useHarness((s) => s.newSession)
   const resumeSession = useHarness((s) => s.resumeSession)
@@ -140,9 +141,20 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
         >
           {headerTitle}
         </button>
-        <button className="ghost" aria-label="Close panel" onClick={() => closePanel(panel.id)}>
-          Close
-        </button>
+        <div className="panel-header-actions">
+          <button
+            type="button"
+            className="ghost"
+            aria-label="Minimize panel"
+            title="Minimize to Tray"
+            onClick={() => minimizePanel(panel.id)}
+          >
+            Minimize
+          </button>
+          <button className="ghost" aria-label="Close panel" onClick={() => closePanel(panel.id)}>
+            Close
+          </button>
+        </div>
       </header>
       {pickerOpen && (
         <div className="session-picker" role="menu" aria-label="Sessions">

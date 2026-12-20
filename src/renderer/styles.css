@@ -1211,3 +1211,136 @@ input {
   padding: 4px 12px;
   font-size: 12px;
 }
+
+.panel-header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Tray: Sonner-style stack of minimized Agent Panels (P1.11) */
+.tray {
+  position: absolute;
+  bottom: 16px;
+  z-index: 30;
+  width: 300px;
+  max-width: calc(100% - 32px);
+  display: flex;
+  flex-direction: column-reverse;
+  gap: 8px;
+  text-align: left;
+  color: var(--fg);
+}
+
+.tray-right {
+  right: 16px;
+}
+
+.tray-left {
+  left: 16px;
+}
+
+.tray-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: var(--bg);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.14), 0 0 0 1px var(--border);
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease;
+  transform-origin: bottom center;
+  z-index: calc(100 - var(--tray-index, 0));
+}
+
+/* Collapsed Sonner-style stack until hovered or focused. */
+.tray:not(:hover):not(:focus-within) .tray-card {
+  transform: translateY(calc(var(--tray-index, 0) * -10px)) scale(calc(1 - var(--tray-index, 0) * 0.04));
+}
+
+.tray:not(:hover):not(:focus-within) .tray-card:not(:first-child) {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  opacity: calc(1 - var(--tray-index, 0) * 0.18);
+}
+
+.tray-card.needs-approval {
+  background: var(--fg);
+  color: var(--bg);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.24);
+  animation: attention 2.2s ease-in-out infinite;
+}
+
+.tray-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.tray-card-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.tray-card-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.tray-card-status {
+  flex: none;
+  font-size: 12px;
+  color: var(--fg-2);
+}
+
+.tray-card.needs-approval .tray-card-status {
+  color: inherit;
+  opacity: 0.85;
+}
+
+.tray-card-detail {
+  padding: 4px 8px;
+  border-radius: 8px;
+  background: rgb(128 128 128 / 0.18);
+  font-family: ui-monospace, 'Cascadia Mono', monospace;
+  font-size: 11.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tray-card-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.tray-card-actions .pill {
+  padding: 4px 12px;
+  font-size: 12px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tray-card {
+    transition: none;
+  }
+  .tray-card.needs-approval {
+    animation: none;
+  }
+}

@@ -6,9 +6,11 @@ import {
   clampSplitRatio,
   createDefaultDockLayout,
   createEmptyDockLayout,
+  minimizePanel as minimizePanelInLayout,
   movePanelToArea,
   removePanelFromLayout,
   replacePanelInLayout,
+  restorePanel as restorePanelInLayout,
   setActivePanel,
   updatePanelSession,
   type DockLayout,
@@ -46,6 +48,8 @@ interface HarnessState {
   openProject(folder: string, agent: AgentId): void
   addPanel(agent: AgentId, areaId?: string): void
   focusPanel(panelId: string): void
+  minimizePanel(panelId: string): void
+  restorePanel(panelId: string): void
   closePanel(panelId: string): void
   setDockSide(side: DockSide): void
   toggleDockSide(): void
@@ -201,6 +205,23 @@ export const useHarness = create<HarnessState>((set, get) => ({
     })
   },
 
+  minimizePanel(panelId) {
+    set(({ dock, focusedPanelId }) => {
+      const nextDock = minimizePanelInLayout(dock, panelId)
+      if (nextDock === dock) return {}
+      const nextFocused = focusedPanelId === panelId ? (nextDock.areas[0]?.activePanelId ?? null) : focusedPanelId
+      return { dock: nextDock, focusedPanelId: nextFocused }
+    })
+  },
+
+  restorePanel(panelId) {
+    set(({ dock }) => {
+      const nextDock = restorePanelInLayout(dock, panelId)
+      if (nextDock === dock) return {}
+      return { dock: nextDock, focusedPanelId: panelId }
+    })
+  },
+
   closePanel(panelId) {
     const target = get().panels.find((p) => p.id === panelId)
     if (!target) return
@@ -300,11 +321,10 @@ export const useHarness = create<HarnessState>((set, get) => ({
     if (!project || !current) return
     const existing = panels.find((p) => p.agent === current.agent && p.sessionId === sessionId)
     if (existing) {
-      set(({ dock }) => {
-        const area = dock.areas.find((a) => a.panelIds.includes(existing.id))
-        const nextDock = area ? setActivePanel(dock, area.id, existing.id) : dock
-        return { focusedPanelId: existing.id, dock: { ...nextDock, hidden: false } }
-      })
+      set(({ dock }) => ({
+        focusedPanelId: existing.id,
+        dock: restorePanelInLayout(dock, existing.id),
+      }))
       return
     }
     sendToHost({ type: 'close-panel', panelId })

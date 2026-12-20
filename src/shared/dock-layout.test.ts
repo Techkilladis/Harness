@@ -9,10 +9,12 @@ import {
   clampDockWidth,
   clampSplitRatio,
   createDefaultDockLayout,
+  minimizePanel,
   movePanelToArea,
   normalizeDockLayout,
   replacePanelInLayout,
   removePanelFromLayout,
+  restorePanel,
   setActivePanel,
   updatePanelSession,
 } from './dock-layout'
@@ -113,5 +115,47 @@ describe('dock layout', () => {
     expect(normalized!.areas).toHaveLength(2)
     expect(normalized!.areas[0]).toEqual({ id: 'a1', panelIds: ['p1'], activePanelId: 'p1' })
     expect(normalized!.areas[1]).toEqual({ id: 'a2', panelIds: ['p2', 'p3'], activePanelId: 'p2' })
+    expect(normalized!.minimizedPanelIds).toEqual([])
+  })
+
+  it('minimizes and restores a panel without losing it from panels', () => {
+    let layout = createDefaultDockLayout({ id: 'p1', agent: 'claude', sessionId: null })
+    layout = addPanelToLayout(layout, { id: 'p2', agent: 'codex', sessionId: null })
+    layout = movePanelToArea(layout, 'p2', 'new-bottom')
+
+    layout = minimizePanel(layout, 'p2')
+    expect(layout.minimizedPanelIds).toEqual(['p2'])
+    expect(layout.panels.map((p) => p.id)).toEqual(['p1', 'p2'])
+    expect(layout.areas).toEqual([{ id: 'area-1', panelIds: ['p1'], activePanelId: 'p1' }])
+
+    // Minimizing the same panel again is a no-op.
+    expect(minimizePanel(layout, 'p2')).toBe(layout)
+
+    // Removing a minimized panel cleans up minimizedPanelIds too.
+    expect(removePanelFromLayout(layout, 'p2').minimizedPanelIds).toEqual([])
+
+    // Replacing a minimized panel keeps it minimized under the new id.
+    const replaced = replacePanelInLayout(layout, 'p2', { id: 'p3', agent: 'codex', sessionId: 's3' })
+    expect(replaced.minimizedPanelIds).toEqual(['p3'])
+
+    // Restoring puts the panel back into the first area as active and shows the Dock.
+    const restored = restorePanel({ ...layout, hidden: true }, 'p2')
+    expect(restored.hidden).toBe(false)
+    expect(restored.minimizedPanelIds).toEqual([])
+    expect(restored.areas[0]).toEqual({ id: 'area-1', panelIds: ['p1', 'p2'], activePanelId: 'p2' })
+  })
+
+  it('normalizes minimizedPanelIds without putting minimized panels back into areas', () => {
+    const normalized = normalizeDockLayout({
+      panels: [
+        { id: 'p1', agent: 'claude', sessionId: null },
+        { id: 'p2', agent: 'codex', sessionId: null },
+      ],
+      areas: [{ id: 'area-1', panelIds: ['p1'], activePanelId: 'p1' }],
+      minimizedPanelIds: ['p2', 'p2', 'missing'],
+    })
+    expect(normalized).not.toBeNull()
+    expect(normalized!.minimizedPanelIds).toEqual(['p2'])
+    expect(normalized!.areas).toEqual([{ id: 'area-1', panelIds: ['p1'], activePanelId: 'p1' }])
   })
 })
