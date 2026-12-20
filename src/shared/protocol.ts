@@ -33,6 +33,8 @@ export const IPC = {
   saveStageUrls: 'project:save-stage-urls',
   loadSessionNames: 'project:load-session-names',
   saveSessionNames: 'project:save-session-names',
+  updateReady: 'update:ready',
+  updateRestart: 'update:restart',
 } as const
 
 export interface StageBounds {
@@ -69,5 +71,11 @@ export interface HarnessApi {
     /** Custom Harness display names for Sessions in this project folder. */
     loadSessionNames(folder: string): Promise<Record<string, string>>
     saveSessionNames(folder: string, names: Record<string, string>): Promise<void>
+  }
+  update: {
+    /** Calls `listener` with the new version when an update is downloaded and ready to install. */
+    onReady(listener: (version: string) => void): () => void
+    /** Restarts Harness to install the downloaded update. */
+    restart(): void
   }
 }

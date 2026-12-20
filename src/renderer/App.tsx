@@ -18,10 +18,22 @@ export function App() {
   const openProject = useHarness((s) => s.openProject)
   const reopenSession = useHarness((s) => s.reopenSession)
   const [agent, setAgent] = useState<AgentId>('claude')
+  const [updateVersion, setUpdateVersion] = useState<string | null>(null)
+
+  useEffect(() => window.harness.update.onReady(setUpdateVersion), [])
 
   useEffect(() => {
     if (!project) void loadRecentProjects()
   }, [project, loadRecentProjects])
+
+  const updateBanner = updateVersion ? (
+    <div className="update-banner" role="status">
+      <span>Update {updateVersion} ready</span>
+      <button className="pill primary" onClick={() => window.harness.update.restart()}>
+        Restart to update
+      </button>
+    </div>
+  ) : null
 
   async function pickFolder() {
     const folder = await window.harness.pickProjectFolder()
@@ -31,6 +43,7 @@ export function App() {
   if (!project) {
     return (
       <main className="launch">
+        {updateBanner}
         <h1>Harness</h1>
         <p>Open a project folder to start working with an Agent.</p>
         <div className="tab-track" role="radiogroup" aria-label="Agent">
@@ -71,6 +84,7 @@ export function App() {
 
   return (
     <div className="workspace">
+      {updateBanner}
       <aside className="dock" aria-label="Dock">
         {panels.map((panel) => (
           <AgentPanel key={panel.id} panel={panel} />

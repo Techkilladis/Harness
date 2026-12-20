@@ -19,6 +19,16 @@ const api: HarnessApi = {
     loadSessionNames: (folder) => ipcRenderer.invoke(IPC.loadSessionNames, folder),
     saveSessionNames: (folder, names) => ipcRenderer.invoke(IPC.saveSessionNames, folder, names),
   },
+  update: {
+    onReady: (listener) => {
+      const handler = (_event: Electron.IpcRendererEvent, version: string) => listener(version)
+      ipcRenderer.on(IPC.updateReady, handler)
+      return () => {
+        ipcRenderer.removeListener(IPC.updateReady, handler)
+      }
+    },
+    restart: () => ipcRenderer.send(IPC.updateRestart),
+  },
 }
 contextBridge.exposeInMainWorld('harness', api)
 

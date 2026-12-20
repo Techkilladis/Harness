@@ -1,0 +1,22 @@
+appId: com.harness.app
+productName: Harness
+directories:
+  output: release
+files:
+  - out/**/*
+  - package.json
+extraResources: []
+win:
+  target: nsis
+  signAndEditExecutable: false
+nsis:
+  oneClick: true
+  perMachine: false
+  allowToChangeInstallationDirectory: false
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+publish:
+  provider: github
+  owner: Techkilladis
+  repo: Harness
+  releaseType: draft

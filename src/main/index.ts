@@ -1,11 +1,15 @@
 // Main owns windows and the Stage, and brokers MessagePorts between renderers and the Agent host.
 import { app, BrowserWindow, dialog, ipcMain, MessageChannelMain, shell, utilityProcess, WebContentsView } from 'electron'
+import updaterPkg from 'electron-updater'
 import { join } from 'node:path'
 import { AGENT_PORT_MESSAGE, IPC, type StageBounds } from '../shared/protocol'
 import type { StageUrlEntry } from '../shared/stage-urls'
 import { createProjectStore } from './project-store'
 import { isServing } from './server-probe'
 import { normalizeStageUrl } from './stage-url'
+import { setupUpdater } from './updater'
+
+const { autoUpdater } = updaterPkg
 
 // HARNESS_USER_DATA keeps end-to-end tests out of the real app data.
 if (process.env.HARNESS_USER_DATA) app.setPath('userData', process.env.HARNESS_USER_DATA)
@@ -17,7 +21,7 @@ function startAgentHost(userData: string): Electron.UtilityProcess {
   })
 }
 
-function createWindow(agentHost: Electron.UtilityProcess): void {
+function createWindow(agentHost: Electron.UtilityProcess): BrowserWindow {
   const window = new BrowserWindow({
     width: 1440,
     height: 900,
@@ -78,6 +82,7 @@ function createWindow(agentHost: Electron.UtilityProcess): void {
 
   if (process.env.ELECTRON_RENDERER_URL) void window.loadURL(process.env.ELECTRON_RENDERER_URL)
   else void window.loadFile(join(import.meta.dirname, '../renderer/index.html'))
+  return window
 }
 
 ipcMain.handle(IPC.pickProject, async () => {
@@ -98,7 +103,22 @@ void app.whenReady().then(() => {
   ipcMain.handle(IPC.saveSessionNames, (_event, folder: string, names: Record<string, string>) => projects.saveSessionNames(folder, names))
 
   const agentHost = startAgentHost(userData)
-  createWindow(agentHost)
+  const window = createWindow(agentHost)
+  let pendingUpdate: string | null = null
+  const updater = setupUpdater({
+    isPackaged: app.isPackaged,
+    updater: autoUpdater,
+    testVersion: process.env.HARNESS_TEST_UPDATE_VERSION,
+    onUpdateReady: (version) => {
+      pendingUpdate = version
+      if (!window.isDestroyed()) window.webContents.send(IPC.updateReady, version)
+    },
+    onError: (error) => console.error('Auto-update error:', error.message),
+  })
+  window.webContents.on('did-finish-load', () => {
+    if (pendingUpdate) window.webContents.send(IPC.updateReady, pendingUpdate)
+  })
+  ipcMain.on(IPC.updateRestart, () => updater.restart())
   app.on('window-all-closed', () => {
     agentHost.kill()
     app.quit()
