@@ -1,6 +1,7 @@
 // The typed contract on the MessagePort between a renderer and the Agent host (ADR 0002),
 // plus the small API the preload exposes to the renderer. Main only brokers the port.
 import type { AgentEvent, AgentId, PermissionDecision } from './agent'
+import type { StageUrlEntry } from './stage-urls'
 
 export type RendererToHost =
   | { type: 'open-panel'; panelId: string; agent: AgentId; cwd: string }
@@ -18,6 +19,11 @@ export const IPC = {
   pickProject: 'project:pick',
   stageLoad: 'stage:load',
   stageBounds: 'stage:bounds',
+  stageIsServing: 'stage:is-serving',
+  stagePause: 'stage:pause',
+  stageResume: 'stage:resume',
+  loadStageUrls: 'project:load-stage-urls',
+  saveStageUrls: 'project:save-stage-urls',
 } as const
 
 export interface StageBounds {
@@ -35,5 +41,18 @@ export interface HarnessApi {
     /** Loads a Target App URL into the Stage; returns the URL actually loaded. */
     load(url: string): Promise<string>
     setBounds(bounds: StageBounds): void
+    /** For each URL, whether a server still answers there. */
+    isServing(urls: string[]): Promise<boolean[]>
+    /**
+     * Hides the native Stage view so HTML (a dropdown) can show where it was; returns a still of the page
+     * to show in its place, or null while the Stage is empty.
+     */
+    pause(): Promise<string | null>
+    resume(): void
+  }
+  project: {
+    /** The detected Stage URLs this project folder remembers. */
+    loadStageUrls(folder: string): Promise<StageUrlEntry[]>
+    saveStageUrls(folder: string, urls: StageUrlEntry[]): Promise<void>
   }
 }

@@ -2,7 +2,13 @@
 import { app, BrowserWindow, dialog, ipcMain, MessageChannelMain, shell, utilityProcess, WebContentsView } from 'electron'
 import { join } from 'node:path'
 import { AGENT_PORT_MESSAGE, IPC, type StageBounds } from '../shared/protocol'
+import type { StageUrlEntry } from '../shared/stage-urls'
+import { createProjectStore } from './project-store'
+import { isServing } from './server-probe'
 import { normalizeStageUrl } from './stage-url'
+
+// HARNESS_USER_DATA keeps end-to-end tests out of the real app data.
+if (process.env.HARNESS_USER_DATA) app.setPath('userData', process.env.HARNESS_USER_DATA)
 
 function startAgentHost(): Electron.UtilityProcess {
   return utilityProcess.fork(join(import.meta.dirname, 'agent-host.js'), [], { serviceName: 'Harness Agent host' })
@@ -41,6 +47,14 @@ function createWindow(agentHost: Electron.UtilityProcess): void {
     }
     if (stageLoaded) stage.setBounds(viewport)
   })
+  // The view paints above the page, so a dropdown over the Stage swaps it for a still while it is open.
+  ipcMain.handle(IPC.stagePause, async () => {
+    if (!stageLoaded) return null
+    const still = await stage.webContents.capturePage()
+    stage.setVisible(false)
+    return still.toDataURL()
+  })
+  ipcMain.on(IPC.stageResume, () => stage.setVisible(true))
 
   // Links in Agent replies open in the browser; the Harness window never navigates away.
   window.webContents.setWindowOpenHandler(({ url }) => {
@@ -68,7 +82,13 @@ ipcMain.handle(IPC.pickProject, async () => {
   return result.canceled ? null : (result.filePaths[0] ?? null)
 })
 
+ipcMain.handle(IPC.stageIsServing, (_event, urls: string[]) => Promise.all(urls.map((url) => isServing(url))))
+
 void app.whenReady().then(() => {
+  const projects = createProjectStore(app.getPath('userData'))
+  ipcMain.handle(IPC.loadStageUrls, (_event, folder: string) => projects.loadStageUrls(folder))
+  ipcMain.handle(IPC.saveStageUrls, (_event, folder: string, urls: StageUrlEntry[]) => projects.saveStageUrls(folder, urls))
+
   const agentHost = startAgentHost()
   createWindow(agentHost)
   app.on('window-all-closed', () => {

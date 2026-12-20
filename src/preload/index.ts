@@ -7,6 +7,13 @@ const api: HarnessApi = {
   stage: {
     load: (url) => ipcRenderer.invoke(IPC.stageLoad, url),
     setBounds: (bounds) => ipcRenderer.send(IPC.stageBounds, bounds),
+    isServing: (urls) => ipcRenderer.invoke(IPC.stageIsServing, urls),
+    pause: () => ipcRenderer.invoke(IPC.stagePause),
+    resume: () => ipcRenderer.send(IPC.stageResume),
+  },
+  project: {
+    loadStageUrls: (folder) => ipcRenderer.invoke(IPC.loadStageUrls, folder),
+    saveStageUrls: (folder, urls) => ipcRenderer.invoke(IPC.saveStageUrls, folder, urls),
   },
 }
 contextBridge.exposeInMainWorld('harness', api)
