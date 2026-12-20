@@ -11,10 +11,11 @@ test('tray: minimize, live status, sort approvals first, approve/deny from card,
     const codexPanel = window.getByRole('region', { name: 'Codex Agent Panel' })
     await expect(codexPanel).toBeVisible()
 
-    // Minimize Codex first -> Tray shows it as Idle.
+    // Minimize Codex first -> Tray shows it as Idle in the bottom-left corner when Dock is on the left.
     await codexPanel.getByRole('button', { name: 'Minimize panel' }).click()
     const tray = window.getByRole('region', { name: 'Tray' })
     await expect(tray).toBeVisible()
+    await expect(tray).toHaveClass(/tray-left/)
     await expect(tray.locator('.tray-card')).toHaveCount(1)
     await expect(tray.locator('.tray-card').first()).toHaveAttribute('data-status', 'idle')
 

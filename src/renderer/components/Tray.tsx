@@ -24,7 +24,7 @@ export function Tray() {
   if (visible.length === 0) return null
 
   const sorted = sortTrayPanels(visible)
-  const corner = dock.side === 'left' ? 'right' : 'left'
+  const corner = dock.side
 
   function labelFor(panel: PanelState): string {
     const autoName = panel.sessionId ? sessions[panel.agent].find((s) => s.sessionId === panel.sessionId)?.name : undefined
