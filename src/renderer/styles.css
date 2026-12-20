@@ -1,0 +1,230 @@
+/* Tokens from DESIGN.md ("Gallery, calm"). The full design pass is P1.17a. */
+:root {
+  --bg: #fff;
+  --surface: #fafafa;
+  --surface-2: #f1f1f1;
+  --border: #ebebeb;
+  --hover: #f0f0f0;
+  --fg: #0a0a0a;
+  --fg-2: #666;
+  --fg-3: #a3a3a3;
+  --del: #cf222e;
+  --claude: #d97757;
+  color-scheme: light dark;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #000;
+    --surface: #0a0a0a;
+    --surface-2: #161616;
+    --border: #1f1f1f;
+    --hover: #1a1a1a;
+    --fg: #ededed;
+    --fg-2: #a1a1a1;
+    --fg-3: #666;
+    --del: #f85149;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--bg);
+  color: var(--fg);
+  font: 14px/22px system-ui, 'Segoe UI', sans-serif;
+}
+
+button,
+textarea,
+input {
+  font: inherit;
+  color: inherit;
+}
+
+.pill {
+  border: 0;
+  border-radius: 999px;
+  padding: 6px 16px;
+  background: var(--surface-2);
+  cursor: pointer;
+}
+
+.pill.primary {
+  background: var(--fg);
+  color: var(--bg);
+}
+
+.pill:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.launch {
+  height: 100%;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 8px;
+}
+
+.launch h1 {
+  margin: 0;
+  font-size: 28px;
+}
+
+.launch p {
+  margin: 0 0 16px;
+  color: var(--fg-2);
+}
+
+.workspace {
+  height: 100%;
+  display: grid;
+  grid-template-columns: 440px 1fr;
+}
+
+.dock {
+  display: flex;
+  min-height: 0;
+  background: var(--surface);
+  border-right: 1px solid var(--border);
+}
+
+.agent-panel {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 12px 20px;
+}
+
+.tab-track {
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 12px;
+  background: var(--surface-2);
+}
+
+.tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 12px;
+  border-radius: 8px;
+}
+
+.tab.active {
+  background: var(--bg);
+}
+
+.agent-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.agent-dot.claude {
+  background: var(--claude);
+}
+
+.panel-header {
+  margin: 16px 0 8px;
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.messages {
+  flex: 1;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 8px 0 16px;
+}
+
+.message {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.message.user {
+  margin-left: 36px;
+  padding: 10px 14px;
+  border-radius: 14px;
+  background: var(--surface-2);
+}
+
+.message.error {
+  color: var(--del);
+}
+
+.working {
+  color: var(--fg-3);
+}
+
+.composer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 18px;
+  background: var(--bg);
+  box-shadow: 0 4px 24px rgb(0 0 0 / 0.12);
+}
+
+.composer textarea {
+  resize: none;
+  border: 0;
+  outline: none;
+  background: transparent;
+}
+
+.composer .send {
+  align-self: flex-end;
+}
+
+.stage {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.stage-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px;
+}
+
+.url-pill {
+  width: min(480px, 100%);
+  padding: 6px 16px;
+  border: 0;
+  border-radius: 999px;
+  outline: none;
+  background: var(--surface-2);
+  font-family: ui-monospace, 'Cascadia Mono', monospace;
+  font-size: 12.5px;
+}
+
+.stage-error {
+  color: var(--del);
+  font-size: 12.5px;
+}
+
+.stage-viewport {
+  flex: 1;
+  background: var(--surface);
+}

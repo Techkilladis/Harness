@@ -1,0 +1,38 @@
+// The typed contract on the MessagePort between a renderer and the Agent host (ADR 0002),
+// plus the small API the preload exposes to the renderer. Main only brokers the port.
+import type { AgentEvent, AgentId } from './agent'
+
+export type RendererToHost =
+  | { type: 'open-panel'; panelId: string; agent: AgentId; cwd: string }
+  | { type: 'start-turn'; panelId: string; prompt: string }
+  | { type: 'close-panel'; panelId: string }
+
+export type HostToRenderer = { type: 'agent-event'; panelId: string; event: AgentEvent }
+
+/** Posted to the renderer's main world with the Agent host port attached. */
+export const AGENT_PORT_MESSAGE = 'harness:agent-port'
+
+/** ipcMain / ipcRenderer channels behind HarnessApi. */
+export const IPC = {
+  pickProject: 'project:pick',
+  stageLoad: 'stage:load',
+  stageBounds: 'stage:bounds',
+} as const
+
+export interface StageBounds {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+/** Exposed on `window.harness` by the preload. */
+export interface HarnessApi {
+  /** Shows the folder dialog; null when cancelled. */
+  pickProjectFolder(): Promise<string | null>
+  stage: {
+    /** Loads a Target App URL into the Stage; returns the URL actually loaded. */
+    load(url: string): Promise<string>
+    setBounds(bounds: StageBounds): void
+  }
+}

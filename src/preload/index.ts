@@ -1,0 +1,17 @@
+/// <reference lib="dom" />
+import { contextBridge, ipcRenderer } from 'electron'
+import { AGENT_PORT_MESSAGE, IPC, type HarnessApi } from '../shared/protocol'
+
+const api: HarnessApi = {
+  pickProjectFolder: () => ipcRenderer.invoke(IPC.pickProject),
+  stage: {
+    load: (url) => ipcRenderer.invoke(IPC.stageLoad, url),
+    setBounds: (bounds) => ipcRenderer.send(IPC.stageBounds, bounds),
+  },
+}
+contextBridge.exposeInMainWorld('harness', api)
+
+// MessagePorts can't cross contextBridge, so hand the Agent host port to the main world by postMessage.
+ipcRenderer.on(AGENT_PORT_MESSAGE, (event) => {
+  window.postMessage(AGENT_PORT_MESSAGE, '*', event.ports)
+})

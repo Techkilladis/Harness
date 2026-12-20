@@ -1,0 +1,82 @@
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
+import type { PanelState } from '../chat'
+import { useHarness } from '../store'
+
+const AGENT_NAMES = { claude: 'Claude' } as const
+
+export function AgentPanel({ panel }: { panel: PanelState }) {
+  const sendPrompt = useHarness((s) => s.sendPrompt)
+  const [draft, setDraft] = useState('')
+  const messagesEnd = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    messagesEnd.current?.scrollIntoView({ block: 'end' })
+  }, [panel.items])
+
+  function send() {
+    const prompt = draft.trim()
+    if (!prompt || panel.working) return
+    sendPrompt(panel.id, prompt)
+    setDraft('')
+  }
+
+  function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if (event.key === 'Enter' && !event.shiftKey) {
+      event.preventDefault()
+      send()
+    }
+  }
+
+  return (
+    <section className="agent-panel" aria-label={`${AGENT_NAMES[panel.agent]} Agent Panel`}>
+      <div className="tab-track" role="tablist">
+        <span className="tab active" role="tab" aria-selected="true">
+          <span className={`agent-dot ${panel.agent}`} />
+          {AGENT_NAMES[panel.agent]}
+        </span>
+      </div>
+      <header className="panel-header">New session</header>
+
+      <div className="messages" aria-live="polite">
+        {panel.items.map((item) => {
+          switch (item.kind) {
+            case 'user':
+              return (
+                <div key={item.id} className="message user">
+                  {item.text}
+                </div>
+              )
+            case 'assistant':
+              return (
+                <div key={item.id} className="message assistant" data-streaming={item.streaming}>
+                  {item.text}
+                </div>
+              )
+            case 'error':
+              return (
+                <div key={item.id} className="message error" role="alert">
+                  {item.text}
+                </div>
+              )
+          }
+        })}
+        {panel.working && <div className="working">Working…</div>}
+        <div ref={messagesEnd} />
+      </div>
+
+      <div className="composer">
+        <textarea
+          aria-label="Prompt"
+          placeholder={`Ask ${AGENT_NAMES[panel.agent]}…`}
+          value={draft}
+          rows={3}
+          onChange={(event) => setDraft(event.target.value)}
+          onKeyDown={onKeyDown}
+        />
+        <button className="pill primary send" onClick={send} disabled={!draft.trim() || panel.working}>
+          Send
+        </button>
+      </div>
+    </section>
+  )
+}
