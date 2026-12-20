@@ -1,0 +1,307 @@
+import { describe, expect, it } from 'vitest'
+import type { AgentAdapter, AgentEvent } from '../../shared/agent'
+import { adapterContract, untilTurnEnds } from '../adapter-contract'
+import { EventQueue } from '../event-queue'
+import type { AcpConnection, JsonRpcMessage, RequestId, SpawnAcp } from './acp'
+import { createAntigravityAdapter } from './antigravity-adapter'
+import { loadTranscript, replayTranscript, type TranscriptLine } from './replay'
+
+const recording = (name: string) => loadTranscript(`test/fixtures/antigravity/${name}.jsonl`)
+const twoTurnText = recording('two-turn-text')
+const writeApproved = recording('write-approved')
+const writeDenied = recording('write-denied')
+const sameCommandTwice = recording('same-command-approved-for-session')
+
+const adapterFor = (transcript: TranscriptLine[]): AgentAdapter => createAntigravityAdapter({ spawn: replayTranscript(transcript) })
+const cwd = 'C:\\project'
+
+adapterContract('Antigravity', {
+  cwd,
+  twoTurnText: {
+    adapter: () => adapterFor(twoTurnText),
+    sessionId: '7bb67349-39d8-4499-8689-774c946e535c',
+    replies: [
+      'Hello from Harness, streaming works, and this reply is long enough to arrive in several separate chunks of text.',
+      'Second turn',
+    ],
+  },
+  approved: () => adapterFor(writeApproved),
+  denied: () => adapterFor(writeDenied),
+  answersAfterDenial: false,
+  approvedForSession: () => adapterFor(sameCommandTwice),
+})
+
+/** Records what the adapter sends to a replayed agy. */
+function spying(spawn: SpawnAcp): { spawn: SpawnAcp; sent: JsonRpcMessage[] } {
+  const sent: JsonRpcMessage[] = []
+  return {
+    sent,
+    spawn: (options) => {
+      const connection = spawn(options)
+      return { ...connection, send: (message) => (sent.push(message), connection.send(message)) }
+    },
+  }
+}
+
+interface FakeServer {
+  sent: JsonRpcMessage[]
+  push(message: JsonRpcMessage): void
+  /** Answers the open session/prompt request. */
+  endTurn(stopReason?: string): void
+  exit(error?: Error): void
+}
+
+/**
+ * A hand-driven `agy acp`: answers the handshake itself, and hands every other message the adapter sends
+ * to `onSend`, which can reply through `server`.
+ */
+function fakeAgy(onSend: (message: JsonRpcMessage, server: FakeServer) => void = () => {}, { signedIn = true } = {}) {
+  const spawned: FakeServer[] = []
+  const spawn: SpawnAcp = () => {
+    const messages = new EventQueue<JsonRpcMessage>()
+    let prompt: RequestId | null = null
+    const server: FakeServer = {
+      sent: [],
+      push: (message) => messages.push(message),
+      endTurn: (stopReason = 'end_turn') => prompt !== null && messages.push({ id: prompt, result: { stopReason } }),
+      exit: (error) => messages.close(error),
+    }
+    spawned.push(server)
+    const connection: AcpConnection = {
+      messages,
+      close: () => messages.close(),
+      send(message) {
+        server.sent.push(message)
+        if (!('method' in message) || !('id' in message)) return onSend(message, server)
+        const result =
+          message.method === 'initialize'
+            ? {
+                protocolVersion: 1,
+                agentCapabilities: { loadSession: true, sessionCapabilities: { resume: {} } },
+                agentInfo: { name: 'Antigravity ACP Server', version: '1.6.1' },
+              }
+            : message.method === 'session/new'
+              ? { sessionId: 'session-1' }
+              : message.method === 'session/resume'
+                ? {}
+                : undefined
+        if (message.method === 'session/prompt') prompt = message.id
+        if (message.method === 'session/new' && !signedIn) {
+          queueMicrotask(() => server.push({ id: message.id, error: { code: -32000, message: 'Authentication required' } }))
+        } else if (result) {
+          queueMicrotask(() => server.push({ id: message.id, result }))
+        }
+        queueMicrotask(() => onSend(message, server))
+      },
+    }
+    return connection
+  }
+  return { spawn, spawned }
+}
+
+const update = (update: Record<string, unknown>): JsonRpcMessage => ({
+  method: 'session/update',
+  params: { sessionId: 'session-1', update },
+})
+const isPrompt = (message: JsonRpcMessage) => 'method' in message && message.method === 'session/prompt'
+const shell = (toolCallId: string, command: string) => ({
+  toolCallId,
+  name: 'run_command',
+  kind: 'execute',
+  title: command,
+  status: 'pending',
+  rawInput: { CommandLine: command },
+})
+const askPermission = (id: string, toolCall: Record<string, unknown>): JsonRpcMessage => ({
+  id,
+  method: 'session/request_permission',
+  params: {
+    sessionId: 'session-1',
+    toolCall,
+    options: [
+      { optionId: 'allow', name: 'Allow', kind: 'allow_once' },
+      { optionId: 'deny', name: 'Deny', kind: 'reject_once' },
+    ],
+  },
+})
+
+describe('Antigravity AgentAdapter (recorded transcripts)', () => {
+  it('starts an ACP session in the project folder, then sends the prompt as text', async () => {
+    const { spawn, sent } = spying(replayTranscript(twoTurnText))
+    const adapter = createAntigravityAdapter({ spawn })
+    await adapter.startSession({ cwd })
+    await adapter.startTurn('first')
+    await untilTurnEnds(adapter)
+
+    expect(sent.map((m) => ('method' in m ? m.method : 'response'))).toEqual(['initialize', 'session/new', 'session/prompt'])
+    expect(sent[0]).toMatchObject({ params: { protocolVersion: 1 } })
+    expect(sent[1]).toMatchObject({ params: { cwd, mcpServers: [] } })
+    expect(sent[2]).toMatchObject({ params: { prompt: [{ type: 'text', text: 'first' }] } })
+    adapter.close()
+  })
+
+  it('reports the capabilities agy declares in its handshake', async () => {
+    const adapter = adapterFor(twoTurnText)
+    await adapter.startSession({ cwd })
+    await adapter.startTurn('first')
+    const events = await untilTurnEnds(adapter)
+
+    expect(events[0]).toEqual({
+      type: 'capabilities',
+      capabilities: { agentName: 'Antigravity ACP Server', version: '1.6.1', images: true, resumeSessions: true },
+    })
+    adapter.close()
+  })
+
+  it('shows a shell command by what it runs, and asks before running it', async () => {
+    const adapter = adapterFor(writeApproved)
+    await adapter.startSession({ cwd })
+    await adapter.startTurn('do it')
+    const events = await untilTurnEnds(adapter, 'approve')
+
+    const request = events.find((e) => e.type === 'permission-requested')
+    expect(request).toMatchObject({ toolName: 'Shell', detail: 'Set-Content -Path note.txt -Value hello' })
+    expect(events).toContainEqual(
+      expect.objectContaining({ type: 'tool-call-started', toolCallId: request?.toolCallId, kind: 'run', toolName: 'Shell' }),
+    )
+    adapter.close()
+  })
+
+  it('reports agy’s reason when a denied command fails', async () => {
+    const adapter = adapterFor(writeDenied)
+    await adapter.startSession({ cwd })
+    await adapter.startTurn('do it')
+    const events = await untilTurnEnds(adapter, 'deny')
+
+    const completed = events.find((e) => e.type === 'tool-call-completed')
+    expect(completed).toMatchObject({ isError: true, output: expect.stringContaining('user denied permission') })
+    adapter.close()
+  })
+})
+
+describe('Antigravity AgentAdapter (hand-driven agy acp)', () => {
+  it('tells the user to sign in when agy is not signed in', async () => {
+    const { spawn } = fakeAgy(undefined, { signedIn: false })
+    const adapter = createAntigravityAdapter({ spawn })
+    await adapter.startSession({ cwd })
+    await adapter.startTurn('hello')
+
+    expect((await untilTurnEnds(adapter)).at(-1)).toEqual({
+      type: 'turn-ended',
+      outcome: 'error',
+      error: 'Antigravity is not signed in. Run `agy login` in a terminal, then send your prompt again.',
+    })
+    adapter.close()
+  })
+
+  it('keeps messages on either side of a tool call apart, completing each', async () => {
+    const { spawn } = fakeAgy((message, server) => {
+      if (!isPrompt(message)) return
+      server.push(update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Looking.' }, messageId: 'step-1' }))
+      server.push(update({ sessionUpdate: 'tool_call', toolCallId: 'read-1', kind: 'read', title: 'a.ts', status: 'completed', locations: [{ path: '/C:/project/src/a.ts' }] }))
+      server.push(update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Done.' }, messageId: 'step-1' }))
+      server.endTurn()
+    })
+    const adapter = createAntigravityAdapter({ spawn })
+    await adapter.startSession({ cwd })
+    await adapter.startTurn('look')
+    const events = await untilTurnEnds(adapter)
+
+    const completed = events.filter((e) => e.type === 'message-completed')
+    expect(completed.map((e) => e.text)).toEqual(['Looking.', 'Done.'])
+    expect(new Set(completed.map((e) => e.messageId)).size).toBe(2)
+    expect(events).toContainEqual(expect.objectContaining({ type: 'tool-call-started', toolName: 'Read', kind: 'read', detail: 'src\\a.ts' }))
+    expect(events).toContainEqual({ type: 'tool-call-completed', toolCallId: 'read-1', output: '', isError: false })
+    adapter.close()
+  })
+
+  it('approves a shell command for the Session by its exact command, not every command', async () => {
+    const { spawn, spawned } = fakeAgy((message, server) => {
+      if (isPrompt(message)) server.push(askPermission('1', shell('exec-1', 'npm test')))
+      if (!('method' in message) && message.id === '1') server.push(askPermission('2', shell('exec-2', 'npm test')))
+      if (!('method' in message) && message.id === '2') server.push(askPermission('3', shell('exec-3', 'rm -rf build')))
+      if (!('method' in message) && message.id === '3') server.endTurn()
+    })
+    const adapter = createAntigravityAdapter({ spawn })
+    await adapter.startSession({ cwd })
+    await adapter.startTurn('run the tests, then clean')
+    const asked: string[] = []
+    for await (const event of adapter.events) {
+      if (event.type === 'permission-requested') {
+        asked.push(event.toolCallId)
+        adapter.respondToPermission(event.requestId, event.toolCallId === 'exec-1' ? 'approve-session' : 'deny')
+      }
+      if (event.type === 'turn-ended') break
+    }
+
+    expect(asked).toEqual(['exec-1', 'exec-3'])
+    expect(spawned[0]!.sent.filter((m) => !('method' in m))).toEqual([
+      { id: '1', result: { outcome: { outcome: 'selected', optionId: 'allow' } } },
+      { id: '2', result: { outcome: { outcome: 'selected', optionId: 'allow' } } },
+      { id: '3', result: { outcome: { outcome: 'selected', optionId: 'deny' } } },
+    ])
+    adapter.close()
+  })
+
+  it('cancels an open permission request when agy exits mid-turn, then resumes the Session on the next turn', async () => {
+    const { spawn, spawned } = fakeAgy((message, server) => {
+      if (!isPrompt(message)) return
+      if (spawned.length === 1) {
+        server.push(askPermission('7', shell('exec-1', 'npm test')))
+        queueMicrotask(() => server.exit())
+      } else {
+        server.endTurn()
+      }
+    })
+    const adapter = createAntigravityAdapter({ spawn })
+    await adapter.startSession({ cwd })
+    await adapter.startTurn('run the tests')
+    const first = await untilTurnEnds(adapter)
+
+    expect(first.map((e) => e.type)).toEqual([
+      'capabilities',
+      'session-started',
+      'turn-started',
+      'tool-call-started',
+      'permission-requested',
+      'permission-resolved',
+      'turn-ended',
+    ])
+    expect(first[5]).toEqual({ type: 'permission-resolved', requestId: '7', decision: 'cancelled' })
+    expect(first.at(-1)).toMatchObject({ outcome: 'error', error: 'Antigravity stopped before finishing the turn.' })
+
+    await adapter.startTurn('try again')
+    const second = await untilTurnEnds(adapter)
+    expect(second.at(-1)).toEqual({ type: 'turn-ended', outcome: 'success' })
+    expect(second.some((e) => e.type === 'capabilities' || e.type === 'session-started')).toBe(false)
+    const methods = spawned[1]!.sent.map((m) => ('method' in m ? m.method : 'response'))
+    expect(methods).toEqual(['initialize', 'session/resume', 'session/prompt'])
+    expect(spawned[1]!.sent[1]).toMatchObject({ params: { sessionId: 'session-1', cwd, mcpServers: [] } })
+    adapter.close()
+  })
+
+  it('ends the turn with an error when agy stops for a reason other than finishing', async () => {
+    const { spawn } = fakeAgy((message, server) => isPrompt(message) && server.endTurn('refusal'))
+    const adapter = createAntigravityAdapter({ spawn })
+    await adapter.startSession({ cwd })
+    await adapter.startTurn('hello')
+
+    expect((await untilTurnEnds(adapter)).at(-1)).toEqual({ type: 'turn-ended', outcome: 'error', error: 'Antigravity refused to continue.' })
+    adapter.close()
+  })
+
+  it('refuses requests Harness cannot answer yet, so the turn is not left waiting', async () => {
+    const { spawn, spawned } = fakeAgy((message, server) => {
+      if (isPrompt(message)) server.push({ id: 'fs-1', method: 'fs/read_text_file', params: { sessionId: 'session-1', path: 'C:\\project\\a.ts' } })
+      if (!('method' in message) && message.id === 'fs-1') server.endTurn()
+    })
+    const adapter = createAntigravityAdapter({ spawn })
+    await adapter.startSession({ cwd })
+    await adapter.startTurn('read a.ts')
+    const events: AgentEvent[] = await untilTurnEnds(adapter)
+
+    expect(events.at(-1)).toEqual({ type: 'turn-ended', outcome: 'success' })
+    expect(spawned[0]!.sent.at(-1)).toMatchObject({ id: 'fs-1', error: { code: -32601 } })
+    adapter.close()
+  })
+})

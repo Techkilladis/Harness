@@ -13,6 +13,7 @@
   --del: #cf222e;
   --claude: #d97757;
   --codex: #3fa37a;
+  --antigravity: #4c7df0;
   color-scheme: light dark;
 }
 
@@ -154,6 +155,10 @@ input {
 
 .agent-dot.codex {
   background: var(--codex);
+}
+
+.agent-dot.antigravity {
+  background: var(--antigravity);
 }
 
 .panel-header {

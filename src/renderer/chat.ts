@@ -1,4 +1,4 @@
-import type { AgentEvent, AgentId, ToolKind } from '../shared/agent'
+import type { AgentCapabilities, AgentEvent, AgentId, ToolKind } from '../shared/agent'
 
 export interface ToolCall {
   id: string
@@ -27,6 +27,8 @@ export interface PanelState {
   id: string
   agent: AgentId
   sessionId: string | null
+  /** From the Agent's handshake, once it reports one; the "untested version" badge (P1.17) reads it. */
+  capabilities: AgentCapabilities | null
   items: ChatItem[]
   /** Permission cards waiting for an answer, oldest first. */
   permissions: PermissionRequest[]
@@ -34,12 +36,14 @@ export interface PanelState {
 }
 
 export function newPanel(id: string, agent: AgentId): PanelState {
-  return { id, agent, sessionId: null, items: [], permissions: [], working: false }
+  return { id, agent, sessionId: null, capabilities: null, items: [], permissions: [], working: false }
 }
 
 /** Folds one AgentEvent into an Agent Panel's chat. */
 export function applyAgentEvent(panel: PanelState, event: AgentEvent): PanelState {
   switch (event.type) {
+    case 'capabilities':
+      return { ...panel, capabilities: event.capabilities }
     case 'session-started':
       return { ...panel, sessionId: event.sessionId }
     case 'turn-started':

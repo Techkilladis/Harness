@@ -1,0 +1,321 @@
+import type { AgentAdapter, AgentEvent, PermissionDecision, PermissionOutcome } from '../../shared/agent'
+import { EventQueue } from '../event-queue'
+import {
+  PROTOCOL_VERSION,
+  type AcpConnection,
+  type InitializeResult,
+  type JsonRpcMessage,
+  type PermissionOptionKind,
+  type PermissionOutcome as AcpPermissionOutcome,
+  type RequestId,
+  type RequestPermissionParams,
+  type SessionUpdate,
+  type SpawnAcp,
+  type StopReason,
+  type ToolCall,
+} from './acp'
+import { acpToolOutput, describeAcpTool, sessionApprovalKey } from './tool-display'
+
+export interface AntigravityAdapterDeps {
+  spawn: SpawnAcp
+}
+
+const CLIENT_INFO = { name: 'harness', title: 'Harness', version: '0.1.0' }
+/** Harness doesn't serve files or terminals to the Agent: agy uses its own tools. */
+const CLIENT_CAPABILITIES = { fs: { readTextFile: false, writeTextFile: false }, terminal: false }
+const NOT_SIGNED_IN = 'Antigravity is not signed in. Run `agy login` in a terminal, then send your prompt again.'
+const STOPPED = 'Antigravity stopped before finishing the turn.'
+/** ACP's "authentication required" error code. */
+const AUTH_REQUIRED = -32000
+
+const STOP_ERRORS: Partial<Record<StopReason, string>> = {
+  cancelled: 'The turn was interrupted.',
+  refusal: 'Antigravity refused to continue.',
+  max_tokens: 'Antigravity reached its output limit before finishing.',
+  max_turn_requests: 'Antigravity reached its limit of model requests for one turn.',
+}
+
+/** The option kinds that answer each decision, best first. */
+const OPTION_KINDS: Record<PermissionDecision, PermissionOptionKind[]> = {
+  approve: ['allow_once', 'allow_always'],
+  'approve-session': ['allow_always', 'allow_once'],
+  deny: ['reject_once', 'reject_always'],
+}
+
+class AcpError extends Error {
+  constructor(
+    message: string,
+    readonly code: number,
+  ) {
+    super(message)
+  }
+}
+
+const errorText = (error: unknown) =>
+  error instanceof AcpError && error.code === AUTH_REQUIRED
+    ? NOT_SIGNED_IN
+    : error instanceof Error
+      ? error.message
+      : String(error)
+
+/**
+ * Drives one Antigravity Session over `agy acp` (Agent Client Protocol v1), in agy's default mode: it asks
+ * before edits and commands as the user's agy permission settings say, and each request becomes a
+ * permission-requested event. agy 1.6.1 offers only "allow once" and "reject once", so "approve for this
+ * session" is Harness's own allowlist (it still picks agy's "allow always" if one is offered). Capabilities come from the initialize handshake. If agy.exe exits, the next turn starts
+ * it again and resumes the same Session.
+ */
+export function createAntigravityAdapter({ spawn }: AntigravityAdapterDeps): AgentAdapter {
+  const events = new EventQueue<AgentEvent>()
+  let cwd = ''
+  let connection: AcpConnection | null = null
+  /** The handshake (initialize, then session/new, /resume or /load) of the running connection. */
+  let ready: Promise<void> | null = null
+  let sessionId: string | null = null
+  let capabilitiesReported = false
+  /** While session/load replays history, its updates are not new events. */
+  let loading = false
+  let nextId = 1
+  const responses = new Map<RequestId, { resolve(result: unknown): void; reject(error: Error): void }>()
+  let turnOpen = false
+  /** The assistant message being streamed: ACP sends chunks only, so Harness completes it itself. */
+  let message: { key: string | null; id: string; text: string } | null = null
+  let messageCount = 0
+  /** Tool calls seen this Session, with every update merged in. */
+  const tools = new Map<string, ToolCall>()
+  const finished = new Set<string>()
+  /** Open permission requests, by request id; settling one answers agy and reports permission-resolved. */
+  const waiting = new Map<string, (outcome: PermissionOutcome) => void>()
+  /** What the user approved for the rest of this Session: a tool, or for the shell, one exact command. */
+  const approvedForSession = new Set<string>()
+
+  function completeMessage(): void {
+    if (message?.text) events.push({ type: 'message-completed', messageId: message.id, text: message.text })
+    message = null
+  }
+
+  function endTurn(event: Extract<AgentEvent, { type: 'turn-ended' }>): void {
+    if (!turnOpen) return
+    turnOpen = false
+    completeMessage()
+    cancelOpenRequests()
+    events.push(event)
+  }
+
+  function request(to: AcpConnection, method: string, params: unknown): Promise<unknown> {
+    const id = nextId++
+    return new Promise((resolve, reject) => {
+      responses.set(id, { resolve, reject })
+      to.send({ id, method, params })
+    })
+  }
+
+  /** Folds a tool call report into what Harness knows of it, starting and finishing it as it goes. */
+  function onToolCall(update: ToolCall): ToolCall {
+    const known = tools.get(update.toolCallId)
+    const call = { ...known, ...update }
+    tools.set(call.toolCallId, call)
+    if (!known) {
+      completeMessage()
+      events.push({ type: 'tool-call-started', toolCallId: call.toolCallId, ...describeAcpTool(call, cwd) })
+    }
+    if ((call.status === 'completed' || call.status === 'failed') && !finished.has(call.toolCallId)) {
+      finished.add(call.toolCallId)
+      events.push({ type: 'tool-call-completed', toolCallId: call.toolCallId, output: acpToolOutput(call), isError: call.status === 'failed' })
+    }
+    return call
+  }
+
+  function onMessageChunk({ content, messageId }: Extract<SessionUpdate, { sessionUpdate: 'agent_message_chunk' }>): void {
+    if (content.type !== 'text' || !content.text) return
+    const key = messageId ?? null
+    if (message && message.key !== key) completeMessage()
+    message ??= { key, id: `message-${++messageCount}`, text: '' }
+    message.text += content.text
+    events.push({ type: 'message-delta', messageId: message.id, text: content.text })
+  }
+
+  function onUpdate(update: SessionUpdate): void {
+    switch (update.sessionUpdate) {
+      case 'agent_message_chunk':
+        return onMessageChunk(update as Extract<SessionUpdate, { sessionUpdate: 'agent_message_chunk' }>)
+      case 'tool_call':
+      case 'tool_call_update':
+        onToolCall(update as ToolCall)
+        return
+      // Thoughts, plans, usage, titles and slash commands come in later slices.
+    }
+  }
+
+  function askPermission(id: RequestId, { toolCall, options }: RequestPermissionParams): void {
+    // Only the agy.exe that asked can take the answer; a restarted one never saw the request.
+    const asker = connection
+    const reply = (outcome: AcpPermissionOutcome) => {
+      if (connection === asker) asker?.send({ id, result: { outcome } })
+    }
+    const choose = (decision: PermissionDecision): AcpPermissionOutcome => {
+      const option = OPTION_KINDS[decision].map((kind) => options.find((o) => o.kind === kind)).find(Boolean)
+      return option ? { outcome: 'selected', optionId: option.optionId } : { outcome: 'cancelled' }
+    }
+
+    const call = onToolCall(toolCall)
+    const tool = describeAcpTool(call, cwd)
+    const approvalKey = sessionApprovalKey(call)
+    if (approvedForSession.has(approvalKey)) return reply(choose('approve'))
+
+    const requestId = String(id)
+    waiting.set(requestId, (outcome) => {
+      if (!waiting.delete(requestId)) return
+      if (outcome === 'approve-session') approvedForSession.add(approvalKey)
+      events.push({ type: 'permission-resolved', requestId, decision: outcome })
+      reply(outcome === 'cancelled' ? { outcome: 'cancelled' } : choose(outcome))
+    })
+    events.push({
+      type: 'permission-requested',
+      requestId,
+      toolCallId: toolCall.toolCallId,
+      toolName: tool.toolName,
+      detail: tool.detail,
+      input: tool.input,
+    })
+  }
+
+  function receive(incoming: JsonRpcMessage): void {
+    if ('method' in incoming) {
+      const params = (incoming.params ?? {}) as { sessionId?: string; update?: SessionUpdate }
+      if ('id' in incoming) {
+        if (incoming.method === 'session/request_permission') return askPermission(incoming.id, incoming.params as RequestPermissionParams)
+        // File system, terminals and the rest Harness doesn't offer (see CLIENT_CAPABILITIES).
+        connection?.send({ id: incoming.id, error: { code: -32601, message: `Harness does not support ${incoming.method}.` } })
+        return
+      }
+      if (incoming.method === 'session/update' && params.sessionId === sessionId && params.update && !loading) onUpdate(params.update)
+      return
+    }
+    const waiter = responses.get(incoming.id)
+    responses.delete(incoming.id)
+    if ('error' in incoming) waiter?.reject(new AcpError(incoming.error.message, incoming.error.code))
+    else waiter?.resolve(incoming.result)
+  }
+
+  function cancelOpenRequests(): void {
+    for (const settle of [...waiting.values()]) settle('cancelled')
+  }
+
+  async function pump(running: AcpConnection): Promise<void> {
+    let stopped = STOPPED
+    try {
+      for await (const incoming of running.messages) receive(incoming)
+    } catch (error) {
+      stopped = error instanceof Error ? error.message : String(error)
+    } finally {
+      // A connection Harness let go of (closed, or a failed handshake) reports its own error.
+      const unexpected = connection === running
+      if (unexpected) {
+        connection = null
+        ready = null
+      }
+      cancelOpenRequests()
+      for (const waiter of responses.values()) waiter.reject(new Error(stopped))
+      responses.clear()
+      if (unexpected) endTurn({ type: 'turn-ended', outcome: 'error', error: stopped })
+    }
+  }
+
+  async function handshake(running: AcpConnection): Promise<void> {
+    const init = (await request(running, 'initialize', {
+      protocolVersion: PROTOCOL_VERSION,
+      clientCapabilities: CLIENT_CAPABILITIES,
+      clientInfo: CLIENT_INFO,
+    })) as InitializeResult
+    const agent = init.agentCapabilities ?? {}
+    const canResume = Boolean(agent.sessionCapabilities?.resume)
+    if (!capabilitiesReported) {
+      capabilitiesReported = true
+      events.push({
+        type: 'capabilities',
+        capabilities: {
+          agentName: init.agentInfo?.name ?? 'Antigravity',
+          version: init.agentInfo?.version ?? null,
+          images: Boolean(agent.promptCapabilities?.image),
+          resumeSessions: canResume || Boolean(agent.loadSession),
+        },
+      })
+    }
+
+    const session = { cwd, mcpServers: [] }
+    if (sessionId && canResume) {
+      await request(running, 'session/resume', { sessionId, ...session })
+      return
+    }
+    if (sessionId && agent.loadSession) {
+      loading = true
+      try {
+        await request(running, 'session/load', { sessionId, ...session })
+      } finally {
+        loading = false
+      }
+      return
+    }
+    const created = (await request(running, 'session/new', session)) as { sessionId: string }
+    sessionId = created.sessionId
+    events.push({ type: 'session-started', sessionId: created.sessionId })
+  }
+
+  function connect(): Promise<void> {
+    const running = spawn({ cwd })
+    connection = running
+    void pump(running)
+    return handshake(running).catch((error: unknown) => {
+      // A failed handshake leaves nothing usable: the next turn starts agy.exe again.
+      if (connection === running) {
+        connection = null
+        ready = null
+      }
+      running.close()
+      throw error
+    })
+  }
+
+  function onPromptEnded(stopReason: StopReason): void {
+    const error = STOP_ERRORS[stopReason]
+    endTurn(error ? { type: 'turn-ended', outcome: 'error', error } : { type: 'turn-ended', outcome: 'success' })
+  }
+
+  return {
+    events,
+    async startSession(options) {
+      cwd = options.cwd
+      ready = connect()
+      // Errors surface on the first turn, which starts agy.exe again.
+      await ready.catch(() => {})
+    },
+    async startTurn(prompt) {
+      if (!cwd) throw new Error('startTurn before startSession')
+      turnOpen = true
+      events.push({ type: 'turn-started' })
+      try {
+        ready ??= connect()
+        await ready
+      } catch (error) {
+        return endTurn({ type: 'turn-ended', outcome: 'error', error: errorText(error) })
+      }
+      // session/prompt answers only when the turn is over, so it isn't awaited: permission requests
+      // arrive (and need answers) before it does.
+      request(connection!, 'session/prompt', { sessionId, prompt: [{ type: 'text', text: prompt }] }).then(
+        (result) => onPromptEnded((result as { stopReason: StopReason }).stopReason),
+        (error: unknown) => endTurn({ type: 'turn-ended', outcome: 'error', error: errorText(error) }),
+      )
+    },
+    respondToPermission(requestId, decision: PermissionDecision) {
+      waiting.get(requestId)?.(decision)
+    },
+    close() {
+      cancelOpenRequests()
+      connection?.close()
+      connection = null
+      ready = null
+      events.close()
+    },
+  }
+}

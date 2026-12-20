@@ -1,9 +1,10 @@
 // The AgentAdapter contract (ADR 0002): one native adapter per Agent, normalizing each CLI's
 // protocol into AgentEvents. One adapter instance drives one Session.
-// So far: streaming text (P1.1), tool calls and permissions (P1.2), for Claude Code and Codex (P1.3).
+// So far: streaming text (P1.1), tool calls and permissions (P1.2), for Claude Code, Codex (P1.3) and
+// Antigravity (P1.4), whose capabilities come from its ACP handshake.
 // Later slices add Subagents, models, effort, permission modes and Sessions.
 
-export type AgentId = 'claude' | 'codex'
+export type AgentId = 'claude' | 'codex' | 'antigravity'
 
 /** The user's answer to a permission card. */
 export type PermissionDecision = 'approve' | 'approve-session' | 'deny'
@@ -14,7 +15,20 @@ export type PermissionOutcome = PermissionDecision | 'cancelled'
 /** What a tool call does, so the Agent Panel can summarize a group ("Explored 3 files"). */
 export type ToolKind = 'read' | 'edit' | 'run' | 'other'
 
+/** What an Agent CLI says it can do, read from its startup handshake. */
+export interface AgentCapabilities {
+  /** The CLI's own name and version, as the handshake reports them. */
+  agentName: string
+  version: string | null
+  /** Accepts images in a prompt. */
+  images: boolean
+  /** Can pick up an earlier Session again. */
+  resumeSessions: boolean
+}
+
 export type AgentEvent =
+  /** The CLI finished its startup handshake (so far only Antigravity reports one). */
+  | { type: 'capabilities'; capabilities: AgentCapabilities }
   /** The CLI reported its Session id (Claude: system/init; Codex: the thread id). */
   | { type: 'session-started'; sessionId: string }
   | { type: 'turn-started' }

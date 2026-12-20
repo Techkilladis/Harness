@@ -2,25 +2,15 @@
 // bindings `codex app-server generate-ts` produces for codex-cli 0.172.0. Fields Harness doesn't read
 // are left out; the generated bindings are version-specific, so they aren't vendored.
 
-export type RequestId = string | number
+import type { JsonRpcConnection, SpawnJsonRpc } from '../json-rpc/protocol'
 
-/** One line on the wire. Codex omits the `jsonrpc` field. */
-export type JsonRpcMessage =
-  | { id: RequestId; method: string; params?: unknown }
-  | { method: string; params?: unknown }
-  | { id: RequestId; result: unknown }
-  | { id: RequestId; error: { code: number; message: string } }
+export type { JsonRpcMessage, RequestId } from '../json-rpc/protocol'
 
-/** One running `codex app-server` process. */
-export interface CodexConnection {
-  send(message: JsonRpcMessage): void
-  /** Everything the server writes, in order. Ends when the process exits; throws if it failed to run. */
-  readonly messages: AsyncIterable<JsonRpcMessage>
-  close(): void
-}
+/** One running `codex app-server` process. Codex omits the `jsonrpc` field. */
+export type CodexConnection = JsonRpcConnection
 
 /** Starts `codex app-server` in a folder; tests replace it with a recorded transcript. */
-export type SpawnCodex = (options: { cwd: string }) => CodexConnection
+export type SpawnCodex = SpawnJsonRpc
 
 export type CommandAction =
   | { type: 'read'; command: string; name: string; path: string }

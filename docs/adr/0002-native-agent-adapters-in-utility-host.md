@@ -2,7 +2,7 @@
 
 All Agent CLIs are driven from a single Electron `utilityProcess` (the Agent host), which talks to each renderer over a direct `MessageChannelMain` port typed by one shared TypeScript contract. Main only brokers ports and owns windows, the Stage and capture. Each Agent gets a native adapter behind one `AgentAdapter` interface:
 
-- `capabilities` (read from each CLI's startup handshake; unknown versions get an "untested version" badge, nothing is pinned)
+- `capabilities` (read from each CLI's startup handshake; unknown versions get an "untested version" badge, nothing is pinned). Delivered as a `capabilities` AgentEvent, since the handshake finishes after the adapter is created.
 - `listSessions` / `startSession` / `resumeSession`
 - `startTurn(prompt, attachments)` / `interruptTurn`
 - `respondToPermission(id, Approve | Deny)`

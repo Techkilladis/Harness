@@ -6,6 +6,10 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { AgentAdapter, AgentId } from '../shared/agent'
 import type { HostToRenderer, RendererToHost } from '../shared/protocol'
+import type { SpawnAcp } from './antigravity/acp'
+import { createAntigravityAdapter } from './antigravity/antigravity-adapter'
+import * as antigravityReplay from './antigravity/replay'
+import { stdioAgy } from './antigravity/stdio'
 import { createClaudeAdapter, type ClaudeQuery } from './claude/claude-adapter'
 import * as claudeReplay from './claude/replay'
 import { createCodexAdapter } from './codex/codex-adapter'
@@ -14,7 +18,7 @@ import * as codexReplay from './codex/replay'
 import { stdioCodex } from './codex/stdio'
 
 // HARNESS_<AGENT>_TRANSCRIPT replays a recorded transcript instead of running the CLI (end-to-end tests).
-const { HARNESS_CLAUDE_TRANSCRIPT, HARNESS_CODEX_TRANSCRIPT, LOCALAPPDATA = '' } = process.env
+const { HARNESS_CLAUDE_TRANSCRIPT, HARNESS_CODEX_TRANSCRIPT, HARNESS_ANTIGRAVITY_TRANSCRIPT, LOCALAPPDATA = '' } = process.env
 const claudeQuery: ClaudeQuery = HARNESS_CLAUDE_TRANSCRIPT
   ? claudeReplay.replayTranscript(claudeReplay.loadTranscript(HARNESS_CLAUDE_TRANSCRIPT))
   : query
@@ -23,10 +27,15 @@ const codexPath = process.env.HARNESS_CODEX_PATH ?? join(LOCALAPPDATA, 'Programs
 const spawnCodex: SpawnCodex = HARNESS_CODEX_TRANSCRIPT
   ? codexReplay.replayTranscript(codexReplay.loadTranscript(HARNESS_CODEX_TRANSCRIPT))
   : stdioCodex(codexPath)
+const agyPath = process.env.HARNESS_AGY_PATH ?? join(LOCALAPPDATA, 'agy', 'bin', 'agy.exe')
+const spawnAgy: SpawnAcp = HARNESS_ANTIGRAVITY_TRANSCRIPT
+  ? antigravityReplay.replayTranscript(antigravityReplay.loadTranscript(HARNESS_ANTIGRAVITY_TRANSCRIPT))
+  : stdioAgy(agyPath)
 
 const ADAPTERS: Record<AgentId, () => AgentAdapter> = {
   claude: () => createClaudeAdapter({ query: claudeQuery, claudePath }),
   codex: () => createCodexAdapter({ spawn: spawnCodex }),
+  antigravity: () => createAntigravityAdapter({ spawn: spawnAgy }),
 }
 
 function serve(port: MessagePortMain): void {

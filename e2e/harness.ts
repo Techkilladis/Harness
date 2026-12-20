@@ -3,7 +3,7 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
-type Agent = 'Claude' | 'Codex'
+type Agent = 'Claude' | 'Codex' | 'Antigravity'
 
 export interface OpenProject {
   harness: ElectronApplication

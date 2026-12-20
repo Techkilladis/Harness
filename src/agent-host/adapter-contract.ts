@@ -10,8 +10,10 @@ export interface ContractRecordings {
   twoTurnText: { adapter(): AgentAdapter; sessionId: string; replies: [string, string] }
   /** One tool call that asks for permission, approved. */
   approved(): AgentAdapter
-  /** One tool call that asks for permission, denied; the Agent then answers without it. */
+  /** One tool call that asks for permission, denied; the turn carries on. */
   denied(): AgentAdapter
+  /** Whether the Agent replies after a denial (Antigravity just ends the turn). Defaults to true. */
+  answersAfterDenial?: boolean
   /** The same permission asked for twice, answered "approve for this session" the first time. */
   approvedForSession(): AgentAdapter
 }
@@ -51,7 +53,7 @@ export function adapterContract(agent: string, recordings: ContractRecordings): 
       const events = await untilTurnEnds(adapter)
 
       const [reply] = recordings.twoTurnText.replies
-      const kinds = events.map((e) => e.type).filter((t) => t !== 'session-started')
+      const kinds = events.map((e) => e.type).filter((t) => t !== 'session-started' && t !== 'capabilities')
       expect(kinds[0]).toBe('turn-started')
       expect(kinds.at(-2)).toBe('message-completed')
       expect(kinds.slice(1, -2).every((kind) => kind === 'message-delta')).toBe(true)
@@ -103,7 +105,10 @@ export function adapterContract(agent: string, recordings: ContractRecordings): 
       const { request, resolved, completed } = permissionFlow(events)
       expect(resolved).toEqual({ type: 'permission-resolved', requestId: request.requestId, decision: 'deny' })
       expect(completed).toMatchObject({ isError: true })
-      expect(events.slice(events.indexOf(completed!)).some((e) => e.type === 'message-completed')).toBe(true)
+      expect(events.indexOf(resolved!)).toBeLessThan(events.indexOf(completed!))
+      if (recordings.answersAfterDenial !== false) {
+        expect(events.slice(events.indexOf(completed!)).some((e) => e.type === 'message-completed')).toBe(true)
+      }
       expect(events.at(-1)).toEqual({ type: 'turn-ended', outcome: 'success' })
       adapter.close()
     })
