@@ -4,3 +4,16 @@ Canonical domain terms for Harness. Add entries via `/domain-modeling` when term
 
 | Term | Definition | Avoid |
 | ---- | ---------- | ----- |
+| Harness | The desktop app itself: a single-user workbench for building software alongside coding agents, then testing, annotating and designing the result. | wrapper app, IDE |
+| Agent | A coding CLI the user is already subscribed to and logged into (Claude Code, Codex, Antigravity), driven by Harness rather than called through an API. | model, bot |
+| Agent Panel | The chat surface for exactly one Session: prompt, model, effort, permission mode, file references, slash skills, and per-turn changed files. Any number can be open, including several for the same Agent. Lives in the Dock (as a tab or a stacked half) or minimized in the Tray; never over the Stage. | chat bar |
+| Session | One conversation with one Agent in one project folder, owned by that Agent's own session store and resumable from Harness or the Agent's terminal. Open in at most one Agent Panel at a time. | thread, chat (alone) |
+| Subagent | A helper an Agent spawns inside a Session; shown nested within that Session's Agent Panel, never as an Agent Panel of its own. | child agent, worker |
+| Dock | The single strip on the left or right edge of Harness that holds Agent Panels, as tabs and up to two stacked areas. Moved between sides as a whole, resized at its inner edge, and collapsible so the Stage fills the window. | sidebar (alone) |
+| Tray | The notification stack where minimized Agent Panels live, one card per Agent with live status; approvals can be answered from a card, and clicking a card restores its Agent Panel to the Dock. | notification drawer, toast |
+| Stage | The main area of Harness that shows the Target App (or a design canvas) while the Agent works on it. | main section, main bar |
+| Target App | The app being built and shown in the Stage: a web app, an Android app, or a native Windows desktop app. | project, app (alone) |
+| Annotation | A comment the user pins to an element or region of the Target App, delivered to an Agent as context. | comment (alone), note |
+| Recording | A screen capture of the Stage, optionally with the user's voice, attached to an Agent Panel's prompt. | video, screencast |
+| Snapshot | A still screenshot of the Stage attached to an Agent Panel's prompt. | screenshot (alone) |
+| Event Log | Harness's own durable, append-only record of everything that happened in a Session (messages, tool calls, permission answers, per-turn changes, attached Annotations, Recordings and Snapshots), kept alongside the Agent's own session store. | recording, history (alone), transcript |
