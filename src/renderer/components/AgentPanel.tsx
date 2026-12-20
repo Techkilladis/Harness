@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
+import Markdown from 'react-markdown'
+import remarkGfm from 'remark-gfm'
 import type { PanelState } from '../chat'
 import { useHarness } from '../store'
 
@@ -49,7 +51,7 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
             case 'assistant':
               return (
                 <div key={item.id} className="message assistant" data-streaming={item.streaming}>
-                  {item.text}
+                  <Markdown remarkPlugins={[remarkGfm]}>{item.text}</Markdown>
                 </div>
               )
             case 'error':

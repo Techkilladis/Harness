@@ -5,6 +5,7 @@ export function Stage() {
   const viewport = useRef<HTMLDivElement>(null)
   const [url, setUrl] = useState('')
   const [error, setError] = useState<string | null>(null)
+  const [loaded, setLoaded] = useState(false)
 
   useLayoutEffect(() => {
     const element = viewport.current
@@ -29,6 +30,7 @@ export function Stage() {
     if (!url.trim()) return
     try {
       setUrl(await window.harness.stage.load(url))
+      setLoaded(true)
       setError(null)
     } catch {
       setError(`Not a URL: ${url}`)
@@ -41,13 +43,15 @@ export function Stage() {
         <input
           className="url-pill"
           aria-label="Stage URL"
-          placeholder="localhost:5173"
+          placeholder="Type a URL, e.g. localhost:5173"
           value={url}
           onChange={(event) => setUrl(event.target.value)}
         />
         {error && <span className="stage-error">{error}</span>}
       </form>
-      <div ref={viewport} className="stage-viewport" />
+      <div ref={viewport} className="stage-viewport">
+        {!loaded && <p>Start your dev server, then type its URL above and press Enter.</p>}
+      </div>
     </section>
   )
 }
