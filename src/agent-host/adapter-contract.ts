@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import type { AgentAdapter, AgentEvent, PermissionDecision, SessionSummary } from '../shared/agent'
+import type { AgentAdapter, AgentEvent, ModelOption, PermissionDecision, SessionSummary } from '../shared/agent'
 import type { LoggedEvent } from '../shared/event-log'
 import { openEventLog } from './event-log'
 
@@ -23,6 +23,8 @@ export interface ContractRecordings {
   approvedForSession(): AgentAdapter
   /** Adapter wired to recorded session list entries, out of order, to verify newest-first sorting and auto names. */
   listedSessions: { adapter(): AgentAdapter; expected: SessionSummary[] }
+  /** Adapter wired to recorded model entries (and their effort levels). */
+  listedModels: { adapter(): AgentAdapter; expected: ModelOption[] }
 }
 
 /** Reads events until the current turn ends, answering each permission request with `answer`. */
@@ -165,6 +167,15 @@ export function adapterContract(agent: string, recordings: ContractRecordings): 
       for (let i = 1; i < sessions.length; i++) {
         expect(sessions[i - 1]!.updatedAt).toBeGreaterThanOrEqual(sessions[i]!.updatedAt)
       }
+      adapter.close()
+    })
+
+    it('lists the models and effort levels the Agent supports', async () => {
+      const adapter = recordings.listedModels.adapter()
+      await adapter.startSession({ cwd })
+      await adapter.startTurn('first')
+      await untilTurnEnds(adapter)
+      expect(await adapter.listModels()).toEqual(recordings.listedModels.expected)
       adapter.close()
     })
   })

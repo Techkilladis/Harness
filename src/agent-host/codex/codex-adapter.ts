@@ -1,4 +1,4 @@
-import type { AgentAdapter, AgentEvent, PermissionDecision, PermissionOutcome, SessionSummary } from '../../shared/agent'
+import type { AgentAdapter, AgentEvent, ModelOption, PermissionDecision, PermissionMode, PermissionOutcome, SessionSummary } from '../../shared/agent'
 import { EventQueue } from '../event-queue'
 import type {
   ApprovalDecision,
@@ -19,8 +19,12 @@ export interface CodexAdapterDeps {
 }
 
 const CLIENT_INFO = { name: 'harness', title: 'Harness', version: '0.1.0' }
-/** Ask mode: Codex runs read-only and asks before anything that writes or reaches the network. P1.9 adds the others. */
-const ASK_MODE = { approvalPolicy: 'on-request', sandbox: 'read-only' } as const
+const CODEX_PERMISSION_MODES: Record<PermissionMode, { approvalPolicy: string; sandbox: string; sandboxPolicy: { type: string } }> = {
+  ask: { approvalPolicy: 'on-request', sandbox: 'read-only', sandboxPolicy: { type: 'readOnly' } },
+  'auto-edit': { approvalPolicy: 'on-request', sandbox: 'workspace-write', sandboxPolicy: { type: 'workspaceWrite' } },
+  plan: { approvalPolicy: 'on-request', sandbox: 'read-only', sandboxPolicy: { type: 'readOnly' } },
+  'full-auto': { approvalPolicy: 'never', sandbox: 'danger-full-access', sandboxPolicy: { type: 'dangerFullAccess' } },
+}
 const NOT_SIGNED_IN = 'Codex is not signed in. Run `codex login` in a terminal, then send your prompt again.'
 const STOPPED = 'Codex stopped before finishing the turn.'
 
@@ -38,9 +42,8 @@ function turnErrorText(error: TurnError | null): string | null {
 }
 
 /**
- * Drives one Codex Session (a Codex thread) over `codex app-server` JSON-RPC, in Ask mode: each approval
- * request becomes a permission-requested event. If codex.exe exits, the next turn starts it again and
- * resumes the same thread.
+ * Drives one Codex Session (a Codex thread) over `codex app-server` JSON-RPC. If codex.exe exits, the
+ * next turn starts it again and resumes the same thread with the chosen model, effort and permission mode.
  */
 export function createCodexAdapter({ spawn }: CodexAdapterDeps): AgentAdapter {
   const events = new EventQueue<AgentEvent>()
@@ -49,6 +52,10 @@ export function createCodexAdapter({ spawn }: CodexAdapterDeps): AgentAdapter {
   /** The handshake (initialize, then thread/start or thread/resume) of the running connection. */
   let ready: Promise<void> | null = null
   let threadId: string | null = null
+  let model: string | undefined
+  let effort: string | undefined
+  let permissionMode: PermissionMode = 'ask'
+  let modeDirty = false
   let nextId = 1
   const responses = new Map<RequestId, { resolve(result: unknown): void; reject(error: Error): void }>()
   let turnOpen = false
@@ -197,11 +204,13 @@ export function createCodexAdapter({ spawn }: CodexAdapterDeps): AgentAdapter {
   async function handshake(running: CodexConnection): Promise<void> {
     await request(running, 'initialize', { clientInfo: CLIENT_INFO, capabilities: null })
     running.send({ method: 'initialized' })
+    const { approvalPolicy, sandbox } = CODEX_PERMISSION_MODES[permissionMode]
+    const extra = model ? { model } : {}
     if (threadId) {
-      await request(running, 'thread/resume', { threadId, cwd, ...ASK_MODE })
+      await request(running, 'thread/resume', { threadId, cwd, approvalPolicy, sandbox, ...extra })
       return
     }
-    const { thread } = (await request(running, 'thread/start', { cwd, ...ASK_MODE })) as { thread: { id: string } }
+    const { thread } = (await request(running, 'thread/start', { cwd, approvalPolicy, sandbox, ...extra })) as { thread: { id: string } }
     threadId = thread.id
     events.push({ type: 'session-started', sessionId: thread.id })
   }
@@ -221,7 +230,7 @@ export function createCodexAdapter({ spawn }: CodexAdapterDeps): AgentAdapter {
     })
   }
 
-  async function listThreads(dir: string): Promise<SessionSummary[]> {
+  async function withTempConnection<T>(dir: string, run: (ask: (method: string, params: unknown) => Promise<unknown>) => Promise<T>): Promise<T> {
     const temp = spawn({ cwd: dir })
     const waiters = new Map<RequestId, { resolve(result: unknown): void; reject(error: Error): void }>()
     let tempId = 1
@@ -248,6 +257,15 @@ export function createCodexAdapter({ spawn }: CodexAdapterDeps): AgentAdapter {
     try {
       await ask('initialize', { clientInfo: CLIENT_INFO, capabilities: null })
       temp.send({ method: 'initialized' })
+      return await run(ask)
+    } finally {
+      temp.close()
+      await reader.catch(() => {})
+    }
+  }
+
+  async function listThreads(dir: string): Promise<SessionSummary[]> {
+    return withTempConnection(dir, async (ask) => {
       const result = (await ask('thread/list', { cwd: dir })) as {
         data?: { id: string; name?: string | null; preview?: string | null; updatedAt?: number }[]
       }
@@ -261,10 +279,29 @@ export function createCodexAdapter({ spawn }: CodexAdapterDeps): AgentAdapter {
           }
         })
         .sort((a, b) => b.updatedAt - a.updatedAt)
-    } finally {
-      temp.close()
-      await reader.catch(() => {})
-    }
+    })
+  }
+
+  async function listCodexModels(): Promise<ModelOption[]> {
+    return withTempConnection(cwd, async (ask) => {
+      const result = (await ask('model/list', {})) as {
+        data?: {
+          id?: string
+          model?: string
+          displayName?: string
+          supportedReasoningEfforts?: { reasoningEffort: string }[]
+          defaultReasoningEffort?: string
+          isDefault?: boolean
+        }[]
+      }
+      return (result.data ?? []).map((m) => ({
+        id: m.model || m.id || '',
+        label: m.displayName || m.model || m.id || '',
+        efforts: (m.supportedReasoningEfforts ?? []).map((e) => e.reasoningEffort),
+        ...(m.defaultReasoningEffort ? { defaultEffort: m.defaultReasoningEffort } : {}),
+        ...(m.isDefault ? { isDefault: true } : {}),
+      }))
+    })
   }
 
   return {
@@ -272,12 +309,28 @@ export function createCodexAdapter({ spawn }: CodexAdapterDeps): AgentAdapter {
     async startSession(options) {
       cwd = options.cwd
       if (options.sessionId) threadId = options.sessionId
+      if (options.model !== undefined) model = options.model
+      if (options.effort !== undefined) effort = options.effort
+      if (options.permissionMode !== undefined) permissionMode = options.permissionMode
       ready = connect()
       // Errors surface on the first turn, which starts codex.exe again.
       await ready.catch(() => {})
     },
     listSessions(dir) {
       return listThreads(dir)
+    },
+    listModels() {
+      return listCodexModels()
+    },
+    async setModel(nextModel) {
+      model = nextModel
+    },
+    async setEffort(nextEffort) {
+      effort = nextEffort
+    },
+    async setPermissionMode(nextMode) {
+      permissionMode = nextMode
+      modeDirty = true
     },
     async startTurn(prompt) {
       if (!cwd) throw new Error('startTurn before startSession')
@@ -286,7 +339,16 @@ export function createCodexAdapter({ spawn }: CodexAdapterDeps): AgentAdapter {
       try {
         ready ??= connect()
         await ready
-        await request(connection!, 'turn/start', { threadId, input: [{ type: 'text', text: prompt, text_elements: [] }] })
+        const mode = CODEX_PERMISSION_MODES[permissionMode]
+        const params: Record<string, unknown> = {
+          threadId,
+          input: [{ type: 'text', text: prompt, text_elements: [] }],
+          ...(model ? { model } : {}),
+          ...(effort ? { effort } : {}),
+          ...(modeDirty ? { approvalPolicy: mode.approvalPolicy, sandboxPolicy: mode.sandboxPolicy } : {}),
+        }
+        modeDirty = false
+        await request(connection!, 'turn/start', params)
       } catch (error) {
         endTurn({ type: 'turn-ended', outcome: 'error', error: error instanceof Error ? error.message : String(error) })
       }

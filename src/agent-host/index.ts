@@ -5,7 +5,7 @@ import type { MessagePortMain } from 'electron'
 import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import type { AgentAdapter, AgentId, SessionSummary } from '../shared/agent'
+import type { AgentAdapter, AgentId, ModelOption, SessionSummary } from '../shared/agent'
 import type { LoggedEvent } from '../shared/event-log'
 import type { HostToRenderer, RendererToHost } from '../shared/protocol'
 import type { SpawnAcp } from './antigravity/acp'
@@ -27,11 +27,15 @@ const {
   HARNESS_CODEX_TRANSCRIPT,
   HARNESS_ANTIGRAVITY_TRANSCRIPT,
   HARNESS_TEST_SESSIONS,
+  HARNESS_TEST_MODELS,
   HARNESS_USER_DATA,
   LOCALAPPDATA = '',
 } = process.env
 const testSessions = HARNESS_TEST_SESSIONS
   ? (JSON.parse(readFileSync(HARNESS_TEST_SESSIONS, 'utf8')) as Partial<Record<AgentId, SessionSummary[]>>)
+  : null
+const testModels = HARNESS_TEST_MODELS
+  ? (JSON.parse(readFileSync(HARNESS_TEST_MODELS, 'utf8')) as Partial<Record<AgentId, ModelOption[]>>)
   : null
 const claudeQuery: ClaudeQuery = HARNESS_CLAUDE_TRANSCRIPT
   ? claudeReplay.replayTranscript(claudeReplay.loadTranscript(HARNESS_CLAUDE_TRANSCRIPT))
@@ -65,6 +69,7 @@ async function listAgentSessions(agent: AgentId, cwd: string): Promise<SessionSu
 }
 
 interface PanelEntry {
+  agent: AgentId
   adapter: AgentAdapter
   cwd: string
   log: EventLog | null
@@ -130,6 +135,7 @@ function serve(port: MessagePortMain): void {
           if (replayed.length > 0) send({ type: 'session-replay', panelId: message.panelId, events: replayed })
         }
         const panel: PanelEntry = {
+          agent: message.agent,
           adapter,
           cwd: message.cwd,
           log,
@@ -140,9 +146,40 @@ function serve(port: MessagePortMain): void {
         }
         panels.set(message.panelId, panel)
         void forward(message.panelId, panel)
-        await adapter.startSession({ cwd: message.cwd, ...(message.sessionId ? { sessionId: message.sessionId } : {}) })
+        await adapter.startSession({
+          cwd: message.cwd,
+          ...(message.sessionId ? { sessionId: message.sessionId } : {}),
+          ...(message.model ? { model: message.model } : {}),
+          ...(message.effort ? { effort: message.effort } : {}),
+          ...(message.permissionMode ? { permissionMode: message.permissionMode } : {}),
+        })
         return
       }
+      case 'list-models': {
+        const panel = panels.get(message.panelId)
+        if (!panel) return
+        try {
+          const models = testModels ? (testModels[panel.agent] ?? []) : await panel.adapter.listModels()
+          send({ type: 'models-listed', panelId: message.panelId, models })
+        } catch (error) {
+          send({
+            type: 'models-listed',
+            panelId: message.panelId,
+            models: [],
+            error: error instanceof Error ? error.message : String(error),
+          })
+        }
+        return
+      }
+      case 'set-model':
+        await panels.get(message.panelId)?.adapter.setModel(message.model)
+        return
+      case 'set-effort':
+        await panels.get(message.panelId)?.adapter.setEffort(message.effort)
+        return
+      case 'set-permission-mode':
+        await panels.get(message.panelId)?.adapter.setPermissionMode(message.mode)
+        return
       case 'list-sessions': {
         try {
           const sessions = await listAgentSessions(message.agent, message.cwd)

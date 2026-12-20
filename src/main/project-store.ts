@@ -2,6 +2,7 @@
 import { createHash } from 'node:crypto'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { join, win32 } from 'node:path'
+import type { AgentId, AgentSettings } from '../shared/agent'
 import type { StageUrlEntry } from '../shared/stage-urls'
 
 const MAX_RECENT_PROJECTS = 10
@@ -23,6 +24,8 @@ export interface ProjectStore {
   saveStageUrls(folder: string, urls: StageUrlEntry[]): Promise<void>
   loadSessionNames(folder: string): Promise<Record<string, string>>
   saveSessionNames(folder: string, names: Record<string, string>): Promise<void>
+  loadAgentSettings(folder: string): Promise<Partial<Record<AgentId, AgentSettings>>>
+  saveAgentSettings(folder: string, settings: Partial<Record<AgentId, AgentSettings>>): Promise<void>
 }
 
 /** `root` is Harness's app data folder (`%APPDATA%\Harness`). */
@@ -73,6 +76,12 @@ export function createProjectStore(root: string): ProjectStore {
     },
     async saveSessionNames(folder, names) {
       await writeJsonAt(dirFor(folder), 'session-names.json', { folder, names })
+    },
+    async loadAgentSettings(folder) {
+      return (await readJsonAt<{ settings: Partial<Record<AgentId, AgentSettings>> }>(dirFor(folder), 'agent-settings.json'))?.settings ?? {}
+    },
+    async saveAgentSettings(folder, settings) {
+      await writeJsonAt(dirFor(folder), 'agent-settings.json', { folder, settings })
     },
   }
 }

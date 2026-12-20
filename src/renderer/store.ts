@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { AgentEvent, AgentId, PermissionDecision, SessionSummary } from '../shared/agent'
+import type { AgentEvent, AgentId, AgentSettings, ModelOption, PermissionDecision, PermissionMode, SessionSummary } from '../shared/agent'
 import { findLocalUrls, markAllSeen, recordDetectedUrl, selectStageUrl, shouldAutoSwitch, type StageUrls } from '../shared/stage-urls'
 import { onHostMessage, sendToHost } from './agent-port'
 import { applyAgentEvent, applyLoggedEvent, newPanel, type PanelState } from './chat'
@@ -21,6 +21,9 @@ interface HarnessState {
   sessions: Record<AgentId, SessionSummary[]>
   sessionsLoading: boolean
   sessionsError: string | null
+  /** Remembered model, effort and permission-mode defaults per Agent for the current project. */
+  agentSettings: Record<AgentId, AgentSettings>
+  modelsLoading: boolean
   stageUrls: StageUrls
   /** Whether a server still answers at each detected URL; unknown until probed. */
   serving: Record<string, boolean>
@@ -34,12 +37,22 @@ interface HarnessState {
   resumeSession(panelId: string, sessionId: string): void
   listSessions(agent: AgentId): void
   renameSession(sessionId: string, name: string): void
+  listModels(panelId: string): void
+  setModel(panelId: string, model: string): void
+  setEffort(panelId: string, effort: string): void
+  setPermissionMode(panelId: string, mode: PermissionMode): void
   sendPrompt(panelId: string, prompt: string): void
   respondToPermission(panelId: string, requestId: string, decision: PermissionDecision): void
   /** Puts a typed or picked URL on the Stage; rejects text that isn't a URL. */
   loadStageUrl(url: string): Promise<void>
   markStageUrlsSeen(): void
   checkStageUrlsServing(): Promise<void>
+}
+
+const DEFAULT_AGENT_SETTINGS: Record<AgentId, AgentSettings> = {
+  claude: { permissionMode: 'ask' },
+  codex: { permissionMode: 'ask' },
+  antigravity: { permissionMode: 'ask' },
 }
 
 let nextPanel = 1
@@ -58,6 +71,8 @@ export const useHarness = create<HarnessState>((set, get) => ({
   sessions: { claude: [], codex: [], antigravity: [] },
   sessionsLoading: false,
   sessionsError: null,
+  agentSettings: { ...DEFAULT_AGENT_SETTINGS },
+  modelsLoading: false,
   stageUrls: { current: null, entries: [] },
   serving: {},
 
@@ -78,13 +93,24 @@ export const useHarness = create<HarnessState>((set, get) => ({
       sessionNames: {},
       sessions: { claude: [], codex: [], antigravity: [] },
       sessionsError: null,
+      agentSettings: { ...DEFAULT_AGENT_SETTINGS },
       stageUrls: { current: get().stageUrls.current, entries: [] },
       serving: {},
     })
-    sendToHost({ type: 'open-panel', panelId: panel.id, agent: panel.agent, cwd: folder })
     void window.harness.project.addRecent(folder).then((recentProjects) => set({ recentProjects }))
     void window.harness.project.loadSessionNames(folder).then((sessionNames) => {
       if (get().project === folder) set({ sessionNames })
+    })
+    void window.harness.project.loadAgentSettings(folder).then((loaded) => {
+      if (get().project !== folder) return
+      const merged: Record<AgentId, AgentSettings> = {
+        claude: { ...DEFAULT_AGENT_SETTINGS.claude, ...loaded.claude },
+        codex: { ...DEFAULT_AGENT_SETTINGS.codex, ...loaded.codex },
+        antigravity: { ...DEFAULT_AGENT_SETTINGS.antigravity, ...loaded.antigravity },
+      }
+      set({ agentSettings: merged })
+      sendToHost({ type: 'open-panel', panelId: panel.id, agent: panel.agent, cwd: folder, ...merged[panel.agent] })
+      sendToHost({ type: 'list-models', panelId: panel.id })
     })
     void window.harness.project.loadStageUrls(folder).then((remembered) => {
       if (get().project !== folder) return
@@ -115,28 +141,37 @@ export const useHarness = create<HarnessState>((set, get) => ({
   },
 
   reopenSession() {
-    const { project, closedSession } = get()
+    const { project, closedSession, agentSettings } = get()
     if (!project || !closedSession) return
     const panel = newPanel(`panel-${nextPanel++}`, closedSession.agent)
+    const settings = agentSettings[panel.agent]
     set({ panels: [panel], focusedPanelId: panel.id, closedSession: null })
-    sendToHost({ type: 'open-panel', panelId: panel.id, agent: panel.agent, cwd: project, sessionId: closedSession.sessionId })
+    sendToHost({
+      type: 'open-panel',
+      panelId: panel.id,
+      agent: panel.agent,
+      cwd: project,
+      sessionId: closedSession.sessionId,
+      ...settings,
+    })
   },
 
   newSession(panelId) {
-    const { project, panels } = get()
+    const { project, panels, agentSettings } = get()
     const current = panels.find((p) => p.id === panelId)
     if (!project || !current) return
     sendToHost({ type: 'close-panel', panelId })
     const replacement = newPanel(`panel-${nextPanel++}`, current.agent)
+    const settings = agentSettings[replacement.agent]
     set({
       panels: panels.map((p) => (p.id === panelId ? replacement : p)),
       focusedPanelId: replacement.id,
     })
-    sendToHost({ type: 'open-panel', panelId: replacement.id, agent: replacement.agent, cwd: project })
+    sendToHost({ type: 'open-panel', panelId: replacement.id, agent: replacement.agent, cwd: project, ...settings })
   },
 
   resumeSession(panelId, sessionId) {
-    const { project, panels } = get()
+    const { project, panels, agentSettings } = get()
     const current = panels.find((p) => p.id === panelId)
     if (!project || !current) return
     const existing = panels.find((p) => p.agent === current.agent && p.sessionId === sessionId)
@@ -146,11 +181,12 @@ export const useHarness = create<HarnessState>((set, get) => ({
     }
     sendToHost({ type: 'close-panel', panelId })
     const replacement = { ...newPanel(`panel-${nextPanel++}`, current.agent), sessionId }
+    const settings = agentSettings[replacement.agent]
     set({
       panels: panels.map((p) => (p.id === panelId ? replacement : p)),
       focusedPanelId: replacement.id,
     })
-    sendToHost({ type: 'open-panel', panelId: replacement.id, agent: replacement.agent, cwd: project, sessionId })
+    sendToHost({ type: 'open-panel', panelId: replacement.id, agent: replacement.agent, cwd: project, sessionId, ...settings })
   },
 
   listSessions(agent) {
@@ -171,6 +207,57 @@ export const useHarness = create<HarnessState>((set, get) => ({
     else delete next[sessionId]
     set({ sessionNames: next })
     void window.harness.project.saveSessionNames(project, next)
+  },
+
+  listModels(panelId) {
+    set({ modelsLoading: true })
+    sendToHost({ type: 'list-models', panelId })
+  },
+
+  setModel(panelId, model) {
+    const { project, panels, agentSettings } = get()
+    const panel = panels.find((p) => p.id === panelId)
+    if (!panel) return
+    const current = agentSettings[panel.agent]
+    const option: ModelOption | undefined = panel.models.find((m) => m.id === model)
+    const nextEffort =
+      current.effort && (!option || option.efforts.includes(current.effort))
+        ? current.effort
+        : option?.defaultEffort ?? option?.efforts[0]
+    const next: Record<AgentId, AgentSettings> = {
+      ...agentSettings,
+      [panel.agent]: { ...current, model, ...(nextEffort ? { effort: nextEffort } : {}) },
+    }
+    set({ agentSettings: next })
+    sendToHost({ type: 'set-model', panelId, model })
+    if (nextEffort && nextEffort !== current.effort) sendToHost({ type: 'set-effort', panelId, effort: nextEffort })
+    if (project) void window.harness.project.saveAgentSettings(project, next)
+  },
+
+  setEffort(panelId, effort) {
+    const { project, panels, agentSettings } = get()
+    const panel = panels.find((p) => p.id === panelId)
+    if (!panel) return
+    const next: Record<AgentId, AgentSettings> = {
+      ...agentSettings,
+      [panel.agent]: { ...agentSettings[panel.agent], effort },
+    }
+    set({ agentSettings: next })
+    sendToHost({ type: 'set-effort', panelId, effort })
+    if (project) void window.harness.project.saveAgentSettings(project, next)
+  },
+
+  setPermissionMode(panelId, mode) {
+    const { project, panels, agentSettings } = get()
+    const panel = panels.find((p) => p.id === panelId)
+    if (!panel) return
+    const next: Record<AgentId, AgentSettings> = {
+      ...agentSettings,
+      [panel.agent]: { ...agentSettings[panel.agent], permissionMode: mode },
+    }
+    set({ agentSettings: next })
+    sendToHost({ type: 'set-permission-mode', panelId, mode })
+    if (project) void window.harness.project.saveAgentSettings(project, next)
   },
 
   sendPrompt(panelId, prompt) {
@@ -220,6 +307,14 @@ onHostMessage((message) => {
       sessions: { ...sessions, [agent]: message.sessions },
       sessionsLoading: false,
       sessionsError: message.error ?? null,
+    }))
+    return
+  }
+
+  if (message.type === 'models-listed') {
+    useHarness.setState(({ panels }) => ({
+      modelsLoading: false,
+      panels: panels.map((panel) => (panel.id === message.panelId ? { ...panel, models: message.models } : panel)),
     }))
     return
   }

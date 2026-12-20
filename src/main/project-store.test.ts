@@ -63,4 +63,21 @@ describe('project store', () => {
     expect(await reopened.loadSessionNames('c:/Work/App/')).toEqual({ s1: 'Auth refactor', s2: 'Bug fix' })
     expect(await reopened.loadSessionNames('C:\\work\\other')).toEqual({})
   })
+
+  it('stores per-Agent model, effort and permission-mode defaults per project folder', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'harness-store-'))
+    const store = createProjectStore(root)
+    expect(await store.loadAgentSettings('C:\\work\\app')).toEqual({})
+
+    await store.saveAgentSettings('C:\\work\\app', {
+      claude: { model: 'claude-opus-4', effort: 'high', permissionMode: 'auto-edit' },
+      codex: { model: 'gpt-5-codex', effort: 'medium', permissionMode: 'plan' },
+    })
+    const reopened = createProjectStore(root)
+    expect(await reopened.loadAgentSettings('c:/Work/App/')).toEqual({
+      claude: { model: 'claude-opus-4', effort: 'high', permissionMode: 'auto-edit' },
+      codex: { model: 'gpt-5-codex', effort: 'medium', permissionMode: 'plan' },
+    })
+    expect(await reopened.loadAgentSettings('C:\\work\\other')).toEqual({})
+  })
 })

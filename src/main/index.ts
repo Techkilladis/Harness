@@ -2,6 +2,7 @@
 import { app, BrowserWindow, dialog, ipcMain, MessageChannelMain, shell, utilityProcess, WebContentsView } from 'electron'
 import updaterPkg from 'electron-updater'
 import { join } from 'node:path'
+import type { AgentId, AgentSettings } from '../shared/agent'
 import { AGENT_PORT_MESSAGE, IPC, type StageBounds } from '../shared/protocol'
 import type { StageUrlEntry } from '../shared/stage-urls'
 import { createProjectStore } from './project-store'
@@ -101,6 +102,10 @@ void app.whenReady().then(() => {
   ipcMain.handle(IPC.saveStageUrls, (_event, folder: string, urls: StageUrlEntry[]) => projects.saveStageUrls(folder, urls))
   ipcMain.handle(IPC.loadSessionNames, (_event, folder: string) => projects.loadSessionNames(folder))
   ipcMain.handle(IPC.saveSessionNames, (_event, folder: string, names: Record<string, string>) => projects.saveSessionNames(folder, names))
+  ipcMain.handle(IPC.loadAgentSettings, (_event, folder: string) => projects.loadAgentSettings(folder))
+  ipcMain.handle(IPC.saveAgentSettings, (_event, folder: string, settings: Partial<Record<AgentId, AgentSettings>>) =>
+    projects.saveAgentSettings(folder, settings),
+  )
 
   const agentHost = startAgentHost(userData)
   const window = createWindow(agentHost)

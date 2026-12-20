@@ -860,3 +860,147 @@ input {
 .diff-line.hunk {
   color: var(--fg-2);
 }
+
+/* Composer model · effort & permission mode (P1.9) */
+.composer-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.composer-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.composer-popover-anchor {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.model-trigger {
+  padding: 4px 8px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  color: var(--fg-2);
+}
+
+.model-trigger:hover,
+.mode-trigger:hover {
+  background: var(--hover);
+  color: var(--fg);
+}
+
+.mode-trigger {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border-radius: 999px;
+  color: var(--fg-2);
+}
+
+.mode-trigger.danger {
+  color: var(--del);
+  opacity: 1;
+}
+
+.composer-menu {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 0;
+  z-index: 15;
+  min-width: 220px;
+  padding: 4px;
+  border-radius: 12px;
+  background: var(--bg);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.14), 0 0 0 1px var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.composer-menu-right {
+  left: auto;
+  right: 0;
+}
+
+.composer-menu-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  width: 100%;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  text-align: left;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.composer-menu-item:hover,
+.composer-menu-item.current {
+  background: var(--hover);
+}
+
+.composer-menu-item.current .mode-item-label {
+  font-weight: 600;
+}
+
+.mode-item-desc {
+  font-size: 11.5px;
+  color: var(--fg-2);
+}
+
+.effort-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 6px 8px 4px;
+  margin-top: 2px;
+  border-top: 1px solid var(--border);
+}
+
+.effort-pill {
+  border: 0;
+  border-radius: 999px;
+  padding: 2px 10px;
+  font-size: 12px;
+  background: var(--surface-2);
+  color: var(--fg-2);
+  cursor: pointer;
+}
+
+.effort-pill.current {
+  background: var(--fg);
+  color: var(--bg);
+}
+
+.full-auto-confirm {
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  font-size: 12.5px;
+  line-height: 18px;
+}
+
+.full-auto-confirm p {
+  margin: 0;
+}
+
+.full-auto-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.full-auto-actions .pill {
+  padding: 4px 12px;
+  font-size: 12px;
+}

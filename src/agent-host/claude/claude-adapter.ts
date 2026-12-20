@@ -1,10 +1,26 @@
-import type { CanUseTool, Options, PermissionResult, SDKMessage, SDKSessionInfo, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
-import type { AgentAdapter, AgentEvent, PermissionOutcome, SessionSummary } from '../../shared/agent'
+import type {
+  CanUseTool,
+  EffortLevel,
+  ModelInfo,
+  Options,
+  PermissionMode as SDKPermissionMode,
+  PermissionResult,
+  SDKMessage,
+  SDKSessionInfo,
+  SDKUserMessage,
+} from '@anthropic-ai/claude-agent-sdk'
+import type { AgentAdapter, AgentEvent, ModelOption, PermissionMode, PermissionOutcome, SessionSummary } from '../../shared/agent'
 import { EventQueue } from '../event-queue'
 import { describeClaudeTool, sessionApprovalKey } from './tool-display'
 
-/** One running claude.exe process: its messages, and a way to stop it. */
-export type ClaudeSession = AsyncIterable<SDKMessage> & { close(): void }
+/** One running claude.exe process: its messages, and a way to stop and configure it. */
+export type ClaudeSession = AsyncIterable<SDKMessage> & {
+  close(): void
+  supportedModels?(): Promise<ModelInfo[]>
+  setModel?(model?: string): Promise<void>
+  setPermissionMode?(mode: SDKPermissionMode): Promise<unknown>
+  applyFlagSettings?(settings: { effortLevel?: EffortLevel | null }): Promise<void>
+}
 
 /** The slice of the Agent SDK's query() the adapter relies on; tests replace it with a recorded transcript. */
 export type ClaudeQuery = (params: { prompt: AsyncIterable<SDKUserMessage>; options: Options }) => ClaudeSession
@@ -23,6 +39,21 @@ const NOT_SIGNED_IN = 'Claude Code is not signed in. Run `claude auth login` in 
 const DENIED = 'The user denied this tool call.'
 const CANCELLED = 'The turn stopped before the user answered this permission request.'
 
+const CLAUDE_PERMISSION_MODES: Record<PermissionMode, SDKPermissionMode> = {
+  ask: 'default',
+  'auto-edit': 'acceptEdits',
+  plan: 'plan',
+  'full-auto': 'bypassPermissions',
+}
+
+function mapClaudeModels(models: ModelInfo[]): ModelOption[] {
+  return models.map((m) => ({
+    id: m.value,
+    label: m.displayName || m.value,
+    efforts: m.supportsEffort === false ? [] : [...(m.supportedEffortLevels ?? [])],
+  }))
+}
+
 /** A tool_result block's content: a string, or text (and other) blocks. */
 function toolResultText(content: unknown): string {
   if (typeof content === 'string') return content
@@ -33,9 +64,8 @@ function toolResultText(content: unknown): string {
 }
 
 /**
- * Drives one Claude Code Session over the Agent SDK's streaming-input mode, in Ask mode: every tool
- * call that needs permission becomes a permission-requested event. If claude.exe exits, the next turn
- * starts it again, resuming the same Session.
+ * Drives one Claude Code Session over the Agent SDK's streaming-input mode. If claude.exe exits, the
+ * next turn starts it again, resuming the same Session with the chosen model, effort and permission mode.
  */
 export function createClaudeAdapter({ query, claudePath, listSessions }: ClaudeAdapterDeps): AgentAdapter {
   const events = new EventQueue<AgentEvent>()
@@ -43,6 +73,10 @@ export function createClaudeAdapter({ query, claudePath, listSessions }: ClaudeA
   let session: ClaudeSession | null = null
   let prompts = new EventQueue<SDKUserMessage>()
   let sessionId: string | null = null
+  let model: string | undefined
+  let effort: string | undefined
+  let permissionMode: PermissionMode = 'ask'
+  let cachedModels: ModelOption[] = []
   let turnOpen = false
   let authFailed = false
   let streamingMessageId = ''
@@ -183,19 +217,23 @@ export function createClaudeAdapter({ query, claudePath, listSessions }: ClaudeA
 
   function start(): void {
     prompts = new EventQueue<SDKUserMessage>()
-    session = query({
+    const running = query({
       prompt: prompts,
       options: {
         cwd,
         pathToClaudeCodeExecutable: claudePath,
         includePartialMessages: true,
-        // Ask mode; the other permission modes arrive in P1.9.
-        permissionMode: 'default',
+        permissionMode: CLAUDE_PERMISSION_MODES[permissionMode],
+        // Required by the SDK so switching to bypassPermissions (Full auto) later works on the same session.
+        allowDangerouslySkipPermissions: true,
+        ...(model ? { model } : {}),
+        ...(effort ? { effort: effort as EffortLevel } : {}),
         canUseTool,
         ...(sessionId ? { resume: sessionId } : {}),
       },
     })
-    void pump(session)
+    session = running
+    void pump(running)
   }
 
   return {
@@ -203,6 +241,9 @@ export function createClaudeAdapter({ query, claudePath, listSessions }: ClaudeA
     async startSession(options) {
       cwd = options.cwd
       if (options.sessionId) sessionId = options.sessionId
+      if (options.model !== undefined) model = options.model
+      if (options.effort !== undefined) effort = options.effort
+      if (options.permissionMode !== undefined) permissionMode = options.permissionMode
       start()
     },
     async listSessions(dir): Promise<SessionSummary[]> {
@@ -211,6 +252,28 @@ export function createClaudeAdapter({ query, claudePath, listSessions }: ClaudeA
       return sessions
         .map((s) => ({ sessionId: s.sessionId, name: s.summary || s.sessionId, updatedAt: s.lastModified }))
         .sort((a, b) => b.updatedAt - a.updatedAt)
+    },
+    async listModels(): Promise<ModelOption[]> {
+      if (session?.supportedModels) {
+        try {
+          cachedModels = mapClaudeModels(await session.supportedModels())
+        } catch {
+          return cachedModels
+        }
+      }
+      return cachedModels
+    },
+    async setModel(nextModel) {
+      model = nextModel
+      if (session?.setModel) await session.setModel(nextModel)
+    },
+    async setEffort(nextEffort) {
+      effort = nextEffort
+      if (session?.applyFlagSettings) await session.applyFlagSettings({ effortLevel: nextEffort as EffortLevel })
+    },
+    async setPermissionMode(nextMode) {
+      permissionMode = nextMode
+      if (session?.setPermissionMode) await session.setPermissionMode(CLAUDE_PERMISSION_MODES[nextMode])
     },
     async startTurn(prompt) {
       if (!cwd) throw new Error('startTurn before startSession')

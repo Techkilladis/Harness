@@ -18,6 +18,8 @@ const api: HarnessApi = {
     saveStageUrls: (folder, urls) => ipcRenderer.invoke(IPC.saveStageUrls, folder, urls),
     loadSessionNames: (folder) => ipcRenderer.invoke(IPC.loadSessionNames, folder),
     saveSessionNames: (folder, names) => ipcRenderer.invoke(IPC.saveSessionNames, folder, names),
+    loadAgentSettings: (folder) => ipcRenderer.invoke(IPC.loadAgentSettings, folder),
+    saveAgentSettings: (folder, settings) => ipcRenderer.invoke(IPC.saveAgentSettings, folder, settings),
   },
   update: {
     onReady: (listener) => {

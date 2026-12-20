@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
+import type { PermissionMode } from '../../shared/agent'
 import { AGENT_NAMES } from '../agents'
 import type { PanelState } from '../chat'
 import { useHarness } from '../store'
@@ -8,12 +9,25 @@ import { DiffBlock } from './DiffBlock'
 import { PermissionCard } from './PermissionCard'
 import { ToolGroup } from './ToolGroup'
 
+const PERMISSION_MODES: { value: PermissionMode; label: string; description: string }[] = [
+  { value: 'ask', label: 'Ask', description: 'Ask before edits and commands' },
+  { value: 'auto-edit', label: 'Auto-edit', description: 'Allow edits, ask for commands' },
+  { value: 'plan', label: 'Plan', description: 'Read-only planning mode' },
+  { value: 'full-auto', label: 'Full auto', description: 'Run without asking' },
+]
+
+function capitalize(value: string): string {
+  return value.length > 0 ? value[0]!.toUpperCase() + value.slice(1) : value
+}
+
 export function AgentPanel({ panel }: { panel: PanelState }) {
   const focusedPanelId = useHarness((s) => s.focusedPanelId)
   const sessionNames = useHarness((s) => s.sessionNames)
   const sessions = useHarness((s) => s.sessions[panel.agent])
   const sessionsLoading = useHarness((s) => s.sessionsLoading)
   const sessionsError = useHarness((s) => s.sessionsError)
+  const settings = useHarness((s) => s.agentSettings[panel.agent])
+  const modelsLoading = useHarness((s) => s.modelsLoading)
   const focusPanel = useHarness((s) => s.focusPanel)
   const sendPrompt = useHarness((s) => s.sendPrompt)
   const closePanel = useHarness((s) => s.closePanel)
@@ -21,9 +35,16 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
   const resumeSession = useHarness((s) => s.resumeSession)
   const listSessions = useHarness((s) => s.listSessions)
   const renameSession = useHarness((s) => s.renameSession)
+  const listModels = useHarness((s) => s.listModels)
+  const setModel = useHarness((s) => s.setModel)
+  const setEffort = useHarness((s) => s.setEffort)
+  const setPermissionMode = useHarness((s) => s.setPermissionMode)
   const respondToPermission = useHarness((s) => s.respondToPermission)
   const [draft, setDraft] = useState('')
   const [pickerOpen, setPickerOpen] = useState(false)
+  const [modelMenuOpen, setModelMenuOpen] = useState(false)
+  const [modeMenuOpen, setModeMenuOpen] = useState(false)
+  const [confirmFullAuto, setConfirmFullAuto] = useState(false)
   const [editingId, setEditingId] = useState<string | null>(null)
   const [editingName, setEditingName] = useState('')
   const messagesEnd = useRef<HTMLDivElement>(null)
@@ -31,10 +52,45 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
   const focused = focusedPanelId === panel.id
   const currentAutoName = panel.sessionId ? sessions.find((s) => s.sessionId === panel.sessionId)?.name : undefined
   const headerTitle = (panel.sessionId && (sessionNames[panel.sessionId] ?? currentAutoName)) || 'New session'
+  const selectedModel =
+    panel.models.find((m) => m.id === settings.model) ?? panel.models.find((m) => m.isDefault) ?? panel.models[0]
+  const activeEffort =
+    settings.effort ?? selectedModel?.defaultEffort ?? (selectedModel?.efforts.length ? selectedModel.efforts[0] : undefined)
+  const modelLabel = selectedModel?.label ?? settings.model ?? 'Model'
+  const modelButtonText = activeEffort ? `${modelLabel} · ${capitalize(activeEffort)}` : modelLabel
+  const currentMode = PERMISSION_MODES.find((m) => m.value === settings.permissionMode) ?? PERMISSION_MODES[0]!
 
   useEffect(() => {
     messagesEnd.current?.scrollIntoView({ block: 'end' })
   }, [panel.items, panel.permissions])
+
+  useEffect(() => {
+    listModels(panel.id)
+  }, [listModels, panel.id])
+
+  function toggleModelMenu() {
+    const next = !modelMenuOpen
+    setModelMenuOpen(next)
+    setModeMenuOpen(false)
+    setConfirmFullAuto(false)
+    if (next && panel.models.length === 0) listModels(panel.id)
+  }
+
+  function toggleModeMenu() {
+    setModeMenuOpen((open) => !open)
+    setModelMenuOpen(false)
+    setConfirmFullAuto(false)
+  }
+
+  function pickMode(mode: PermissionMode) {
+    if (mode === 'full-auto') {
+      setConfirmFullAuto(true)
+      return
+    }
+    setPermissionMode(panel.id, mode)
+    setModeMenuOpen(false)
+    setConfirmFullAuto(false)
+  }
 
   function togglePicker() {
     const next = !pickerOpen
@@ -213,9 +269,128 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
           onChange={(event) => setDraft(event.target.value)}
           onKeyDown={onKeyDown}
         />
-        <button className="pill primary send" onClick={send} disabled={!draft.trim() || panel.working}>
-          Send
-        </button>
+        <div className="composer-controls">
+          <div className="composer-popover-anchor">
+            <button
+              type="button"
+              className="quiet model-trigger"
+              aria-haspopup="menu"
+              aria-expanded={modelMenuOpen}
+              onClick={toggleModelMenu}
+            >
+              {modelButtonText}
+            </button>
+            {modelMenuOpen && (
+              <div
+                className="composer-menu"
+                role="menu"
+                aria-label="Model and effort"
+                onKeyDown={(e) => e.key === 'Escape' && setModelMenuOpen(false)}
+              >
+                {modelsLoading && panel.models.length === 0 && <div className="session-status">Loading models…</div>}
+                {!modelsLoading && panel.models.length === 0 && (
+                  <div className="session-status">Using Agent default model.</div>
+                )}
+                {panel.models.map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={selectedModel?.id === m.id}
+                    className={`composer-menu-item${selectedModel?.id === m.id ? ' current' : ''}`}
+                    onClick={() => setModel(panel.id, m.id)}
+                  >
+                    {m.label}
+                  </button>
+                ))}
+                {selectedModel && selectedModel.efforts.length > 0 && (
+                  <div className="effort-row" role="group" aria-label="Effort">
+                    {selectedModel.efforts.map((level) => (
+                      <button
+                        key={level}
+                        type="button"
+                        aria-pressed={activeEffort === level}
+                        className={`effort-pill${activeEffort === level ? ' current' : ''}`}
+                        onClick={() => setEffort(panel.id, level)}
+                      >
+                        {capitalize(level)}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+          <div className="composer-right">
+            <div className="composer-popover-anchor">
+              <button
+                type="button"
+                className={`quiet mode-trigger${settings.permissionMode === 'full-auto' ? ' danger' : ''}`}
+                aria-label={`Permission mode: ${currentMode.label}`}
+                aria-haspopup="menu"
+                aria-expanded={modeMenuOpen}
+                title={`Permission mode: ${currentMode.label}`}
+                onClick={toggleModeMenu}
+              >
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+                </svg>
+              </button>
+              {modeMenuOpen && (
+                <div
+                  className="composer-menu composer-menu-right"
+                  role="menu"
+                  aria-label="Permission mode"
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') {
+                      setModeMenuOpen(false)
+                      setConfirmFullAuto(false)
+                    }
+                  }}
+                >
+                  {confirmFullAuto ? (
+                    <div className="full-auto-confirm">
+                      <p>Enable Full auto? {AGENT_NAMES[panel.agent]} will run edits and commands without asking.</p>
+                      <div className="full-auto-actions">
+                        <button type="button" className="pill" onClick={() => setConfirmFullAuto(false)}>
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          className="pill primary"
+                          onClick={() => {
+                            setPermissionMode(panel.id, 'full-auto')
+                            setModeMenuOpen(false)
+                            setConfirmFullAuto(false)
+                          }}
+                        >
+                          Enable Full auto
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    PERMISSION_MODES.map((m) => (
+                      <button
+                        key={m.value}
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={settings.permissionMode === m.value}
+                        className={`composer-menu-item${settings.permissionMode === m.value ? ' current' : ''}`}
+                        onClick={() => pickMode(m.value)}
+                      >
+                        <span className="mode-item-label">{m.label}</span>
+                        <span className="mode-item-desc">{m.description}</span>
+                      </button>
+                    ))
+                  )}
+                </div>
+              )}
+            </div>
+            <button className="pill primary send" onClick={send} disabled={!draft.trim() || panel.working}>
+              Send
+            </button>
+          </div>
+        </div>
       </div>
     </section>
   )

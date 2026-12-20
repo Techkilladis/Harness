@@ -39,6 +39,25 @@ adapterContract('Claude', {
       { sessionId: 'old-1', name: 'First prompt', updatedAt: 1000 },
     ],
   },
+  listedModels: {
+    adapter: () =>
+      createClaudeAdapter({
+        claudePath: 'claude.exe',
+        query: (params) =>
+          Object.assign(replayTranscript(twoTurnText)(params), {
+            supportedModels: async () => [
+              {
+                value: 'claude-sonnet-4-5',
+                displayName: 'Sonnet 4.5',
+                description: 'Balanced',
+                supportsEffort: true,
+                supportedEffortLevels: ['low', 'medium', 'high'],
+              },
+            ],
+          }),
+      }),
+    expected: [{ id: 'claude-sonnet-4-5', label: 'Sonnet 4.5', efforts: ['low', 'medium', 'high'] }],
+  },
 })
 
 describe('Claude AgentAdapter (recorded transcripts)', () => {
@@ -266,5 +285,32 @@ describe('Claude AgentAdapter: tool calls and permissions (recorded transcripts)
       'turn-ended',
     ])
     expect(events[2]).toEqual({ type: 'permission-resolved', requestId: 'toolu_x', decision: 'cancelled' })
+  })
+
+  it('maps model, effort and all permission modes onto the Claude SDK', async () => {
+    const calls: string[] = []
+    let startOptions: Record<string, unknown> | undefined
+    const adapter = createClaudeAdapter({
+      claudePath: 'claude.exe',
+      query: (params) => {
+        startOptions = params.options as unknown as Record<string, unknown>
+        return Object.assign(replayTranscript(twoTurnText)(params), {
+          setModel: async (m?: string) => void calls.push(`model:${m}`),
+          applyFlagSettings: async (s: { effortLevel?: string | null }) => void calls.push(`effort:${s.effortLevel}`),
+          setPermissionMode: async (mode: string) => void calls.push(`mode:${mode}`),
+        })
+      },
+    })
+    await adapter.startSession({ cwd: 'C:\\project', model: 'opus', effort: 'high', permissionMode: 'auto-edit' })
+    expect(startOptions).toMatchObject({ model: 'opus', effort: 'high', permissionMode: 'acceptEdits', allowDangerouslySkipPermissions: true })
+
+    await adapter.setModel('sonnet')
+    await adapter.setEffort('low')
+    await adapter.setPermissionMode('ask')
+    await adapter.setPermissionMode('auto-edit')
+    await adapter.setPermissionMode('plan')
+    await adapter.setPermissionMode('full-auto')
+    expect(calls).toEqual(['model:sonnet', 'effort:low', 'mode:default', 'mode:acceptEdits', 'mode:plan', 'mode:bypassPermissions'])
+    adapter.close()
   })
 })

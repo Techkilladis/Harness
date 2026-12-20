@@ -1,13 +1,32 @@
 // The AgentAdapter contract (ADR 0002): one native adapter per Agent, normalizing each CLI's
 // protocol into AgentEvents. One adapter instance drives one Session.
 // So far: streaming text (P1.1), tool calls and permissions (P1.2), for Claude Code, Codex (P1.3) and
-// Antigravity (P1.4), whose capabilities come from its ACP handshake.
-// Later slices add Subagents, models, effort, permission modes and Sessions.
+// Antigravity (P1.4), whose capabilities come from its ACP handshake, Sessions (P1.7), and models,
+// effort and permission modes (P1.9).
 
 export type AgentId = 'claude' | 'codex' | 'antigravity'
 
 /** The user's answer to a permission card. */
 export type PermissionDecision = 'approve' | 'approve-session' | 'deny'
+
+/** Common permission mode mapped onto every Agent. */
+export type PermissionMode = 'ask' | 'auto-edit' | 'plan' | 'full-auto'
+
+/** One model option reported by an Agent CLI, with its supported effort levels if any. */
+export interface ModelOption {
+  id: string
+  label: string
+  efforts: string[]
+  defaultEffort?: string
+  isDefault?: boolean
+}
+
+/** Remembered model, effort and permission-mode defaults for one Agent in a project. */
+export interface AgentSettings {
+  model?: string
+  effort?: string
+  permissionMode: PermissionMode
+}
 
 /** How a permission request closed: answered, or cancelled because the turn stopped first. */
 export type PermissionOutcome = PermissionDecision | 'cancelled'
@@ -73,9 +92,20 @@ export interface SessionSummary {
 }
 
 export interface AgentAdapter {
-  startSession(options: { cwd: string; sessionId?: string }): Promise<void>
+  startSession(options: {
+    cwd: string
+    sessionId?: string
+    model?: string
+    effort?: string
+    permissionMode?: PermissionMode
+  }): Promise<void>
   /** Lists this project folder's Sessions from the Agent's own store, newest first. */
   listSessions(cwd: string): Promise<SessionSummary[]>
+  /** Lists the models (and their effort levels) this Agent supports. */
+  listModels(): Promise<ModelOption[]>
+  setModel(model: string): Promise<void>
+  setEffort(effort: string): Promise<void>
+  setPermissionMode(mode: PermissionMode): Promise<void>
   startTurn(prompt: string): Promise<void>
   /**
    * Answers an open permission request. "approve-session" stops asking again in this Session: for that

@@ -51,6 +51,26 @@ adapterContract('Antigravity', {
       { sessionId: 'old-1', name: 'First prompt', updatedAt: Date.parse('2026-01-01T00:00:01.000Z') },
     ],
   },
+  listedModels: {
+    adapter: () =>
+      createAntigravityAdapter({
+        spawn: fakeAgy(
+          (message, server) => {
+            if (isPrompt(message)) server.endTurn()
+          },
+          {
+            models: {
+              currentModelId: 'gemini-pro',
+              availableModels: [{ modelId: 'gemini-pro', name: 'Gemini Pro' }],
+            },
+            configOptions: [
+              { id: 'effort', currentValue: 'medium', options: [{ value: 'low' }, { value: 'medium' }, { value: 'high' }] },
+            ],
+          },
+        ).spawn,
+      }),
+    expected: [{ id: 'gemini-pro', label: 'Gemini Pro', efforts: ['low', 'medium', 'high'] }],
+  },
 })
 
 /** Records what the adapter sends to a replayed agy. */
@@ -77,7 +97,18 @@ interface FakeServer {
  * A hand-driven `agy acp`: answers the handshake itself, and hands every other message the adapter sends
  * to `onSend`, which can reply through `server`.
  */
-function fakeAgy(onSend: (message: JsonRpcMessage, server: FakeServer) => void = () => {}, { signedIn = true } = {}) {
+function fakeAgy(
+  onSend: (message: JsonRpcMessage, server: FakeServer) => void = () => {},
+  {
+    signedIn = true,
+    models,
+    configOptions,
+  }: {
+    signedIn?: boolean
+    models?: { currentModelId?: string; availableModels: { modelId: string; name?: string }[] }
+    configOptions?: { id: string; currentValue?: string; options: { value: string; name?: string }[] }[]
+  } = {},
+) {
   const spawned: FakeServer[] = []
   const spawn: SpawnAcp = () => {
     const messages = new EventQueue<JsonRpcMessage>()
@@ -103,8 +134,8 @@ function fakeAgy(onSend: (message: JsonRpcMessage, server: FakeServer) => void =
                 agentInfo: { name: 'Antigravity ACP Server', version: '1.6.1' },
               }
             : message.method === 'session/new'
-              ? { sessionId: 'session-1' }
-              : message.method === 'session/resume'
+              ? { sessionId: 'session-1', ...(models ? { models } : {}), ...(configOptions ? { configOptions } : {}) }
+              : message.method === 'session/resume' || message.method === 'session/set_model' || message.method === 'session/set_config_option' || message.method === 'session/set_mode'
                 ? {}
                 : undefined
         if (message.method === 'session/prompt') prompt = message.id
@@ -324,6 +355,26 @@ describe('Antigravity AgentAdapter (hand-driven agy acp)', () => {
 
     expect(events.at(-1)).toEqual({ type: 'turn-ended', outcome: 'success' })
     expect(spawned[0]!.sent.at(-1)).toMatchObject({ id: 'fs-1', error: { code: -32601 } })
+    adapter.close()
+  })
+
+  it('sends model, effort and permission mode changes over ACP', async () => {
+    const { spawn, spawned } = fakeAgy()
+    const adapter = createAntigravityAdapter({ spawn })
+    await adapter.startSession({ cwd })
+    await adapter.setModel('gemini-flash')
+    await adapter.setEffort('high')
+    await adapter.setPermissionMode('plan')
+    await adapter.setPermissionMode('full-auto')
+
+    const methods = spawned[0]!.sent.filter((m) => 'method' in m).map((m) => ({ method: m.method, params: m.params }))
+    expect(methods).toContainEqual({ method: 'session/set_model', params: { sessionId: 'session-1', modelId: 'gemini-flash' } })
+    expect(methods).toContainEqual({
+      method: 'session/set_config_option',
+      params: { sessionId: 'session-1', configId: 'effort', value: 'high' },
+    })
+    expect(methods).toContainEqual({ method: 'session/set_mode', params: { sessionId: 'session-1', modeId: 'plan' } })
+    expect(methods).toContainEqual({ method: 'session/set_mode', params: { sessionId: 'session-1', modeId: 'bypassPermissions' } })
     adapter.close()
   })
 })

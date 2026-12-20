@@ -1,12 +1,25 @@
 // The typed contract on the MessagePort between a renderer and the Agent host (ADR 0002),
 // plus the small API the preload exposes to the renderer. Main only brokers the port.
-import type { AgentEvent, AgentId, PermissionDecision, SessionSummary } from './agent'
+import type { AgentEvent, AgentId, AgentSettings, ModelOption, PermissionDecision, PermissionMode, SessionSummary } from './agent'
 import type { LoggedEvent, TurnDiffEvent } from './event-log'
 import type { StageUrlEntry } from './stage-urls'
 
 export type RendererToHost =
-  | { type: 'open-panel'; panelId: string; agent: AgentId; cwd: string; sessionId?: string }
+  | {
+      type: 'open-panel'
+      panelId: string
+      agent: AgentId
+      cwd: string
+      sessionId?: string
+      model?: string
+      effort?: string
+      permissionMode?: PermissionMode
+    }
   | { type: 'list-sessions'; requestId: string; agent: AgentId; cwd: string }
+  | { type: 'list-models'; panelId: string }
+  | { type: 'set-model'; panelId: string; model: string }
+  | { type: 'set-effort'; panelId: string; effort: string }
+  | { type: 'set-permission-mode'; panelId: string; mode: PermissionMode }
   | { type: 'start-turn'; panelId: string; prompt: string }
   | { type: 'respond-permission'; panelId: string; requestId: string; decision: PermissionDecision }
   | { type: 'close-panel'; panelId: string }
@@ -16,6 +29,7 @@ export type HostToRenderer =
   | { type: 'turn-diff'; panelId: string; diff: TurnDiffEvent }
   | { type: 'session-replay'; panelId: string; events: LoggedEvent[] }
   | { type: 'sessions-listed'; requestId: string; sessions: SessionSummary[]; error?: string }
+  | { type: 'models-listed'; panelId: string; models: ModelOption[]; error?: string }
 
 /** Posted to the renderer's main world with the Agent host port attached. */
 export const AGENT_PORT_MESSAGE = 'harness:agent-port'
@@ -34,6 +48,8 @@ export const IPC = {
   saveStageUrls: 'project:save-stage-urls',
   loadSessionNames: 'project:load-session-names',
   saveSessionNames: 'project:save-session-names',
+  loadAgentSettings: 'project:load-agent-settings',
+  saveAgentSettings: 'project:save-agent-settings',
   updateReady: 'update:ready',
   updateRestart: 'update:restart',
 } as const
@@ -72,6 +88,9 @@ export interface HarnessApi {
     /** Custom Harness display names for Sessions in this project folder. */
     loadSessionNames(folder: string): Promise<Record<string, string>>
     saveSessionNames(folder: string, names: Record<string, string>): Promise<void>
+    /** Remembered model, effort and permission-mode defaults per Agent for this project folder. */
+    loadAgentSettings(folder: string): Promise<Partial<Record<AgentId, AgentSettings>>>
+    saveAgentSettings(folder: string, settings: Partial<Record<AgentId, AgentSettings>>): Promise<void>
   }
   update: {
     /** Calls `listener` with the new version when an update is downloaded and ready to install. */

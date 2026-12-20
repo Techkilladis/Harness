@@ -1,4 +1,4 @@
-import type { AgentAdapter, AgentEvent, PermissionDecision, PermissionOutcome, SessionSummary } from '../../shared/agent'
+import type { AgentAdapter, AgentEvent, ModelOption, PermissionDecision, PermissionMode, PermissionOutcome, SessionSummary } from '../../shared/agent'
 import { EventQueue } from '../event-queue'
 import {
   PROTOCOL_VERSION,
@@ -42,6 +42,41 @@ const OPTION_KINDS: Record<PermissionDecision, PermissionOptionKind[]> = {
   deny: ['reject_once', 'reject_always'],
 }
 
+const ACP_PERMISSION_MODES: Record<PermissionMode, string> = {
+  ask: 'default',
+  'auto-edit': 'acceptEdits',
+  plan: 'plan',
+  'full-auto': 'bypassPermissions',
+}
+
+interface AcpSessionResponse {
+  sessionId?: string
+  models?: {
+    currentModelId?: string
+    availableModels?: { modelId: string; name?: string }[]
+  }
+  configOptions?: {
+    id: string
+    currentValue?: string
+    options?: { value: string; name?: string }[]
+  }[]
+}
+
+function findEffortConfig(response: AcpSessionResponse) {
+  return response.configOptions?.find((opt) => opt.id === 'effort' || opt.id === 'reasoning_effort')
+}
+
+function mapAcpModels(response: AcpSessionResponse): ModelOption[] {
+  const available = response.models?.availableModels
+  if (!available || available.length === 0) return []
+  const efforts = (findEffortConfig(response)?.options ?? []).map((o) => o.value)
+  return available.map((m) => ({
+    id: m.modelId,
+    label: m.name || m.modelId,
+    efforts,
+  }))
+}
+
 class AcpError extends Error {
   constructor(
     message: string,
@@ -72,6 +107,11 @@ export function createAntigravityAdapter({ spawn }: AntigravityAdapterDeps): Age
   /** The handshake (initialize, then session/new, /resume or /load) of the running connection. */
   let ready: Promise<void> | null = null
   let sessionId: string | null = null
+  let model: string | undefined
+  let effort: string | undefined
+  let permissionMode: PermissionMode = 'ask'
+  let cachedModels: ModelOption[] = []
+  let effortConfigId = 'effort'
   let capabilitiesReported = false
   /** While session/load replays history, its updates are not new events. */
   let loading = false
@@ -222,6 +262,20 @@ export function createAntigravityAdapter({ spawn }: AntigravityAdapterDeps): Age
     }
   }
 
+  function recordAcpModels(response: AcpSessionResponse): void {
+    const effortConfig = findEffortConfig(response)
+    if (effortConfig) effortConfigId = effortConfig.id
+    const mapped = mapAcpModels(response)
+    if (mapped.length > 0) cachedModels = mapped
+  }
+
+  async function applySessionSettings(running: AcpConnection): Promise<void> {
+    if (!sessionId) return
+    if (model) await request(running, 'session/set_model', { sessionId, modelId: model }).catch(() => {})
+    if (effort) await request(running, 'session/set_config_option', { sessionId, configId: effortConfigId, value: effort }).catch(() => {})
+    if (permissionMode !== 'ask') await request(running, 'session/set_mode', { sessionId, modeId: ACP_PERMISSION_MODES[permissionMode] }).catch(() => {})
+  }
+
   async function handshake(running: AcpConnection): Promise<void> {
     const init = (await request(running, 'initialize', {
       protocolVersion: PROTOCOL_VERSION,
@@ -245,21 +299,27 @@ export function createAntigravityAdapter({ spawn }: AntigravityAdapterDeps): Age
 
     const session = { cwd, mcpServers: [] }
     if (sessionId && canResume) {
-      await request(running, 'session/resume', { sessionId, ...session })
+      const resumed = (await request(running, 'session/resume', { sessionId, ...session })) as AcpSessionResponse
+      if (resumed) recordAcpModels(resumed)
+      await applySessionSettings(running)
       return
     }
     if (sessionId && agent.loadSession) {
       loading = true
       try {
-        await request(running, 'session/load', { sessionId, ...session })
+        const loaded = (await request(running, 'session/load', { sessionId, ...session })) as AcpSessionResponse
+        if (loaded) recordAcpModels(loaded)
+        await applySessionSettings(running)
       } finally {
         loading = false
       }
       return
     }
-    const created = (await request(running, 'session/new', session)) as { sessionId: string }
+    const created = (await request(running, 'session/new', session)) as AcpSessionResponse & { sessionId: string }
     sessionId = created.sessionId
     events.push({ type: 'session-started', sessionId: created.sessionId })
+    recordAcpModels(created)
+    await applySessionSettings(running)
   }
 
   function connect(): Promise<void> {
@@ -329,12 +389,36 @@ export function createAntigravityAdapter({ spawn }: AntigravityAdapterDeps): Age
     async startSession(options) {
       cwd = options.cwd
       if (options.sessionId) sessionId = options.sessionId
+      if (options.model !== undefined) model = options.model
+      if (options.effort !== undefined) effort = options.effort
+      if (options.permissionMode !== undefined) permissionMode = options.permissionMode
       ready = connect()
       // Errors surface on the first turn, which starts agy.exe again.
       await ready.catch(() => {})
     },
     listSessions(dir) {
       return listAcpSessions(dir)
+    },
+    async listModels() {
+      return cachedModels
+    },
+    async setModel(nextModel) {
+      model = nextModel
+      if (connection && sessionId) {
+        await request(connection, 'session/set_model', { sessionId, modelId: nextModel })
+      }
+    },
+    async setEffort(nextEffort) {
+      effort = nextEffort
+      if (connection && sessionId) {
+        await request(connection, 'session/set_config_option', { sessionId, configId: effortConfigId, value: nextEffort })
+      }
+    },
+    async setPermissionMode(nextMode) {
+      permissionMode = nextMode
+      if (connection && sessionId) {
+        await request(connection, 'session/set_mode', { sessionId, modeId: ACP_PERMISSION_MODES[nextMode] })
+      }
     },
     async startTurn(prompt) {
       if (!cwd) throw new Error('startTurn before startSession')

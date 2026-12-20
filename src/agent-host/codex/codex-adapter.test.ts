@@ -48,6 +48,33 @@ adapterContract('Codex', {
       { sessionId: 'old-1', name: 'First prompt', updatedAt: 1000 },
     ],
   },
+  listedModels: {
+    adapter: () =>
+      createCodexAdapter({
+        spawn: fakeCodex((message, server) => {
+          if ('method' in message && message.method === 'turn/start') {
+            server.push(turnCompleted('completed'))
+          }
+          if ('method' in message && 'id' in message && message.method === 'model/list') {
+            server.push({
+              id: message.id,
+              result: {
+                data: [
+                  {
+                    model: 'gpt-5-codex',
+                    displayName: 'GPT-5 Codex',
+                    supportedReasoningEfforts: [{ reasoningEffort: 'low' }, { reasoningEffort: 'high' }],
+                    defaultReasoningEffort: 'high',
+                    isDefault: true,
+                  },
+                ],
+              },
+            })
+          }
+        }).spawn,
+      }),
+    expected: [{ id: 'gpt-5-codex', label: 'GPT-5 Codex', efforts: ['low', 'high'], defaultEffort: 'high', isDefault: true }],
+  },
 })
 
 /** Records what the adapter sends to a replayed Codex. */
@@ -308,6 +335,28 @@ describe('Codex AgentAdapter (hand-driven app-server)', () => {
 
     expect(events.at(-1)).toEqual({ type: 'turn-ended', outcome: 'success' })
     expect(spawned[0]!.sent.at(-1)).toMatchObject({ id: 9, error: { code: -32601 } })
+    adapter.close()
+  })
+
+  it('applies model, effort and permission mode changes from the next turn', async () => {
+    const { spawn, spawned } = fakeCodex((message, server) => {
+      if ('method' in message && message.method === 'turn/start') server.push(turnCompleted('completed'))
+    })
+    const adapter = createCodexAdapter({ spawn })
+    await adapter.startSession({ cwd, permissionMode: 'auto-edit' })
+    expect(spawned[0]!.sent.find((m) => 'method' in m && m.method === 'thread/start')).toMatchObject({
+      params: { approvalPolicy: 'on-request', sandbox: 'workspace-write' },
+    })
+
+    await adapter.setModel('gpt-5-codex')
+    await adapter.setEffort('high')
+    await adapter.setPermissionMode('full-auto')
+    await adapter.startTurn('go')
+    await untilTurnEnds(adapter)
+    const turnStart = spawned[0]!.sent.find((m) => 'method' in m && m.method === 'turn/start')
+    expect(turnStart).toMatchObject({
+      params: { model: 'gpt-5-codex', effort: 'high', approvalPolicy: 'never', sandboxPolicy: { type: 'dangerFullAccess' } },
+    })
     adapter.close()
   })
 })
