@@ -1,4 +1,5 @@
 import type { ToolKind } from '../../shared/agent'
+import { relativeToProject } from '../project-path'
 
 const KINDS: Record<string, ToolKind> = {
   Read: 'read',
@@ -22,9 +23,7 @@ const DETAIL_KEYS = ['file_path', 'notebook_path', 'command', 'pattern', 'url', 
 export function describeClaudeTool(toolName: string, input: Record<string, unknown>, cwd: string) {
   const kind = KINDS[toolName] ?? 'other'
   const value = DETAIL_KEYS.map((key) => input[key]).find((v): v is string => typeof v === 'string' && v !== '') ?? ''
-  const project = cwd.replace(/[\\/]+$/, '').replaceAll('/', '\\').toLowerCase() + '\\'
-  const detail = value.replaceAll('/', '\\').toLowerCase().startsWith(project) ? value.slice(project.length) : value
-  return { kind, detail }
+  return { kind, detail: relativeToProject(value, cwd) }
 }
 
 /**

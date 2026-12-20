@@ -1,0 +1,125 @@
+// The shared AgentAdapter contract suite: every adapter, driven by its own recorded transcripts, must
+// behave the same way at the AgentEvent level. Each adapter's test file calls adapterContract() with
+// adapters that replay its recordings.
+import { describe, expect, it } from 'vitest'
+import type { AgentAdapter, AgentEvent, PermissionDecision } from '../shared/agent'
+
+export interface ContractRecordings {
+  cwd: string
+  /** Two prompts, each answered with plain text and no tool calls. */
+  twoTurnText: { adapter(): AgentAdapter; sessionId: string; replies: [string, string] }
+  /** One tool call that asks for permission, approved. */
+  approved(): AgentAdapter
+  /** One tool call that asks for permission, denied; the Agent then answers without it. */
+  denied(): AgentAdapter
+  /** The same permission asked for twice, answered "approve for this session" the first time. */
+  approvedForSession(): AgentAdapter
+}
+
+/** Reads events until the current turn ends, answering each permission request with `answer`. */
+export async function untilTurnEnds(adapter: AgentAdapter, answer?: PermissionDecision): Promise<AgentEvent[]> {
+  const seen: AgentEvent[] = []
+  for await (const event of adapter.events) {
+    seen.push(event)
+    if (event.type === 'permission-requested' && answer) adapter.respondToPermission(event.requestId, answer)
+    if (event.type === 'turn-ended') return seen
+  }
+  return seen
+}
+
+/** The one permission request of a turn, and the tool call it belongs to. */
+function permissionFlow(events: AgentEvent[]) {
+  const requests = events.filter((e) => e.type === 'permission-requested')
+  expect(requests).toHaveLength(1)
+  const request = requests[0]!
+  const started = events.findIndex((e) => e.type === 'tool-call-started' && e.toolCallId === request.toolCallId)
+  expect(started, 'the tool call starts before its permission request').toBeGreaterThan(-1)
+  expect(started).toBeLessThan(events.indexOf(request))
+  const resolved = events.find((e) => e.type === 'permission-resolved' && e.requestId === request.requestId)
+  const completed = events.find((e) => e.type === 'tool-call-completed' && e.toolCallId === request.toolCallId)
+  return { request, resolved, completed }
+}
+
+export function adapterContract(agent: string, recordings: ContractRecordings): void {
+  const { cwd } = recordings
+
+  describe(`${agent} AgentAdapter contract (recorded transcripts)`, () => {
+    it('streams a reply as text deltas, then the completed message, then ends the turn', async () => {
+      const adapter = recordings.twoTurnText.adapter()
+      await adapter.startSession({ cwd })
+      await adapter.startTurn('first')
+      const events = await untilTurnEnds(adapter)
+
+      const [reply] = recordings.twoTurnText.replies
+      const kinds = events.map((e) => e.type).filter((t) => t !== 'session-started')
+      expect(kinds[0]).toBe('turn-started')
+      expect(kinds.at(-2)).toBe('message-completed')
+      expect(kinds.slice(1, -2).every((kind) => kind === 'message-delta')).toBe(true)
+      expect(kinds.filter((kind) => kind === 'message-delta').length).toBeGreaterThan(1)
+      const deltas = events.flatMap((e) => (e.type === 'message-delta' ? [e.text] : []))
+      expect(deltas.join('')).toBe(reply)
+      expect(events.at(-2)).toMatchObject({ type: 'message-completed', text: reply })
+      expect(events.at(-1)).toEqual({ type: 'turn-ended', outcome: 'success' })
+      adapter.close()
+    })
+
+    it('keeps one Session across turns, reporting its id once', async () => {
+      const adapter = recordings.twoTurnText.adapter()
+      await adapter.startSession({ cwd })
+      await adapter.startTurn('first')
+      const first = await untilTurnEnds(adapter)
+      await adapter.startTurn('second')
+      const second = await untilTurnEnds(adapter)
+
+      const sessionIds = [...first, ...second].flatMap((e) => (e.type === 'session-started' ? [e.sessionId] : []))
+      expect(sessionIds).toEqual([recordings.twoTurnText.sessionId])
+      expect(second).toContainEqual(expect.objectContaining({ type: 'message-completed', text: recordings.twoTurnText.replies[1] }))
+      expect(second.at(-1)).toEqual({ type: 'turn-ended', outcome: 'success' })
+      adapter.close()
+    })
+
+    it('asks before running a tool, and runs it once approved', async () => {
+      const adapter = recordings.approved()
+      await adapter.startSession({ cwd })
+      await adapter.startTurn('do it')
+      const events = await untilTurnEnds(adapter, 'approve')
+
+      const { request, resolved, completed } = permissionFlow(events)
+      expect(request.detail).not.toBe('')
+      expect(request.detail, 'paths in the project show relative to it').not.toContain(cwd)
+      expect(resolved).toEqual({ type: 'permission-resolved', requestId: request.requestId, decision: 'approve' })
+      expect(completed).toMatchObject({ isError: false })
+      expect(events.indexOf(resolved!)).toBeLessThan(events.indexOf(completed!))
+      expect(events.at(-1)).toEqual({ type: 'turn-ended', outcome: 'success' })
+      adapter.close()
+    })
+
+    it('reports a denied tool call as failed, and the turn carries on', async () => {
+      const adapter = recordings.denied()
+      await adapter.startSession({ cwd })
+      await adapter.startTurn('do it')
+      const events = await untilTurnEnds(adapter, 'deny')
+
+      const { request, resolved, completed } = permissionFlow(events)
+      expect(resolved).toEqual({ type: 'permission-resolved', requestId: request.requestId, decision: 'deny' })
+      expect(completed).toMatchObject({ isError: true })
+      expect(events.slice(events.indexOf(completed!)).some((e) => e.type === 'message-completed')).toBe(true)
+      expect(events.at(-1)).toEqual({ type: 'turn-ended', outcome: 'success' })
+      adapter.close()
+    })
+
+    it('stops asking once a permission is approved for the Session', async () => {
+      const adapter = recordings.approvedForSession()
+      await adapter.startSession({ cwd })
+      await adapter.startTurn('do it twice')
+      const events = await untilTurnEnds(adapter, 'approve-session')
+
+      const { request } = permissionFlow(events)
+      const afterApproval = events.slice(events.indexOf(request))
+      const succeeded = afterApproval.filter((e) => e.type === 'tool-call-completed' && !e.isError)
+      expect(succeeded.length).toBeGreaterThanOrEqual(2)
+      expect(events.at(-1)).toEqual({ type: 'turn-ended', outcome: 'success' })
+      adapter.close()
+    })
+  })
+}

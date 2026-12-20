@@ -1,12 +1,11 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
+import { AGENT_NAMES } from '../agents'
 import type { PanelState } from '../chat'
 import { useHarness } from '../store'
 import { PermissionCard } from './PermissionCard'
 import { ToolGroup } from './ToolGroup'
-
-const AGENT_NAMES = { claude: 'Claude' } as const
 
 export function AgentPanel({ panel }: { panel: PanelState }) {
   const sendPrompt = useHarness((s) => s.sendPrompt)

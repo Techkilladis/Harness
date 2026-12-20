@@ -12,6 +12,7 @@
   --on-add: #fff;
   --del: #cf222e;
   --claude: #d97757;
+  --codex: #3fa37a;
   color-scheme: light dark;
 }
 
@@ -90,6 +91,16 @@ input {
   color: var(--fg-2);
 }
 
+.launch .tab-track {
+  margin-bottom: 16px;
+}
+
+.launch .tab {
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+
 .workspace {
   height: 100%;
   display: grid;
@@ -139,6 +150,10 @@ input {
 
 .agent-dot.claude {
   background: var(--claude);
+}
+
+.agent-dot.codex {
+  background: var(--codex);
 }
 
 .panel-header {

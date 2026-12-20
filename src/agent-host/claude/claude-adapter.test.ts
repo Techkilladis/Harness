@@ -1,58 +1,32 @@
 import { describe, expect, it } from 'vitest'
 import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk'
-import type { AgentAdapter, AgentEvent, PermissionDecision } from '../../shared/agent'
+import type { AgentAdapter, AgentEvent } from '../../shared/agent'
+import { adapterContract, untilTurnEnds } from '../adapter-contract'
 import { createClaudeAdapter } from './claude-adapter'
 import { loadTranscript, replayTranscript, type TranscriptLine } from './replay'
 
 const twoTurnText = loadTranscript('test/fixtures/claude/two-turn-text.jsonl')
+const writeApproved = loadTranscript('test/fixtures/claude/write-approved.jsonl')
+const writeDenied = loadTranscript('test/fixtures/claude/write-denied.jsonl')
+const writeTwice = loadTranscript('test/fixtures/claude/write-twice-approved-for-session.jsonl')
 
 function adapterFor(transcript: TranscriptLine[] = twoTurnText): AgentAdapter {
   return createClaudeAdapter({ query: replayTranscript(transcript), claudePath: 'claude.exe' })
 }
 
-/** Reads events until the current turn ends, answering each permission request with `answer`. */
-async function untilTurnEnds(adapter: AgentAdapter, answer?: PermissionDecision): Promise<AgentEvent[]> {
-  const seen: AgentEvent[] = []
-  for await (const event of adapter.events) {
-    seen.push(event)
-    if (event.type === 'permission-requested' && answer) adapter.respondToPermission(event.requestId, answer)
-    if (event.type === 'turn-ended') return seen
-  }
-  return seen
-}
+adapterContract('Claude', {
+  cwd: 'C:\\project',
+  twoTurnText: {
+    adapter: () => adapterFor(twoTurnText),
+    sessionId: '50ab0c8d-e551-4f0c-ae9d-8d6552026dff',
+    replies: ['Hello from Harness, streaming works.', 'Second turn.'],
+  },
+  approved: () => adapterFor(writeApproved),
+  denied: () => adapterFor(writeDenied),
+  approvedForSession: () => adapterFor(writeTwice),
+})
 
 describe('Claude AgentAdapter (recorded transcripts)', () => {
-  it('streams a reply as text deltas, then the completed message, then ends the turn', async () => {
-    const adapter = adapterFor()
-    await adapter.startSession({ cwd: 'C:\\project' })
-    await adapter.startTurn('Reply with exactly this sentence and nothing else: Hello from Harness, streaming works.')
-
-    const events = await untilTurnEnds(adapter)
-    const kinds = events.map((e) => e.type).filter((t) => t !== 'session-started')
-
-    expect(kinds).toEqual(['turn-started', 'message-delta', 'message-delta', 'message-completed', 'turn-ended'])
-    const deltas = events.flatMap((e) => (e.type === 'message-delta' ? [e.text] : []))
-    expect(deltas).toEqual(['Hello from Harness, stre', 'aming works.'])
-    expect(events.at(-2)).toMatchObject({ type: 'message-completed', text: 'Hello from Harness, streaming works.' })
-    expect(events.at(-1)).toEqual({ type: 'turn-ended', outcome: 'success' })
-    adapter.close()
-  })
-
-  it('keeps one Session across turns, reporting its id once', async () => {
-    const adapter = adapterFor()
-    await adapter.startSession({ cwd: 'C:\\project' })
-    await adapter.startTurn('first')
-    const first = await untilTurnEnds(adapter)
-    await adapter.startTurn('Now reply with exactly: Second turn.')
-    const second = await untilTurnEnds(adapter)
-
-    const sessionIds = [...first, ...second].flatMap((e) => (e.type === 'session-started' ? [e.sessionId] : []))
-    expect(sessionIds).toEqual(['50ab0c8d-e551-4f0c-ae9d-8d6552026dff'])
-    expect(second.map((e) => e.type)).toEqual(['turn-started', 'message-delta', 'message-completed', 'turn-ended'])
-    expect(second).toContainEqual(expect.objectContaining({ type: 'message-completed', text: 'Second turn.' }))
-    adapter.close()
-  })
-
   it('restarts the CLI on the next turn after it exits, resuming the same Session', async () => {
     const resumed: (string | undefined)[] = []
     let runs = 0
@@ -135,9 +109,6 @@ describe('Claude AgentAdapter (recorded transcripts)', () => {
 })
 
 describe('Claude AgentAdapter: tool calls and permissions (recorded transcripts)', () => {
-  const writeApproved = loadTranscript('test/fixtures/claude/write-approved.jsonl')
-  const writeDenied = loadTranscript('test/fixtures/claude/write-denied.jsonl')
-  const writeTwice = loadTranscript('test/fixtures/claude/write-twice-approved-for-session.jsonl')
   const prompt = 'Use the Write tool to create a file named note.txt containing the single word hello.'
   const note = 'C:\\project\\note.txt'
 
@@ -188,20 +159,6 @@ describe('Claude AgentAdapter: tool calls and permissions (recorded transcripts)
     ])
     expect(events).toContainEqual(expect.objectContaining({ type: 'message-completed', text: expect.stringContaining("didn't create note.txt") }))
     expect(events.at(-1)).toEqual({ type: 'turn-ended', outcome: 'success' })
-    adapter.close()
-  })
-
-  it('stops asking for a tool once it is approved for the Session', async () => {
-    const adapter = adapterFor(writeTwice)
-    await adapter.startSession({ cwd: 'C:\\project' })
-    await adapter.startTurn('Write a.txt, then b.txt')
-    const events = await untilTurnEnds(adapter, 'approve-session')
-
-    expect(events.filter((e) => e.type === 'permission-requested')).toHaveLength(1)
-    expect(events.filter((e) => e.type === 'tool-call-completed')).toEqual([
-      expect.objectContaining({ isError: false, output: expect.stringContaining('a.txt') }),
-      expect.objectContaining({ isError: false, output: expect.stringContaining('b.txt') }),
-    ])
     adapter.close()
   })
 

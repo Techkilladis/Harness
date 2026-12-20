@@ -1,9 +1,9 @@
 // The AgentAdapter contract (ADR 0002): one native adapter per Agent, normalizing each CLI's
 // protocol into AgentEvents. One adapter instance drives one Session.
-// So far: streaming text (P1.1), tool calls and permissions (P1.2). Later slices add Subagents,
-// models, effort, permission modes and Sessions.
+// So far: streaming text (P1.1), tool calls and permissions (P1.2), for Claude Code and Codex (P1.3).
+// Later slices add Subagents, models, effort, permission modes and Sessions.
 
-export type AgentId = 'claude'
+export type AgentId = 'claude' | 'codex'
 
 /** The user's answer to a permission card. */
 export type PermissionDecision = 'approve' | 'approve-session' | 'deny'
@@ -15,7 +15,7 @@ export type PermissionOutcome = PermissionDecision | 'cancelled'
 export type ToolKind = 'read' | 'edit' | 'run' | 'other'
 
 export type AgentEvent =
-  /** The CLI reported its Session id (Claude: system/init). */
+  /** The CLI reported its Session id (Claude: system/init; Codex: the thread id). */
   | { type: 'session-started'; sessionId: string }
   | { type: 'turn-started' }
   /** A streamed chunk of an assistant message. */
@@ -34,7 +34,7 @@ export type AgentEvent =
   | { type: 'tool-call-completed'; toolCallId: string; output: string; isError: boolean }
   /**
    * The Agent waits for an answer through `respondToPermission(requestId, …)`. `toolCallId` links the
-   * card to its tool call; Claude uses the same value for both.
+   * card to its tool call; Claude uses the same value for both, Codex doesn't.
    */
   | {
       type: 'permission-requested'

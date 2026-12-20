@@ -4,15 +4,30 @@ import { query } from '@anthropic-ai/claude-agent-sdk'
 import type { MessagePortMain } from 'electron'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import type { AgentAdapter } from '../shared/agent'
+import type { AgentAdapter, AgentId } from '../shared/agent'
 import type { HostToRenderer, RendererToHost } from '../shared/protocol'
 import { createClaudeAdapter, type ClaudeQuery } from './claude/claude-adapter'
-import { loadTranscript, replayTranscript } from './claude/replay'
+import * as claudeReplay from './claude/replay'
+import { createCodexAdapter } from './codex/codex-adapter'
+import type { SpawnCodex } from './codex/protocol'
+import * as codexReplay from './codex/replay'
+import { stdioCodex } from './codex/stdio'
 
-// HARNESS_CLAUDE_TRANSCRIPT replays a recorded transcript instead of running claude.exe (end-to-end tests).
-const transcript = process.env.HARNESS_CLAUDE_TRANSCRIPT
-const claudeQuery: ClaudeQuery = transcript ? replayTranscript(loadTranscript(transcript)) : query
+// HARNESS_<AGENT>_TRANSCRIPT replays a recorded transcript instead of running the CLI (end-to-end tests).
+const { HARNESS_CLAUDE_TRANSCRIPT, HARNESS_CODEX_TRANSCRIPT, LOCALAPPDATA = '' } = process.env
+const claudeQuery: ClaudeQuery = HARNESS_CLAUDE_TRANSCRIPT
+  ? claudeReplay.replayTranscript(claudeReplay.loadTranscript(HARNESS_CLAUDE_TRANSCRIPT))
+  : query
 const claudePath = process.env.HARNESS_CLAUDE_PATH ?? join(homedir(), '.local', 'bin', 'claude.exe')
+const codexPath = process.env.HARNESS_CODEX_PATH ?? join(LOCALAPPDATA, 'Programs', 'OpenAI', 'Codex', 'bin', 'codex.exe')
+const spawnCodex: SpawnCodex = HARNESS_CODEX_TRANSCRIPT
+  ? codexReplay.replayTranscript(codexReplay.loadTranscript(HARNESS_CODEX_TRANSCRIPT))
+  : stdioCodex(codexPath)
+
+const ADAPTERS: Record<AgentId, () => AgentAdapter> = {
+  claude: () => createClaudeAdapter({ query: claudeQuery, claudePath }),
+  codex: () => createCodexAdapter({ spawn: spawnCodex }),
+}
 
 function serve(port: MessagePortMain): void {
   const panels = new Map<string, AgentAdapter>()
@@ -26,7 +41,7 @@ function serve(port: MessagePortMain): void {
     const message = data as RendererToHost
     switch (message.type) {
       case 'open-panel': {
-        const adapter = createClaudeAdapter({ query: claudeQuery, claudePath })
+        const adapter = ADAPTERS[message.agent]()
         panels.set(message.panelId, adapter)
         void forward(message.panelId, adapter)
         await adapter.startSession({ cwd: message.cwd })
