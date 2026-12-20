@@ -4,6 +4,12 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { join, win32 } from 'node:path'
 import type { StageUrlEntry } from '../shared/stage-urls'
 
+/** Per-project app data folder (`%APPDATA%\Harness\projects\<id>`). Windows paths ignore case and trailing separators. */
+export function projectDir(root: string, folder: string): string {
+  const hash = createHash('sha256').update(win32.resolve(folder).toLowerCase()).digest('hex').slice(0, 16)
+  return join(root, 'projects', hash)
+}
+
 export interface ProjectStore {
   loadStageUrls(folder: string): Promise<StageUrlEntry[]>
   saveStageUrls(folder: string, urls: StageUrlEntry[]): Promise<void>
@@ -11,13 +17,11 @@ export interface ProjectStore {
 
 /** `root` is Harness's app data folder (`%APPDATA%\Harness`). */
 export function createProjectStore(root: string): ProjectStore {
-  // Windows paths ignore case and trailing separators, so `C:\Work\App\` and `c:/work/app` are one project.
-  const projectDir = (folder: string) =>
-    join(root, 'projects', createHash('sha256').update(win32.resolve(folder).toLowerCase()).digest('hex').slice(0, 16))
+  const dirFor = (folder: string) => projectDir(root, folder)
 
   async function readJson<T>(folder: string, file: string): Promise<T | null> {
     try {
-      return JSON.parse(await readFile(join(projectDir(folder), file), 'utf8')) as T
+      return JSON.parse(await readFile(join(dirFor(folder), file), 'utf8')) as T
     } catch {
       return null
     }
@@ -27,7 +31,7 @@ export function createProjectStore(root: string): ProjectStore {
   let writes = Promise.resolve()
   function writeJson(folder: string, file: string, data: unknown): Promise<void> {
     const write = writes.then(async () => {
-      const dir = projectDir(folder)
+      const dir = dirFor(folder)
       await mkdir(dir, { recursive: true })
       // Write then rename, so a crash mid-write never leaves half a file.
       const temp = join(dir, `${file}.tmp`)

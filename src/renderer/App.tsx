@@ -8,7 +8,9 @@ import { useHarness } from './store'
 export function App() {
   const project = useHarness((s) => s.project)
   const panels = useHarness((s) => s.panels)
+  const closedSession = useHarness((s) => s.closedSession)
   const openProject = useHarness((s) => s.openProject)
+  const reopenSession = useHarness((s) => s.reopenSession)
   const [agent, setAgent] = useState<AgentId>('claude')
 
   async function pickFolder() {
@@ -48,6 +50,13 @@ export function App() {
         {panels.map((panel) => (
           <AgentPanel key={panel.id} panel={panel} />
         ))}
+        {panels.length === 0 && closedSession && (
+          <div className="empty-dock">
+            <button className="pill primary" onClick={reopenSession}>
+              Reopen session
+            </button>
+          </div>
+        )}
       </aside>
       <Stage />
     </div>

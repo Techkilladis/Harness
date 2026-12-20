@@ -2,15 +2,23 @@ import { create } from 'zustand'
 import type { AgentEvent, AgentId, PermissionDecision } from '../shared/agent'
 import { findLocalUrls, markAllSeen, recordDetectedUrl, selectStageUrl, type StageUrls } from '../shared/stage-urls'
 import { onHostMessage, sendToHost } from './agent-port'
-import { applyAgentEvent, newPanel, type PanelState } from './chat'
+import { applyAgentEvent, applyLoggedEvent, newPanel, type PanelState } from './chat'
+
+interface ClosedSession {
+  agent: AgentId
+  sessionId: string
+}
 
 interface HarnessState {
   project: string | null
   panels: PanelState[]
+  closedSession: ClosedSession | null
   stageUrls: StageUrls
   /** Whether a server still answers at each detected URL; unknown until probed. */
   serving: Record<string, boolean>
   openProject(folder: string, agent: AgentId): void
+  closePanel(panelId: string): void
+  reopenSession(): void
   sendPrompt(panelId: string, prompt: string): void
   respondToPermission(panelId: string, requestId: string, decision: PermissionDecision): void
   /** Puts a typed or picked URL on the Stage; rejects text that isn't a URL. */
@@ -26,6 +34,7 @@ let restoredProject: string | null = null
 export const useHarness = create<HarnessState>((set, get) => ({
   project: null,
   panels: [],
+  closedSession: null,
   stageUrls: { current: null, entries: [] },
   serving: {},
 
@@ -33,7 +42,13 @@ export const useHarness = create<HarnessState>((set, get) => ({
     for (const panel of get().panels) sendToHost({ type: 'close-panel', panelId: panel.id })
     // One Agent Panel per project until P1.10 brings several.
     const panel = newPanel(`panel-${nextPanel++}`, agent)
-    set({ project: folder, panels: [panel], stageUrls: { current: get().stageUrls.current, entries: [] }, serving: {} })
+    set({
+      project: folder,
+      panels: [panel],
+      closedSession: null,
+      stageUrls: { current: get().stageUrls.current, entries: [] },
+      serving: {},
+    })
     sendToHost({ type: 'open-panel', panelId: panel.id, agent: panel.agent, cwd: folder })
     void window.harness.project.loadStageUrls(folder).then((remembered) => {
       if (get().project !== folder) return
@@ -43,6 +58,24 @@ export const useHarness = create<HarnessState>((set, get) => ({
       restoredProject = folder
       set({ stageUrls: { ...stageUrls, entries } })
     })
+  },
+
+  closePanel(panelId) {
+    const target = get().panels.find((p) => p.id === panelId)
+    if (!target) return
+    sendToHost({ type: 'close-panel', panelId })
+    set(({ panels, closedSession }) => ({
+      panels: panels.filter((p) => p.id !== panelId),
+      closedSession: target.sessionId ? { agent: target.agent, sessionId: target.sessionId } : closedSession,
+    }))
+  },
+
+  reopenSession() {
+    const { project, closedSession } = get()
+    if (!project || !closedSession) return
+    const panel = newPanel(`panel-${nextPanel++}`, closedSession.agent)
+    set({ panels: [panel], closedSession: null })
+    sendToHost({ type: 'open-panel', panelId: panel.id, agent: panel.agent, cwd: project, sessionId: closedSession.sessionId })
   },
 
   sendPrompt(panelId, prompt) {
@@ -84,6 +117,15 @@ function agentOutput(event: AgentEvent): string {
 }
 
 onHostMessage((message) => {
+  if (message.type === 'session-replay') {
+    useHarness.setState(({ panels }) => ({
+      panels: panels.map((panel) =>
+        panel.id === message.panelId ? message.events.reduce(applyLoggedEvent, panel) : panel,
+      ),
+    }))
+    return
+  }
+
   useHarness.setState(({ panels }) => ({
     panels: panels.map((panel) => (panel.id === message.panelId ? applyAgentEvent(panel, message.event) : panel)),
   }))

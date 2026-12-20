@@ -1,15 +1,18 @@
 // The typed contract on the MessagePort between a renderer and the Agent host (ADR 0002),
 // plus the small API the preload exposes to the renderer. Main only brokers the port.
 import type { AgentEvent, AgentId, PermissionDecision } from './agent'
+import type { LoggedEvent } from './event-log'
 import type { StageUrlEntry } from './stage-urls'
 
 export type RendererToHost =
-  | { type: 'open-panel'; panelId: string; agent: AgentId; cwd: string }
+  | { type: 'open-panel'; panelId: string; agent: AgentId; cwd: string; sessionId?: string }
   | { type: 'start-turn'; panelId: string; prompt: string }
   | { type: 'respond-permission'; panelId: string; requestId: string; decision: PermissionDecision }
   | { type: 'close-panel'; panelId: string }
 
-export type HostToRenderer = { type: 'agent-event'; panelId: string; event: AgentEvent }
+export type HostToRenderer =
+  | { type: 'agent-event'; panelId: string; event: AgentEvent }
+  | { type: 'session-replay'; panelId: string; events: LoggedEvent[] }
 
 /** Posted to the renderer's main world with the Agent host port attached. */
 export const AGENT_PORT_MESSAGE = 'harness:agent-port'

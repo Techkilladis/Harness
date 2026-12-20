@@ -1,4 +1,5 @@
 import type { AgentCapabilities, AgentEvent, AgentId, ToolKind } from '../shared/agent'
+import type { LoggedEvent } from '../shared/event-log'
 
 export interface ToolCall {
   id: string
@@ -37,6 +38,14 @@ export interface PanelState {
 
 export function newPanel(id: string, agent: AgentId): PanelState {
   return { id, agent, sessionId: null, capabilities: null, items: [], permissions: [], working: false }
+}
+
+/** Folds one Event Log entry (AgentEvent or user prompt) into an Agent Panel's chat. */
+export function applyLoggedEvent(panel: PanelState, event: LoggedEvent): PanelState {
+  if (event.type === 'user-prompt') {
+    return { ...panel, items: [...panel.items, { kind: 'user', id: event.id, text: event.text }] }
+  }
+  return applyAgentEvent(panel, event)
 }
 
 /** Folds one AgentEvent into an Agent Panel's chat. */

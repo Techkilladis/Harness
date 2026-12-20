@@ -1,8 +1,13 @@
 // The shared AgentAdapter contract suite: every adapter, driven by its own recorded transcripts, must
 // behave the same way at the AgentEvent level. Each adapter's test file calls adapterContract() with
 // adapters that replay its recordings.
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import type { AgentAdapter, AgentEvent, PermissionDecision } from '../shared/agent'
+import type { LoggedEvent } from '../shared/event-log'
+import { openEventLog } from './event-log'
 
 export interface ContractRecordings {
   cwd: string
@@ -125,6 +130,30 @@ export function adapterContract(agent: string, recordings: ContractRecordings): 
       expect(succeeded.length).toBeGreaterThanOrEqual(2)
       expect(events.at(-1)).toEqual({ type: 'turn-ended', outcome: 'success' })
       adapter.close()
+    })
+
+    it('records messages, tool calls and permission answers to the Event Log and replays them identically', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'harness-contract-log-'))
+      try {
+        const adapter = recordings.approved()
+        await adapter.startSession({ cwd })
+        const prompt: LoggedEvent = { type: 'user-prompt', id: 'user-0', text: 'do it' }
+        await adapter.startTurn(prompt.text)
+        const events = await untilTurnEnds(adapter, 'approve')
+        adapter.close()
+
+        const sessionId = events.find((e) => e.type === 'session-started')?.sessionId ?? 'contract-session'
+        const recorded: LoggedEvent[] = [prompt, ...events]
+        const log = openEventLog(root, cwd, sessionId)
+        for (const event of recorded) log.append(event)
+        log.close()
+
+        const reopened = openEventLog(root, cwd, sessionId)
+        expect(reopened.readAll()).toEqual(recorded)
+        reopened.close()
+      } finally {
+        rmSync(root, { recursive: true, force: true })
+      }
     })
   })
 }

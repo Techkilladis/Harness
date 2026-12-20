@@ -5,6 +5,7 @@ import type { MessagePortMain } from 'electron'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { AgentAdapter, AgentId } from '../shared/agent'
+import type { LoggedEvent } from '../shared/event-log'
 import type { HostToRenderer, RendererToHost } from '../shared/protocol'
 import type { SpawnAcp } from './antigravity/acp'
 import { createAntigravityAdapter } from './antigravity/antigravity-adapter'
@@ -16,9 +17,16 @@ import { createCodexAdapter } from './codex/codex-adapter'
 import type { SpawnCodex } from './codex/protocol'
 import * as codexReplay from './codex/replay'
 import { stdioCodex } from './codex/stdio'
+import { openEventLog, type EventLog } from './event-log'
 
 // HARNESS_<AGENT>_TRANSCRIPT replays a recorded transcript instead of running the CLI (end-to-end tests).
-const { HARNESS_CLAUDE_TRANSCRIPT, HARNESS_CODEX_TRANSCRIPT, HARNESS_ANTIGRAVITY_TRANSCRIPT, LOCALAPPDATA = '' } = process.env
+const {
+  HARNESS_CLAUDE_TRANSCRIPT,
+  HARNESS_CODEX_TRANSCRIPT,
+  HARNESS_ANTIGRAVITY_TRANSCRIPT,
+  HARNESS_USER_DATA,
+  LOCALAPPDATA = '',
+} = process.env
 const claudeQuery: ClaudeQuery = HARNESS_CLAUDE_TRANSCRIPT
   ? claudeReplay.replayTranscript(claudeReplay.loadTranscript(HARNESS_CLAUDE_TRANSCRIPT))
   : query
@@ -38,12 +46,41 @@ const ADAPTERS: Record<AgentId, () => AgentAdapter> = {
   antigravity: () => createAntigravityAdapter({ spawn: spawnAgy }),
 }
 
+interface PanelEntry {
+  adapter: AgentAdapter
+  cwd: string
+  log: EventLog | null
+  pending: LoggedEvent[]
+  nextPrompt: number
+}
+
 function serve(port: MessagePortMain): void {
-  const panels = new Map<string, AgentAdapter>()
+  const panels = new Map<string, PanelEntry>()
   const send = (message: HostToRenderer) => port.postMessage(message)
 
-  async function forward(panelId: string, adapter: AgentAdapter): Promise<void> {
-    for await (const event of adapter.events) send({ type: 'agent-event', panelId, event })
+  function record(panel: PanelEntry, event: LoggedEvent): void {
+    if (!HARNESS_USER_DATA) return
+    if (!panel.log && event.type === 'session-started') {
+      panel.log = openEventLog(HARNESS_USER_DATA, panel.cwd, event.sessionId)
+      for (const buffered of panel.pending.splice(0)) panel.log.append(buffered)
+    }
+    if (panel.log) panel.log.append(event)
+    else panel.pending.push(event)
+  }
+
+  function closePanel(panelId: string): void {
+    const panel = panels.get(panelId)
+    if (!panel) return
+    panel.adapter.close()
+    panel.log?.close()
+    panels.delete(panelId)
+  }
+
+  async function forward(panelId: string, panel: PanelEntry): Promise<void> {
+    for await (const event of panel.adapter.events) {
+      record(panel, event)
+      send({ type: 'agent-event', panelId, event })
+    }
   }
 
   port.on('message', async ({ data }) => {
@@ -51,26 +88,37 @@ function serve(port: MessagePortMain): void {
     switch (message.type) {
       case 'open-panel': {
         const adapter = ADAPTERS[message.agent]()
-        panels.set(message.panelId, adapter)
-        void forward(message.panelId, adapter)
+        // Replaying opens the old log read-only and closes it immediately so a fresh CLI session never writes into it.
+        // shortcut: reopen replays history without CLI resume, P1.7 adds resumeSession.
+        if (message.sessionId && HARNESS_USER_DATA) {
+          const oldLog = openEventLog(HARNESS_USER_DATA, message.cwd, message.sessionId)
+          const replayed = oldLog.readAll()
+          oldLog.close()
+          if (replayed.length > 0) send({ type: 'session-replay', panelId: message.panelId, events: replayed })
+        }
+        const panel: PanelEntry = { adapter, cwd: message.cwd, log: null, pending: [], nextPrompt: 0 }
+        panels.set(message.panelId, panel)
+        void forward(message.panelId, panel)
         await adapter.startSession({ cwd: message.cwd })
         return
       }
-      case 'start-turn':
-        await panels.get(message.panelId)?.startTurn(message.prompt)
+      case 'start-turn': {
+        const panel = panels.get(message.panelId)
+        if (!panel) return
+        record(panel, { type: 'user-prompt', id: `user-${panel.nextPrompt++}`, text: message.prompt })
+        await panel.adapter.startTurn(message.prompt)
         return
+      }
       case 'respond-permission':
-        panels.get(message.panelId)?.respondToPermission(message.requestId, message.decision)
+        panels.get(message.panelId)?.adapter.respondToPermission(message.requestId, message.decision)
         return
       case 'close-panel':
-        panels.get(message.panelId)?.close()
-        panels.delete(message.panelId)
+        closePanel(message.panelId)
         return
     }
   })
   port.on('close', () => {
-    for (const adapter of panels.values()) adapter.close()
-    panels.clear()
+    for (const panelId of [...panels.keys()]) closePanel(panelId)
   })
   port.start()
 }

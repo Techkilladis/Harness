@@ -9,6 +9,7 @@ import { ToolGroup } from './ToolGroup'
 
 export function AgentPanel({ panel }: { panel: PanelState }) {
   const sendPrompt = useHarness((s) => s.sendPrompt)
+  const closePanel = useHarness((s) => s.closePanel)
   const respondToPermission = useHarness((s) => s.respondToPermission)
   const [draft, setDraft] = useState('')
   const messagesEnd = useRef<HTMLDivElement>(null)
@@ -39,7 +40,12 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
           {AGENT_NAMES[panel.agent]}
         </span>
       </div>
-      <header className="panel-header">New session</header>
+      <header className="panel-header">
+        <span>New session</span>
+        <button className="ghost" aria-label="Close panel" onClick={() => closePanel(panel.id)}>
+          Close
+        </button>
+      </header>
 
       <div className="messages" aria-live="polite">
         {panel.items.map((item) => {

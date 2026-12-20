@@ -10,8 +10,11 @@ import { normalizeStageUrl } from './stage-url'
 // HARNESS_USER_DATA keeps end-to-end tests out of the real app data.
 if (process.env.HARNESS_USER_DATA) app.setPath('userData', process.env.HARNESS_USER_DATA)
 
-function startAgentHost(): Electron.UtilityProcess {
-  return utilityProcess.fork(join(import.meta.dirname, 'agent-host.js'), [], { serviceName: 'Harness Agent host' })
+function startAgentHost(userData: string): Electron.UtilityProcess {
+  return utilityProcess.fork(join(import.meta.dirname, 'agent-host.js'), [], {
+    serviceName: 'Harness Agent host',
+    env: { ...process.env, HARNESS_USER_DATA: userData },
+  })
 }
 
 function createWindow(agentHost: Electron.UtilityProcess): void {
@@ -85,11 +88,12 @@ ipcMain.handle(IPC.pickProject, async () => {
 ipcMain.handle(IPC.stageIsServing, (_event, urls: string[]) => Promise.all(urls.map((url) => isServing(url))))
 
 void app.whenReady().then(() => {
-  const projects = createProjectStore(app.getPath('userData'))
+  const userData = app.getPath('userData')
+  const projects = createProjectStore(userData)
   ipcMain.handle(IPC.loadStageUrls, (_event, folder: string) => projects.loadStageUrls(folder))
   ipcMain.handle(IPC.saveStageUrls, (_event, folder: string, urls: StageUrlEntry[]) => projects.saveStageUrls(folder, urls))
 
-  const agentHost = startAgentHost()
+  const agentHost = startAgentHost(userData)
   createWindow(agentHost)
   app.on('window-all-closed', () => {
     agentHost.kill()
