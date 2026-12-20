@@ -88,8 +88,10 @@ describe('createTurnDiffTracker', () => {
     const dir = makeTempDir()
     const tracker = createTurnDiffTracker(dir, 'panel-1')
     await tracker.beginTurn()
-    tracker.recordToolEdit('notes.txt', { content: 'first\nsecond\n' })
-    tracker.recordToolEdit('app.ts', { old_string: 'const a = 1', new_string: 'const a = 2' })
+    tracker.recordToolEdit('tc-1', 'notes.txt', { content: 'first\nsecond\n' })
+    tracker.completeToolEdit('tc-1', false)
+    tracker.recordToolEdit('tc-2', 'app.ts', { old_string: 'const a = 1', new_string: 'const a = 2' })
+    tracker.completeToolEdit('tc-2', false)
 
     const result = await tracker.endTurn('turn-1')
     expect(result).not.toBeNull()
@@ -101,5 +103,62 @@ describe('createTurnDiffTracker', () => {
     expect(app.deleted).toBe(1)
     expect(app.patch).toContain('-const a = 1')
     expect(app.patch).toContain('+const a = 2')
+  })
+
+  it('handles Antigravity PascalCase Content/Path and overwrites outside a git repository', async () => {
+    const dir = makeTempDir()
+    const filePath = join(dir, 'suriya.txt')
+    const tracker = createTurnDiffTracker(dir, 'panel-1')
+
+    // Turn 1: create file
+    await tracker.beginTurn()
+    tracker.recordToolEdit('tc-1', 'suriya.txt', { Content: 'hello world', Path: filePath })
+    writeFileSync(filePath, 'hello world', 'utf8')
+    tracker.completeToolEdit('tc-1', false)
+
+    const turn1 = await tracker.endTurn('turn-1')
+    expect(turn1).not.toBeNull()
+    expect(turn1!.files[0]!.added).toBe(1)
+    expect(turn1!.files[0]!.deleted).toBe(0)
+    expect(turn1!.files[0]!.patch).toContain('+hello world')
+
+    // Turn 2: overwrite existing file
+    await tracker.beginTurn()
+    const next = 'def fib(n):\n    return n\n'
+    tracker.recordToolEdit('tc-2', 'suriya.txt', { Content: next, Overwrite: true, Path: filePath })
+    writeFileSync(filePath, next, 'utf8')
+    tracker.completeToolEdit('tc-2', false)
+
+    const turn2 = await tracker.endTurn('turn-2')
+    expect(turn2).not.toBeNull()
+    expect(turn2!.files[0]!.added).toBe(2)
+    expect(turn2!.files[0]!.deleted).toBe(1)
+    expect(turn2!.files[0]!.patch).toContain('-hello world')
+    expect(turn2!.files[0]!.patch).toContain('+def fib(n):')
+  })
+
+  it('ignores denied or failed edit tool calls outside a git repository', async () => {
+    const dir = makeTempDir()
+    const tracker = createTurnDiffTracker(dir, 'panel-1')
+    await tracker.beginTurn()
+    tracker.recordToolEdit('tc-1', 'suriya.txt', { Content: 'nope' })
+    tracker.completeToolEdit('tc-1', true)
+
+    const result = await tracker.endTurn('turn-1')
+    expect(result).toBeNull()
+  })
+
+  it('handles Antigravity Content fallback when the file is not on disk (replayed transcripts)', async () => {
+    const dir = makeTempDir()
+    const tracker = createTurnDiffTracker(dir, 'panel-1')
+    await tracker.beginTurn()
+    tracker.recordToolEdit('tc-1', 'suriya.txt', { Content: 'hello world' })
+    tracker.completeToolEdit('tc-1', false)
+
+    const result = await tracker.endTurn('turn-1')
+    expect(result).not.toBeNull()
+    expect(result!.files[0]!.added).toBe(1)
+    expect(result!.files[0]!.deleted).toBe(0)
+    expect(result!.files[0]!.patch).toContain('+hello world')
   })
 })

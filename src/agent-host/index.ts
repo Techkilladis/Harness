@@ -99,7 +99,10 @@ function serve(port: MessagePortMain): void {
   async function forward(panelId: string, panel: PanelEntry): Promise<void> {
     for await (const event of panel.adapter.events) {
       if (event.type === 'tool-call-started' && event.kind === 'edit') {
-        panel.diffTracker.recordToolEdit(event.detail, event.input)
+        panel.diffTracker.recordToolEdit(event.toolCallId, event.detail, event.input)
+      }
+      if (event.type === 'tool-call-completed') {
+        panel.diffTracker.completeToolEdit(event.toolCallId, event.isError)
       }
       record(panel, event)
       send({ type: 'agent-event', panelId, event })
