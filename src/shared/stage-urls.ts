@@ -16,6 +16,8 @@ export interface StageUrlEntry {
 export interface StageUrls {
   /** What the Stage shows; null while it is empty. */
   current: string | null
+  /** True when the user typed or picked `current`; auto-switching never overrides it. */
+  pinned?: boolean
   /** Newest first. */
   entries: StageUrlEntry[]
 }
@@ -57,12 +59,21 @@ export function recordDetectedUrl(
   const { agent, sessionId } = source
   const entry: StageUrlEntry = { url, agent, sessionId, detectedAt: now, isNew: load ? false : (known?.isNew ?? true) }
   const entries = [entry, ...urls.entries.filter((other) => other.url !== url)]
-  return { urls: { current: load ? url : urls.current, entries }, load }
+  return { urls: { current: load ? url : urls.current, pinned: load ? false : urls.pinned, entries }, load }
 }
 
-/** The user put this URL on the Stage (typed or picked from the dropdown). */
-export function selectStageUrl(urls: StageUrls, url: string): StageUrls {
-  return { current: url, entries: urls.entries.map((entry) => (entry.url === url ? { ...entry, isNew: false } : entry)) }
+/** Whether a newly detected live URL should replace an auto-loaded URL that is no longer serving. */
+export function shouldAutoSwitch(urls: StageUrls, currentServing: boolean, nextServing: boolean): boolean {
+  return urls.current !== null && !urls.pinned && !currentServing && nextServing
+}
+
+/** Shows a URL on the Stage and clears its dot. Pass `pinned = false` for automatic switches. */
+export function selectStageUrl(urls: StageUrls, url: string, pinned = true): StageUrls {
+  return {
+    current: url,
+    pinned,
+    entries: urls.entries.map((entry) => (entry.url === url ? { ...entry, isNew: false } : entry)),
+  }
 }
 
 /** The user has looked at the dropdown. */

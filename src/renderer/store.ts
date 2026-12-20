@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import type { AgentEvent, AgentId, PermissionDecision } from '../shared/agent'
-import { findLocalUrls, markAllSeen, recordDetectedUrl, selectStageUrl, type StageUrls } from '../shared/stage-urls'
+import { findLocalUrls, markAllSeen, recordDetectedUrl, selectStageUrl, shouldAutoSwitch, type StageUrls } from '../shared/stage-urls'
 import { onHostMessage, sendToHost } from './agent-port'
 import { applyAgentEvent, applyLoggedEvent, newPanel, type PanelState } from './chat'
 
@@ -133,9 +133,20 @@ onHostMessage((message) => {
   const panel = useHarness.getState().panels.find((p) => p.id === message.panelId)
   if (!panel) return
   for (const url of findLocalUrls(agentOutput(message.event))) {
-    const { urls, load } = recordDetectedUrl(useHarness.getState().stageUrls, url, panel, Date.now())
+    const previous = useHarness.getState().stageUrls
+    const { urls, load } = recordDetectedUrl(previous, url, panel, Date.now())
     useHarness.setState({ stageUrls: urls })
-    if (load) void window.harness.stage.load(url)
+    if (load) {
+      void window.harness.stage.load(url)
+    } else if (previous.current && previous.current !== url && !previous.pinned) {
+      const current = previous.current
+      void window.harness.stage.isServing([current, url]).then(([currentServing = false, nextServing = false]) => {
+        const latest = useHarness.getState().stageUrls
+        if (latest.current !== current || !shouldAutoSwitch(latest, currentServing, nextServing)) return
+        useHarness.setState({ stageUrls: selectStageUrl(latest, url, false) })
+        void window.harness.stage.load(url)
+      })
+    }
   }
 })
 

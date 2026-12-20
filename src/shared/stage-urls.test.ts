@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { findLocalUrls, markAllSeen, recordDetectedUrl, selectStageUrl, type StageUrls } from './stage-urls'
+import { findLocalUrls, markAllSeen, recordDetectedUrl, selectStageUrl, shouldAutoSwitch, type StageUrls } from './stage-urls'
 
 describe('findLocalUrls', () => {
   it.each([
@@ -67,11 +67,29 @@ describe('recordDetectedUrl', () => {
 })
 
 describe('selectStageUrl', () => {
-  it('shows the URL and clears its dot', () => {
+  it('shows the URL, marks it pinned by default, and clears its dot', () => {
     let urls = recordDetectedUrl(empty, 'http://localhost:5173/', claude, 1000).urls
     urls = recordDetectedUrl(urls, 'http://localhost:6006/', claude, 2000).urls
     urls = selectStageUrl(urls, 'http://localhost:6006/')
     expect(urls.current).toBe('http://localhost:6006/')
+    expect(urls.pinned).toBe(true)
     expect(urls.entries.every((entry) => !entry.isNew)).toBe(true)
+  })
+})
+
+describe('shouldAutoSwitch', () => {
+  it('switches only when current was auto-loaded, current is not serving, and next is serving', () => {
+    const autoLoaded = recordDetectedUrl(empty, 'http://localhost:5000/', claude, 1000).urls
+    expect(shouldAutoSwitch(autoLoaded, false, true)).toBe(true)
+    expect(shouldAutoSwitch(autoLoaded, true, true)).toBe(false)
+    expect(shouldAutoSwitch(autoLoaded, false, false)).toBe(false)
+
+    const pinned = selectStageUrl(autoLoaded, 'http://localhost:5000/')
+    expect(shouldAutoSwitch(pinned, false, true)).toBe(false)
+    expect(shouldAutoSwitch(empty, false, true)).toBe(false)
+
+    const autoSwitched = selectStageUrl(autoLoaded, 'http://localhost:5001/', false)
+    expect(autoSwitched.pinned).toBe(false)
+    expect(shouldAutoSwitch(autoSwitched, false, true)).toBe(true)
   })
 })

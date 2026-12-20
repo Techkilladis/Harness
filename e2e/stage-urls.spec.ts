@@ -97,3 +97,18 @@ test('localhost URLs an Agent prints: the first loads, later ones wait in the dr
   await expect(remembered.last()).toContainText(liveUrl)
   await reopened.harness.close()
 })
+
+test('auto-switches from a stopped auto-loaded URL to a newer live URL', async () => {
+  const transcript = transcriptReplying(`Trying ${stoppedUrl}`, `Port was busy; running on ${liveUrl} instead.`)
+  const { harness, window, panel } = await openProject(transcript, 'Claude')
+  const stageUrl = window.getByRole('textbox', { name: 'Stage URL' })
+
+  await sendPrompt(panel, 'Start the app')
+  await expect(stageUrl).toHaveValue(stoppedUrl)
+
+  await sendPrompt(panel, 'Check the port')
+  await expect(stageUrl).toHaveValue(liveUrl)
+  await expect.poll(() => stagePages(harness)).toEqual([liveUrl])
+
+  await harness.close()
+})
