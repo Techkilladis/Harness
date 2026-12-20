@@ -1,7 +1,7 @@
 // The typed contract on the MessagePort between a renderer and the Agent host (ADR 0002),
 // plus the small API the preload exposes to the renderer. Main only brokers the port.
 import type { AgentEvent, AgentId, PermissionDecision, SessionSummary } from './agent'
-import type { LoggedEvent } from './event-log'
+import type { LoggedEvent, TurnDiffEvent } from './event-log'
 import type { StageUrlEntry } from './stage-urls'
 
 export type RendererToHost =
@@ -13,6 +13,7 @@ export type RendererToHost =
 
 export type HostToRenderer =
   | { type: 'agent-event'; panelId: string; event: AgentEvent }
+  | { type: 'turn-diff'; panelId: string; diff: TurnDiffEvent }
   | { type: 'session-replay'; panelId: string; events: LoggedEvent[] }
   | { type: 'sessions-listed'; requestId: string; sessions: SessionSummary[]; error?: string }
 

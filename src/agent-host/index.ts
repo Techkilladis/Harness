@@ -18,6 +18,7 @@ import { createCodexAdapter } from './codex/codex-adapter'
 import type { SpawnCodex } from './codex/protocol'
 import * as codexReplay from './codex/replay'
 import { stdioCodex } from './codex/stdio'
+import { createTurnDiffTracker, type TurnDiffTracker } from './diff-tracker'
 import { openEventLog, type EventLog } from './event-log'
 
 // HARNESS_<AGENT>_TRANSCRIPT replays a recorded transcript instead of running the CLI (end-to-end tests).
@@ -69,6 +70,8 @@ interface PanelEntry {
   log: EventLog | null
   pending: LoggedEvent[]
   nextPrompt: number
+  diffTracker: TurnDiffTracker
+  nextTurn: number
 }
 
 function serve(port: MessagePortMain): void {
@@ -95,8 +98,20 @@ function serve(port: MessagePortMain): void {
 
   async function forward(panelId: string, panel: PanelEntry): Promise<void> {
     for await (const event of panel.adapter.events) {
+      if (event.type === 'tool-call-started' && event.kind === 'edit') {
+        panel.diffTracker.recordToolEdit(event.detail, event.input)
+      }
       record(panel, event)
       send({ type: 'agent-event', panelId, event })
+      if (event.type === 'turn-ended') {
+        const turnId = `turn-${panel.nextTurn++}`
+        const result = await panel.diffTracker.endTurn(turnId)
+        if (result) {
+          const diff = { type: 'turn-diff' as const, id: `diff-${turnId}`, source: result.source, files: result.files }
+          record(panel, diff)
+          send({ type: 'turn-diff', panelId, diff })
+        }
+      }
     }
   }
 
@@ -111,7 +126,15 @@ function serve(port: MessagePortMain): void {
           const replayed = log.readAll()
           if (replayed.length > 0) send({ type: 'session-replay', panelId: message.panelId, events: replayed })
         }
-        const panel: PanelEntry = { adapter, cwd: message.cwd, log, pending: [], nextPrompt: 0 }
+        const panel: PanelEntry = {
+          adapter,
+          cwd: message.cwd,
+          log,
+          pending: [],
+          nextPrompt: 0,
+          diffTracker: createTurnDiffTracker(message.cwd, message.panelId),
+          nextTurn: 1,
+        }
         panels.set(message.panelId, panel)
         void forward(message.panelId, panel)
         await adapter.startSession({ cwd: message.cwd, ...(message.sessionId ? { sessionId: message.sessionId } : {}) })
@@ -134,6 +157,7 @@ function serve(port: MessagePortMain): void {
       case 'start-turn': {
         const panel = panels.get(message.panelId)
         if (!panel) return
+        await panel.diffTracker.beginTurn()
         record(panel, { type: 'user-prompt', id: `user-${panel.nextPrompt++}`, text: message.prompt })
         await panel.adapter.startTurn(message.prompt)
         return

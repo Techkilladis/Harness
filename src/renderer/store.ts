@@ -233,6 +233,15 @@ onHostMessage((message) => {
     return
   }
 
+  if (message.type === 'turn-diff') {
+    useHarness.setState(({ panels }) => ({
+      panels: panels.map((panel) =>
+        panel.id === message.panelId ? applyLoggedEvent(panel, message.diff) : panel,
+      ),
+    }))
+    return
+  }
+
   useHarness.setState(({ panels }) => ({
     panels: panels.map((panel) => (panel.id === message.panelId ? applyAgentEvent(panel, message.event) : panel)),
   }))

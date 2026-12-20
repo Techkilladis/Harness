@@ -1,5 +1,5 @@
 import type { AgentCapabilities, AgentEvent, AgentId, ToolKind } from '../shared/agent'
-import type { LoggedEvent } from '../shared/event-log'
+import type { FileDiff, LoggedEvent } from '../shared/event-log'
 
 export interface ToolCall {
   id: string
@@ -22,6 +22,7 @@ export type ChatItem =
   | { kind: 'assistant'; id: string; text: string; streaming: boolean }
   /** Consecutive tool calls, shown as one collapsed group. */
   | { kind: 'tools'; id: string; calls: ToolCall[] }
+  | { kind: 'diff'; id: string; source: 'git' | 'tools'; files: FileDiff[] }
   | { kind: 'error'; id: string; text: string }
 
 export interface PanelState {
@@ -44,6 +45,12 @@ export function newPanel(id: string, agent: AgentId): PanelState {
 export function applyLoggedEvent(panel: PanelState, event: LoggedEvent): PanelState {
   if (event.type === 'user-prompt') {
     return { ...panel, items: [...panel.items, { kind: 'user', id: event.id, text: event.text }] }
+  }
+  if (event.type === 'turn-diff') {
+    return {
+      ...panel,
+      items: [...panel.items, { kind: 'diff', id: event.id, source: event.source, files: event.files }],
+    }
   }
   return applyAgentEvent(panel, event)
 }

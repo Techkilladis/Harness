@@ -776,3 +776,87 @@ input {
   padding: 4px 12px;
   font-size: 12px;
 }
+
+.diff-block {
+  border-radius: 10px;
+  background: var(--surface-2);
+  padding: 6px 10px;
+  font-size: 13px;
+}
+
+.diff-block > summary,
+.diff-file > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.diff-block > summary::-webkit-details-marker,
+.diff-file > summary::-webkit-details-marker {
+  display: none;
+}
+
+.diff-files {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.diff-file {
+  border-radius: 8px;
+  background: var(--bg);
+  padding: 6px 8px;
+}
+
+.diff-path {
+  font-family: ui-monospace, 'Cascadia Mono', monospace;
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.diff-stats {
+  font-family: ui-monospace, 'Cascadia Mono', monospace;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.diff-add-stat {
+  color: var(--add);
+}
+
+.diff-del-stat {
+  color: var(--del);
+}
+
+.diff-patch {
+  margin: 6px 0 0;
+  overflow-x: auto;
+  font-family: ui-monospace, 'Cascadia Mono', monospace;
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.diff-line {
+  padding: 0 4px;
+  white-space: pre;
+}
+
+.diff-line.add {
+  background: color-mix(in srgb, var(--add) 14%, transparent);
+  color: var(--add);
+}
+
+.diff-line.del {
+  background: color-mix(in srgb, var(--del) 14%, transparent);
+  color: var(--del);
+}
+
+.diff-line.hunk {
+  color: var(--fg-2);
+}

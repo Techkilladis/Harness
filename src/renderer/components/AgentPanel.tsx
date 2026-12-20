@@ -4,6 +4,7 @@ import remarkGfm from 'remark-gfm'
 import { AGENT_NAMES } from '../agents'
 import type { PanelState } from '../chat'
 import { useHarness } from '../store'
+import { DiffBlock } from './DiffBlock'
 import { PermissionCard } from './PermissionCard'
 import { ToolGroup } from './ToolGroup'
 
@@ -181,6 +182,8 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
               )
             case 'tools':
               return <ToolGroup key={item.id} calls={item.calls} />
+            case 'diff':
+              return <DiffBlock key={item.id} files={item.files} />
             case 'error':
               return (
                 <div key={item.id} className="message error" role="alert">
