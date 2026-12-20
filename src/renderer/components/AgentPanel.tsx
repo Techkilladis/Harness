@@ -2,6 +2,15 @@ import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import type { PermissionMode } from '../../shared/agent'
+import {
+  buildSlashMenuEntries,
+  filterSlashEntries,
+  findComposerTrigger,
+  fuzzyFilterFiles,
+  replaceTrigger,
+  type ComposerTrigger,
+  type SlashMenuEntry,
+} from '../../shared/composer'
 import { AGENT_NAMES } from '../agents'
 import type { PanelState } from '../chat'
 import { useHarness } from '../store'
@@ -28,6 +37,7 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
   const sessionsError = useHarness((s) => s.sessionsError)
   const settings = useHarness((s) => s.agentSettings[panel.agent])
   const modelsLoading = useHarness((s) => s.modelsLoading)
+  const projectFiles = useHarness((s) => s.projectFiles)
   const focusPanel = useHarness((s) => s.focusPanel)
   const sendPrompt = useHarness((s) => s.sendPrompt)
   const minimizePanel = useHarness((s) => s.minimizePanel)
@@ -37,11 +47,18 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
   const listSessions = useHarness((s) => s.listSessions)
   const renameSession = useHarness((s) => s.renameSession)
   const listModels = useHarness((s) => s.listModels)
+  const listCommands = useHarness((s) => s.listCommands)
+  const loadProjectFiles = useHarness((s) => s.loadProjectFiles)
   const setModel = useHarness((s) => s.setModel)
   const setEffort = useHarness((s) => s.setEffort)
   const setPermissionMode = useHarness((s) => s.setPermissionMode)
   const respondToPermission = useHarness((s) => s.respondToPermission)
   const [draft, setDraft] = useState('')
+  const [trigger, setTrigger] = useState<ComposerTrigger | null>(null)
+  const [dismissedTriggerKey, setDismissedTriggerKey] = useState<string | null>(null)
+  const [activeIndex, setActiveIndex] = useState(0)
+  const [terminalHint, setTerminalHint] = useState<{ name: string; command: string } | null>(null)
+  const [hintCopied, setHintCopied] = useState(false)
   const [pickerOpen, setPickerOpen] = useState(false)
   const [modelMenuOpen, setModelMenuOpen] = useState(false)
   const [hoveredModelId, setHoveredModelId] = useState<string | null>(null)
@@ -50,6 +67,7 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
   const [editingId, setEditingId] = useState<string | null>(null)
   const [editingName, setEditingName] = useState('')
   const messagesEnd = useRef<HTMLDivElement>(null)
+  const textareaRef = useRef<HTMLTextAreaElement>(null)
 
   const focused = focusedPanelId === panel.id
   const currentAutoName = panel.sessionId ? sessions.find((s) => s.sessionId === panel.sessionId)?.name : undefined
@@ -61,6 +79,13 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
   const modelLabel = selectedModel?.label ?? settings.model ?? 'Model'
   const modelButtonText = activeEffort ? `${modelLabel} · ${capitalize(activeEffort)}` : modelLabel
   const currentMode = PERMISSION_MODES.find((m) => m.value === settings.permissionMode) ?? PERMISSION_MODES[0]!
+  const triggerKey = trigger ? `${trigger.kind}:${trigger.start}:${trigger.query}` : null
+  const activeTrigger = trigger && triggerKey !== dismissedTriggerKey ? trigger : null
+  const fileMatches = activeTrigger?.kind === 'file' ? fuzzyFilterFiles(projectFiles, activeTrigger.query) : []
+  const allCommands = buildSlashMenuEntries(panel.agent, panel.commands)
+  const commandMatches = activeTrigger?.kind === 'command' ? filterSlashEntries(allCommands, activeTrigger.query) : []
+  const menuCount = activeTrigger?.kind === 'file' ? fileMatches.length : commandMatches.length
+  const safeActiveIndex = menuCount > 0 ? Math.min(activeIndex, menuCount - 1) : 0
 
   useEffect(() => {
     messagesEnd.current?.scrollIntoView({ block: 'end' })
@@ -68,7 +93,78 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
 
   useEffect(() => {
     listModels(panel.id)
-  }, [listModels, panel.id])
+    listCommands(panel.id)
+  }, [listModels, listCommands, panel.id])
+
+  function updateTrigger(value: string, cursor: number) {
+    const next = findComposerTrigger(value, cursor)
+    if (next && (!trigger || next.kind !== trigger.kind || next.query !== trigger.query)) {
+      setActiveIndex(0)
+      if (next.kind === 'file') void loadProjectFiles()
+      if (next.kind === 'command') listCommands(panel.id)
+    }
+    if (!next) setDismissedTriggerKey(null)
+    setTrigger(next)
+  }
+
+  function applyFile(file: string) {
+    if (!activeTrigger) return
+    const { value, cursor } = replaceTrigger(draft, activeTrigger, `@${file} `)
+    setDraft(value)
+    setTrigger(null)
+    requestAnimationFrame(() => {
+      textareaRef.current?.focus()
+      textareaRef.current?.setSelectionRange(cursor, cursor)
+    })
+  }
+
+  function runMappedTarget(target: NonNullable<SlashMenuEntry['target']>) {
+    if (target === 'model' || target === 'effort') {
+      setModelMenuOpen(true)
+      setModeMenuOpen(false)
+      setPickerOpen(false)
+      if (panel.models.length === 0) listModels(panel.id)
+    } else if (target === 'permissions') {
+      setModeMenuOpen(true)
+      setModelMenuOpen(false)
+      setPickerOpen(false)
+    } else if (target === 'sessions') {
+      setPickerOpen(true)
+      setModelMenuOpen(false)
+      setModeMenuOpen(false)
+      listSessions(panel.agent)
+    } else if (target === 'new-session') {
+      newSession(panel.id)
+    }
+  }
+
+  function applyCommand(entry: SlashMenuEntry) {
+    setTrigger(null)
+    if (entry.action === 'map' && entry.target) {
+      setDraft('')
+      setTerminalHint(null)
+      runMappedTarget(entry.target)
+      return
+    }
+    if (entry.action === 'hint' && entry.terminalCommand) {
+      setDraft('')
+      setHintCopied(false)
+      setTerminalHint({ name: entry.name, command: entry.terminalCommand })
+      return
+    }
+    if (!activeTrigger) return
+    const { value, cursor } = replaceTrigger(draft, activeTrigger, `/${entry.name} `)
+    setDraft(value)
+    requestAnimationFrame(() => {
+      textareaRef.current?.focus()
+      textareaRef.current?.setSelectionRange(cursor, cursor)
+    })
+  }
+
+  function copyTerminalHint() {
+    if (!terminalHint) return
+    void navigator.clipboard?.writeText(terminalHint.command).then(() => setHintCopied(true))
+  }
 
   function toggleModelMenu() {
     const next = !modelMenuOpen
@@ -114,11 +210,53 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
   function send() {
     const prompt = draft.trim()
     if (!prompt || panel.working) return
+    const bareCommand = /^\/([^\s]+)$/.exec(prompt)
+    if (bareCommand) {
+      const entry = allCommands.find((c) => c.name === bareCommand[1])
+      if (entry && (entry.action === 'map' || entry.action === 'hint')) {
+        applyCommand(entry)
+        return
+      }
+    }
     sendPrompt(panel.id, prompt)
     setDraft('')
+    setTrigger(null)
+    setTerminalHint(null)
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if (activeTrigger && menuCount > 0) {
+      if (event.key === 'ArrowDown') {
+        event.preventDefault()
+        setActiveIndex((safeActiveIndex + 1) % menuCount)
+        return
+      }
+      if (event.key === 'ArrowUp') {
+        event.preventDefault()
+        setActiveIndex((safeActiveIndex - 1 + menuCount) % menuCount)
+        return
+      }
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        setDismissedTriggerKey(triggerKey)
+        return
+      }
+      if (event.key === 'Tab' || (event.key === 'Enter' && !event.shiftKey)) {
+        event.preventDefault()
+        if (activeTrigger.kind === 'file') {
+          const picked = fileMatches[safeActiveIndex]
+          if (picked) applyFile(picked)
+        } else {
+          const picked = commandMatches[safeActiveIndex]
+          if (picked) applyCommand(picked)
+        }
+        return
+      }
+    } else if (activeTrigger && event.key === 'Escape') {
+      event.preventDefault()
+      setDismissedTriggerKey(triggerKey)
+      return
+    }
     if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault()
       send()
@@ -268,12 +406,85 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
       </div>
 
       <div className="composer">
+        {terminalHint && (
+          <div className="terminal-hint" role="status">
+            <span className="terminal-hint-text">
+              Run <code>/{terminalHint.name}</code> in your terminal: <code>{terminalHint.command}</code>
+            </span>
+            <div className="terminal-hint-actions">
+              <button type="button" className="ghost" onClick={copyTerminalHint}>
+                {hintCopied ? 'Copied' : 'Copy'}
+              </button>
+              <button type="button" className="ghost" aria-label="Dismiss hint" onClick={() => setTerminalHint(null)}>
+                Dismiss
+              </button>
+            </div>
+          </div>
+        )}
+        {activeTrigger?.kind === 'file' && (
+          <div className="composer-suggestions" role="listbox" aria-label="Files">
+            {fileMatches.length === 0 ? (
+              <div className="session-status">No matching files.</div>
+            ) : (
+              fileMatches.map((file, index) => (
+                <button
+                  key={file}
+                  type="button"
+                  role="option"
+                  aria-selected={index === safeActiveIndex}
+                  className={`composer-suggestion-item${index === safeActiveIndex ? ' active' : ''}`}
+                  onMouseDown={(event) => {
+                    event.preventDefault()
+                    applyFile(file)
+                  }}
+                >
+                  <span className="suggestion-path">{file}</span>
+                </button>
+              ))
+            )}
+          </div>
+        )}
+        {activeTrigger?.kind === 'command' && (
+          <div className="composer-suggestions" role="listbox" aria-label="Commands">
+            {commandMatches.length === 0 ? (
+              <div className="session-status">No matching commands.</div>
+            ) : (
+              commandMatches.map((entry, index) => (
+                <button
+                  key={entry.name}
+                  type="button"
+                  role="option"
+                  aria-selected={index === safeActiveIndex}
+                  className={`composer-suggestion-item${index === safeActiveIndex ? ' active' : ''}`}
+                  onMouseDown={(event) => {
+                    event.preventDefault()
+                    applyCommand(entry)
+                  }}
+                >
+                  <span className="suggestion-row">
+                    <span className="suggestion-name">/{entry.name}</span>
+                    {entry.action === 'map' && <span className="suggestion-badge">Harness</span>}
+                    {entry.action === 'hint' && <span className="suggestion-badge">terminal</span>}
+                    {entry.action === 'pass' && entry.kind === 'skill' && <span className="suggestion-badge">skill</span>}
+                  </span>
+                  {entry.description && <span className="suggestion-desc">{entry.description}</span>}
+                </button>
+              ))
+            )}
+          </div>
+        )}
         <textarea
+          ref={textareaRef}
           aria-label="Prompt"
           placeholder={`Ask ${AGENT_NAMES[panel.agent]}…`}
           value={draft}
           rows={3}
-          onChange={(event) => setDraft(event.target.value)}
+          onChange={(event) => {
+            const next = event.target.value
+            setDraft(next)
+            updateTrigger(next, event.target.selectionStart ?? next.length)
+          }}
+          onClick={(event) => updateTrigger(event.currentTarget.value, event.currentTarget.selectionStart ?? event.currentTarget.value.length)}
           onKeyDown={onKeyDown}
         />
         <div className="composer-controls">

@@ -91,6 +91,15 @@ export interface SessionSummary {
   updatedAt: number
 }
 
+/** One slash command or skill reported by an Agent CLI (or curated table). */
+export interface SlashCommand {
+  name: string
+  description?: string
+  kind?: 'command' | 'skill'
+  /** Reported as terminal-only by the CLI (Harness has no PTY). */
+  terminalOnly?: boolean
+}
+
 export interface AgentAdapter {
   startSession(options: {
     cwd: string
@@ -103,6 +112,8 @@ export interface AgentAdapter {
   listSessions(cwd: string): Promise<SessionSummary[]>
   /** Lists the models (and their effort levels) this Agent supports. */
   listModels(): Promise<ModelOption[]>
+  /** Lists the slash commands and skills this Agent supports. */
+  listCommands(): Promise<SlashCommand[]>
   setModel(model: string): Promise<void>
   setEffort(effort: string): Promise<void>
   setPermissionMode(mode: PermissionMode): Promise<void>

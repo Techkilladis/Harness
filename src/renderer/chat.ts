@@ -1,4 +1,4 @@
-import type { AgentCapabilities, AgentEvent, AgentId, ModelOption, ToolKind } from '../shared/agent'
+import type { AgentCapabilities, AgentEvent, AgentId, ModelOption, SlashCommand, ToolKind } from '../shared/agent'
 import type { FileDiff, LoggedEvent } from '../shared/event-log'
 
 export interface ToolCall {
@@ -33,6 +33,8 @@ export interface PanelState {
   capabilities: AgentCapabilities | null
   /** Models (and effort levels) reported by the Agent for this Session. */
   models: ModelOption[]
+  /** Slash commands and skills reported by the Agent for this Session. */
+  commands: SlashCommand[]
   items: ChatItem[]
   /** Permission cards waiting for an answer, oldest first. */
   permissions: PermissionRequest[]
@@ -40,7 +42,7 @@ export interface PanelState {
 }
 
 export function newPanel(id: string, agent: AgentId): PanelState {
-  return { id, agent, sessionId: null, capabilities: null, models: [], items: [], permissions: [], working: false }
+  return { id, agent, sessionId: null, capabilities: null, models: [], commands: [], items: [], permissions: [], working: false }
 }
 
 /** Folds one Event Log entry (AgentEvent or user prompt) into an Agent Panel's chat. */

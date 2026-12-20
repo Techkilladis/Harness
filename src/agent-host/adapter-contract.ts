@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import type { AgentAdapter, AgentEvent, ModelOption, PermissionDecision, SessionSummary } from '../shared/agent'
+import type { AgentAdapter, AgentEvent, ModelOption, PermissionDecision, SessionSummary, SlashCommand } from '../shared/agent'
 import type { LoggedEvent } from '../shared/event-log'
 import { openEventLog } from './event-log'
 
@@ -25,6 +25,8 @@ export interface ContractRecordings {
   listedSessions: { adapter(): AgentAdapter; expected: SessionSummary[] }
   /** Adapter wired to recorded model entries (and their effort levels). */
   listedModels: { adapter(): AgentAdapter; expected: ModelOption[] }
+  /** Adapter wired to recorded slash commands and skills. */
+  listedCommands: { adapter(): AgentAdapter; expected: SlashCommand[] }
 }
 
 /** Reads events until the current turn ends, answering each permission request with `answer`. */
@@ -176,6 +178,15 @@ export function adapterContract(agent: string, recordings: ContractRecordings): 
       await adapter.startTurn('first')
       await untilTurnEnds(adapter)
       expect(await adapter.listModels()).toEqual(recordings.listedModels.expected)
+      adapter.close()
+    })
+
+    it('lists the slash commands and skills the Agent supports', async () => {
+      const adapter = recordings.listedCommands.adapter()
+      await adapter.startSession({ cwd })
+      await adapter.startTurn('first')
+      await untilTurnEnds(adapter)
+      expect(await adapter.listCommands()).toEqual(recordings.listedCommands.expected)
       adapter.close()
     })
   })

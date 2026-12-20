@@ -1,4 +1,5 @@
-import type { AgentAdapter, AgentEvent, ModelOption, PermissionDecision, PermissionMode, PermissionOutcome, SessionSummary } from '../../shared/agent'
+import type { AgentAdapter, AgentEvent, ModelOption, PermissionDecision, PermissionMode, PermissionOutcome, SessionSummary, SlashCommand } from '../../shared/agent'
+import { CODEX_BUILTIN_COMMANDS, extractFileMentions } from '../../shared/composer'
 import { EventQueue } from '../event-queue'
 import type {
   ApprovalDecision,
@@ -57,6 +58,7 @@ export function createCodexAdapter({ spawn }: CodexAdapterDeps): AgentAdapter {
   let permissionMode: PermissionMode = 'ask'
   let modeDirty = false
   let cachedModels: ModelOption[] = []
+  let cachedCommands: SlashCommand[] = []
   let nextId = 1
   const responses = new Map<RequestId, { resolve(result: unknown): void; reject(error: Error): void }>()
   let turnOpen = false
@@ -312,6 +314,53 @@ export function createCodexAdapter({ spawn }: CodexAdapterDeps): AgentAdapter {
     return models
   }
 
+  async function listCodexCommands(): Promise<SlashCommand[]> {
+    if (cachedCommands.length > 0) return cachedCommands
+    const parse = (raw: unknown): SlashCommand[] => {
+      const result = raw as {
+        data?: { skills?: { name?: string; description?: string }[] }[]
+      }
+      const skills: SlashCommand[] = []
+      for (const entry of result.data ?? []) {
+        for (const skill of entry.skills ?? []) {
+          if (skill.name) {
+            skills.push({
+              name: skill.name,
+              ...(skill.description ? { description: skill.description } : {}),
+              kind: 'skill',
+            })
+          }
+        }
+      }
+      return [...skills, ...CODEX_BUILTIN_COMMANDS]
+    }
+    if (ready) await ready.catch(() => {})
+    try {
+      const commands = connection
+        ? parse(await request(connection, 'skills/list', { cwds: [cwd] }))
+        : await withTempConnection(cwd, async (ask) => parse(await ask('skills/list', { cwds: [cwd] })))
+      cachedCommands = commands
+      return commands
+    } catch {
+      return [...CODEX_BUILTIN_COMMANDS]
+    }
+  }
+
+  function codexTextElements(prompt: string): { byteRange: { start: number; end: number }; placeholder: string }[] {
+    const mentions = extractFileMentions(prompt)
+    if (mentions.length === 0) return []
+    const elements: { byteRange: { start: number; end: number }; placeholder: string }[] = []
+    for (const file of mentions) {
+      const token = `@${file}`
+      const idx = prompt.indexOf(token)
+      if (idx === -1) continue
+      const start = Buffer.byteLength(prompt.slice(0, idx), 'utf8')
+      const end = start + Buffer.byteLength(token, 'utf8')
+      elements.push({ byteRange: { start, end }, placeholder: token })
+    }
+    return elements
+  }
+
   return {
     events,
     async startSession(options) {
@@ -329,6 +378,9 @@ export function createCodexAdapter({ spawn }: CodexAdapterDeps): AgentAdapter {
     },
     listModels() {
       return listCodexModels()
+    },
+    listCommands() {
+      return listCodexCommands()
     },
     async setModel(nextModel) {
       model = nextModel
@@ -350,7 +402,7 @@ export function createCodexAdapter({ spawn }: CodexAdapterDeps): AgentAdapter {
         const mode = CODEX_PERMISSION_MODES[permissionMode]
         const params: Record<string, unknown> = {
           threadId,
-          input: [{ type: 'text', text: prompt, text_elements: [] }],
+          input: [{ type: 'text', text: prompt, text_elements: codexTextElements(prompt) }],
           ...(model ? { model } : {}),
           ...(effort ? { effort } : {}),
           ...(modeDirty ? { approvalPolicy: mode.approvalPolicy, sandboxPolicy: mode.sandboxPolicy } : {}),

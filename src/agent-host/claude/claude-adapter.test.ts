@@ -58,6 +58,15 @@ adapterContract('Claude', {
       }),
     expected: [{ id: 'claude-sonnet-4-5', label: 'Sonnet 4.5', efforts: ['low', 'medium', 'high'] }],
   },
+  listedCommands: {
+    adapter: () => adapterFor(twoTurnText),
+    expected: [
+      { name: 'doctor', kind: 'command', terminalOnly: true },
+      { name: 'color', kind: 'command', terminalOnly: true },
+      { name: 'focus', kind: 'command', terminalOnly: true },
+      { name: 'reload-plugins', kind: 'command', terminalOnly: true },
+    ],
+  },
 })
 
 describe('Claude AgentAdapter (recorded transcripts)', () => {
@@ -311,6 +320,28 @@ describe('Claude AgentAdapter: tool calls and permissions (recorded transcripts)
     await adapter.setPermissionMode('plan')
     await adapter.setPermissionMode('full-auto')
     expect(calls).toEqual(['model:sonnet', 'effort:low', 'mode:default', 'mode:acceptEdits', 'mode:plan', 'mode:bypassPermissions'])
+    adapter.close()
+  })
+
+  it('passes @file mentions straight through in the prompt text for Claude', async () => {
+    const sent: string[] = []
+    const adapter = createClaudeAdapter({
+      claudePath: 'claude.exe',
+      query: ({ prompt }) =>
+        Object.assign(
+          (async function* () {
+            for await (const msg of prompt) {
+              if (typeof msg.message.content === 'string') sent.push(msg.message.content)
+              yield { type: 'result', subtype: 'success', is_error: false, result: '' } as unknown as SDKMessage
+            }
+          })(),
+          { close() {} },
+        ),
+    })
+    await adapter.startSession({ cwd: 'C:\\project' })
+    await adapter.startTurn('explain @src/app.ts')
+    await untilTurnEnds(adapter)
+    expect(sent).toEqual(['explain @src/app.ts'])
     adapter.close()
   })
 })

@@ -1,6 +1,6 @@
 // The typed contract on the MessagePort between a renderer and the Agent host (ADR 0002),
 // plus the small API the preload exposes to the renderer. Main only brokers the port.
-import type { AgentEvent, AgentId, AgentSettings, ModelOption, PermissionDecision, PermissionMode, SessionSummary } from './agent'
+import type { AgentEvent, AgentId, AgentSettings, ModelOption, PermissionDecision, PermissionMode, SessionSummary, SlashCommand } from './agent'
 import type { DockLayout } from './dock-layout'
 import type { LoggedEvent, TurnDiffEvent } from './event-log'
 import type { StageUrlEntry } from './stage-urls'
@@ -18,6 +18,7 @@ export type RendererToHost =
     }
   | { type: 'list-sessions'; requestId: string; agent: AgentId; cwd: string }
   | { type: 'list-models'; panelId: string }
+  | { type: 'list-commands'; panelId: string }
   | { type: 'set-model'; panelId: string; model: string }
   | { type: 'set-effort'; panelId: string; effort: string }
   | { type: 'set-permission-mode'; panelId: string; mode: PermissionMode }
@@ -31,6 +32,7 @@ export type HostToRenderer =
   | { type: 'session-replay'; panelId: string; events: LoggedEvent[] }
   | { type: 'sessions-listed'; requestId: string; sessions: SessionSummary[]; error?: string }
   | { type: 'models-listed'; panelId: string; models: ModelOption[]; error?: string }
+  | { type: 'commands-listed'; panelId: string; commands: SlashCommand[]; error?: string }
 
 /** Posted to the renderer's main world with the Agent host port attached. */
 export const AGENT_PORT_MESSAGE = 'harness:agent-port'
@@ -53,6 +55,7 @@ export const IPC = {
   saveAgentSettings: 'project:save-agent-settings',
   loadDockLayout: 'project:load-dock-layout',
   saveDockLayout: 'project:save-dock-layout',
+  listProjectFiles: 'project:list-files',
   updateReady: 'update:ready',
   updateRestart: 'update:restart',
 } as const
@@ -97,6 +100,8 @@ export interface HarnessApi {
     /** Saved Dock layout (side, width, hidden, tabs, stacked areas, Sessions) for this project folder. */
     loadDockLayout(folder: string): Promise<DockLayout | null>
     saveDockLayout(folder: string, layout: DockLayout): Promise<void>
+    /** Project-relative file paths respecting `.gitignore`. */
+    listFiles(folder: string): Promise<string[]>
   }
   update: {
     /** Calls `listener` with the new version when an update is downloaded and ready to install. */

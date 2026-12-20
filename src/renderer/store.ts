@@ -41,6 +41,8 @@ interface HarnessState {
   /** Remembered model, effort and permission-mode defaults per Agent for the current project. */
   agentSettings: Record<AgentId, AgentSettings>
   modelsLoading: boolean
+  /** Project-relative file paths respecting `.gitignore` for the `@file` picker. */
+  projectFiles: string[]
   stageUrls: StageUrls
   /** Whether a server still answers at each detected URL; unknown until probed. */
   serving: Record<string, boolean>
@@ -66,6 +68,8 @@ interface HarnessState {
   listSessions(agent: AgentId): void
   renameSession(sessionId: string, name: string): void
   listModels(panelId: string): void
+  listCommands(panelId: string): void
+  loadProjectFiles(): Promise<void>
   setModel(panelId: string, model: string): void
   setEffort(panelId: string, effort: string): void
   setPermissionMode(panelId: string, mode: PermissionMode): void
@@ -111,6 +115,7 @@ export const useHarness = create<HarnessState>((set, get) => ({
   sessionsError: null,
   agentSettings: { ...DEFAULT_AGENT_SETTINGS },
   modelsLoading: false,
+  projectFiles: [],
   stageUrls: { current: null, entries: [] },
   serving: {},
 
@@ -133,12 +138,16 @@ export const useHarness = create<HarnessState>((set, get) => ({
       sessions: { claude: [], codex: [], antigravity: [] },
       sessionsError: null,
       agentSettings: { ...DEFAULT_AGENT_SETTINGS },
+      projectFiles: [],
       stageUrls: { current: get().stageUrls.current, entries: [] },
       serving: {},
     })
     void window.harness.project.addRecent(folder).then((recentProjects) => set({ recentProjects }))
     void window.harness.project.loadSessionNames(folder).then((sessionNames) => {
       if (get().project === folder) set({ sessionNames })
+    })
+    void window.harness.project.listFiles(folder).then((projectFiles) => {
+      if (get().project === folder) set({ projectFiles })
     })
     void Promise.all([
       window.harness.project.loadAgentSettings(folder),
@@ -168,6 +177,7 @@ export const useHarness = create<HarnessState>((set, get) => ({
           ...merged[panel.agent],
         })
         sendToHost({ type: 'list-models', panelId: panel.id })
+        sendToHost({ type: 'list-commands', panelId: panel.id })
       }
     })
     void window.harness.project.loadStageUrls(folder).then((remembered) => {
@@ -193,6 +203,7 @@ export const useHarness = create<HarnessState>((set, get) => ({
     }))
     sendToHost({ type: 'open-panel', panelId: panel.id, agent: panel.agent, cwd: project, ...agentSettings[agent] })
     sendToHost({ type: 'list-models', panelId: panel.id })
+    sendToHost({ type: 'list-commands', panelId: panel.id })
   },
 
   focusPanel(panelId) {
@@ -363,6 +374,17 @@ export const useHarness = create<HarnessState>((set, get) => ({
     sendToHost({ type: 'list-models', panelId })
   },
 
+  listCommands(panelId) {
+    sendToHost({ type: 'list-commands', panelId })
+  },
+
+  async loadProjectFiles() {
+    const { project } = get()
+    if (!project) return
+    const projectFiles = await window.harness.project.listFiles(project)
+    if (get().project === project) set({ projectFiles })
+  },
+
   setModel(panelId, model) {
     const { project, panels, agentSettings } = get()
     const panel = panels.find((p) => p.id === panelId)
@@ -464,6 +486,13 @@ onHostMessage((message) => {
     useHarness.setState(({ panels }) => ({
       modelsLoading: false,
       panels: panels.map((panel) => (panel.id === message.panelId ? { ...panel, models: message.models } : panel)),
+    }))
+    return
+  }
+
+  if (message.type === 'commands-listed') {
+    useHarness.setState(({ panels }) => ({
+      panels: panels.map((panel) => (panel.id === message.panelId ? { ...panel, commands: message.commands } : panel)),
     }))
     return
   }

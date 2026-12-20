@@ -1344,3 +1344,100 @@ input {
     animation: none;
   }
 }
+
+/* Composer @file and /command pickers (P1.12) */
+.composer {
+  position: relative;
+}
+
+.composer-suggestions {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(100% + 8px);
+  z-index: 20;
+  max-height: 240px;
+  overflow-y: auto;
+  padding: 4px;
+  border-radius: 12px;
+  background: var(--bg);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.14), 0 0 0 1px var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.composer-suggestion-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  text-align: left;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.composer-suggestion-item:hover,
+.composer-suggestion-item.active {
+  background: var(--hover);
+}
+
+.suggestion-path,
+.suggestion-name {
+  font-family: ui-monospace, 'Cascadia Mono', monospace;
+  font-size: 12.5px;
+}
+
+.suggestion-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+
+.suggestion-badge {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--fg-2);
+  font-size: 11px;
+  line-height: 16px;
+}
+
+.suggestion-desc {
+  font-size: 11.5px;
+  color: var(--fg-2);
+}
+
+.terminal-hint {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  margin-bottom: 6px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  font-size: 12.5px;
+}
+
+.terminal-hint-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.terminal-hint-text code {
+  font-family: ui-monospace, 'Cascadia Mono', monospace;
+  font-size: 12px;
+}
+
+.terminal-hint-actions {
+  display: inline-flex;
+  flex: none;
+  gap: 6px;
+}

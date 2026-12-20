@@ -22,6 +22,7 @@ const api: HarnessApi = {
     saveAgentSettings: (folder, settings) => ipcRenderer.invoke(IPC.saveAgentSettings, folder, settings),
     loadDockLayout: (folder) => ipcRenderer.invoke(IPC.loadDockLayout, folder),
     saveDockLayout: (folder, layout) => ipcRenderer.invoke(IPC.saveDockLayout, folder, layout),
+    listFiles: (folder) => ipcRenderer.invoke(IPC.listProjectFiles, folder),
   },
   update: {
     onReady: (listener) => {

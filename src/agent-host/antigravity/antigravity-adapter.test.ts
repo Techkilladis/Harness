@@ -99,6 +99,23 @@ adapterContract('Antigravity', {
       { id: 'gemini-4-hydrogen', label: 'Gemini Hydrogen', efforts: ['low', 'medium', 'high', 'xhigh'], defaultEffort: 'high' },
     ],
   },
+  listedCommands: {
+    adapter: () =>
+      createAntigravityAdapter({
+        spawn: fakeAgy((message, server) => {
+          if (isPrompt(message)) {
+            server.push(
+              update({
+                sessionUpdate: 'available_commands_update',
+                availableCommands: [{ name: 'plan', description: 'Plan before editing' }],
+              }),
+            )
+            server.endTurn()
+          }
+        }).spawn,
+      }),
+    expected: [{ name: 'plan', description: 'Plan before editing', kind: 'command' }],
+  },
 })
 
 /** Records what the adapter sends to a replayed agy. */
@@ -416,5 +433,25 @@ describe('Antigravity AgentAdapter (hand-driven agy acp)', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
+  })
+
+  it('sends @file mentions as ACP resource_link blocks to Antigravity', async () => {
+    const { spawn, spawned } = fakeAgy((message, server) => {
+      if (isPrompt(message)) server.endTurn()
+    })
+    const adapter = createAntigravityAdapter({ spawn })
+    await adapter.startSession({ cwd })
+    await adapter.startTurn('explain @src/app.ts')
+    await untilTurnEnds(adapter)
+    const promptMsg = spawned[0]!.sent.find((m) => isPrompt(m))
+    expect(promptMsg).toMatchObject({
+      params: {
+        prompt: [
+          { type: 'text', text: 'explain @src/app.ts' },
+          { type: 'resource_link', name: 'src/app.ts', uri: expect.stringContaining('src/app.ts') },
+        ],
+      },
+    })
+    adapter.close()
   })
 })

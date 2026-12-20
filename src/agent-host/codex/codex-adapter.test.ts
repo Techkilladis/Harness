@@ -75,6 +75,30 @@ adapterContract('Codex', {
       }),
     expected: [{ id: 'gpt-5-codex', label: 'GPT-5 Codex', efforts: ['low', 'high'], defaultEffort: 'high', isDefault: true }],
   },
+  listedCommands: {
+    adapter: () =>
+      createCodexAdapter({
+        spawn: fakeCodex((message, server) => {
+          if ('method' in message && message.method === 'turn/start') {
+            server.push(turnCompleted('completed'))
+          }
+          if ('method' in message && 'id' in message && message.method === 'skills/list') {
+            server.push({
+              id: message.id,
+              result: {
+                data: [{ skills: [{ name: 'tdd', description: 'Test-driven development' }] }],
+              },
+            })
+          }
+        }).spawn,
+      }),
+    expected: [
+      { name: 'tdd', description: 'Test-driven development', kind: 'skill' },
+      { name: 'compact', description: 'Compact conversation history', kind: 'command' },
+      { name: 'review', description: 'Review current changes', kind: 'command' },
+      { name: 'init', description: 'Create AGENTS.md in this project', kind: 'command' },
+    ],
+  },
 })
 
 /** Records what the adapter sends to a replayed Codex. */
@@ -356,6 +380,29 @@ describe('Codex AgentAdapter (hand-driven app-server)', () => {
     const turnStart = spawned[0]!.sent.find((m) => 'method' in m && m.method === 'turn/start')
     expect(turnStart).toMatchObject({
       params: { model: 'gpt-5-codex', effort: 'high', approvalPolicy: 'never', sandboxPolicy: { type: 'dangerFullAccess' } },
+    })
+    adapter.close()
+  })
+
+  it('sends @file mentions as text_elements byte ranges to Codex', async () => {
+    const { spawn, spawned } = fakeCodex((message, server) => {
+      if ('method' in message && message.method === 'turn/start') server.push(turnCompleted('completed'))
+    })
+    const adapter = createCodexAdapter({ spawn })
+    await adapter.startSession({ cwd })
+    await adapter.startTurn('explain @src/app.ts')
+    await untilTurnEnds(adapter)
+    const turnStart = spawned[0]!.sent.find((m) => 'method' in m && m.method === 'turn/start')
+    expect(turnStart).toMatchObject({
+      params: {
+        input: [
+          {
+            type: 'text',
+            text: 'explain @src/app.ts',
+            text_elements: [{ byteRange: { start: 8, end: 19 }, placeholder: '@src/app.ts' }],
+          },
+        ],
+      },
     })
     adapter.close()
   })

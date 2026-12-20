@@ -46,6 +46,7 @@ export interface ToolCall {
 
 export type SessionUpdate =
   | { sessionUpdate: 'agent_message_chunk'; content: { type: string; text?: string }; messageId?: string }
+  | { sessionUpdate: 'available_commands_update'; availableCommands?: { name: string; description?: string }[] }
   | ({ sessionUpdate: 'tool_call' } & ToolCall)
   | ({ sessionUpdate: 'tool_call_update' } & ToolCall)
   | { sessionUpdate: string }

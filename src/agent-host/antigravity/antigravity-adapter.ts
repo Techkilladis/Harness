@@ -1,6 +1,8 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
-import { dirname } from 'node:path'
-import type { AgentAdapter, AgentEvent, ModelOption, PermissionDecision, PermissionMode, PermissionOutcome, SessionSummary } from '../../shared/agent'
+import { dirname, isAbsolute, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import type { AgentAdapter, AgentEvent, ModelOption, PermissionDecision, PermissionMode, PermissionOutcome, SessionSummary, SlashCommand } from '../../shared/agent'
+import { extractFileMentions } from '../../shared/composer'
 import { EventQueue } from '../event-queue'
 import {
   PROTOCOL_VERSION,
@@ -158,6 +160,7 @@ export function createAntigravityAdapter({ spawn, settingsPath }: AntigravityAda
   let effort: string | undefined
   let permissionMode: PermissionMode = 'ask'
   let cachedModels: ModelOption[] = []
+  let cachedCommands: SlashCommand[] = []
   let hasModelConfigOption = false
   let modelConfigId = 'model'
   let effortConfigId = 'thought_level'
@@ -228,11 +231,20 @@ export function createAntigravityAdapter({ spawn, settingsPath }: AntigravityAda
     switch (update.sessionUpdate) {
       case 'agent_message_chunk':
         return onMessageChunk(update as Extract<SessionUpdate, { sessionUpdate: 'agent_message_chunk' }>)
+      case 'available_commands_update': {
+        const list = (update as Extract<SessionUpdate, { sessionUpdate: 'available_commands_update' }>).availableCommands ?? []
+        cachedCommands = list.map((cmd) => ({
+          name: cmd.name,
+          ...(cmd.description ? { description: cmd.description } : {}),
+          kind: 'command' as const,
+        }))
+        return
+      }
       case 'tool_call':
       case 'tool_call_update':
         onToolCall(update as ToolCall)
         return
-      // Thoughts, plans, usage, titles and slash commands come in later slices.
+      // Thoughts, plans, usage and titles come in later slices.
     }
   }
 
@@ -465,6 +477,10 @@ export function createAntigravityAdapter({ spawn, settingsPath }: AntigravityAda
       if (ready) await ready.catch(() => {})
       return cachedModels
     },
+    async listCommands() {
+      if (ready) await ready.catch(() => {})
+      return cachedCommands
+    },
     async setModel(nextModel) {
       model = nextModel
       if (ready) await ready.catch(() => {})
@@ -499,7 +515,15 @@ export function createAntigravityAdapter({ spawn, settingsPath }: AntigravityAda
       }
       // session/prompt answers only when the turn is over, so it isn't awaited: permission requests
       // arrive (and need answers) before it does.
-      request(connection!, 'session/prompt', { sessionId, prompt: [{ type: 'text', text: prompt }] }).then(
+      const mentions = extractFileMentions(prompt)
+      const blocks: ({ type: 'text'; text: string } | { type: 'resource_link'; uri: string; name: string })[] = [
+        { type: 'text', text: prompt },
+        ...mentions.map((file) => {
+          const full = isAbsolute(file) ? file : resolve(cwd, file)
+          return { type: 'resource_link' as const, uri: pathToFileURL(full).href, name: file }
+        }),
+      ]
+      request(connection!, 'session/prompt', { sessionId, prompt: blocks }).then(
         (result) => onPromptEnded((result as { stopReason: StopReason }).stopReason),
         (error: unknown) => endTurn({ type: 'turn-ended', outcome: 'error', error: errorText(error) }),
       )

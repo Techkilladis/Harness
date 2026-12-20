@@ -7,6 +7,7 @@ import type { DockLayout } from '../shared/dock-layout'
 import { AGENT_PORT_MESSAGE, IPC, type StageBounds } from '../shared/protocol'
 import type { StageUrlEntry } from '../shared/stage-urls'
 import { createProjectStore } from './project-store'
+import { listProjectFiles } from './project-files'
 import { isServing } from './server-probe'
 import { normalizeStageUrl } from './stage-url'
 import { setupUpdater } from './updater'
@@ -109,6 +110,7 @@ void app.whenReady().then(() => {
   )
   ipcMain.handle(IPC.loadDockLayout, (_event, folder: string) => projects.loadDockLayout(folder))
   ipcMain.handle(IPC.saveDockLayout, (_event, folder: string, layout: DockLayout) => projects.saveDockLayout(folder, layout))
+  ipcMain.handle(IPC.listProjectFiles, (_event, folder: string) => listProjectFiles(folder))
 
   const agentHost = startAgentHost(userData)
   const window = createWindow(agentHost)

@@ -5,7 +5,7 @@ import type { MessagePortMain } from 'electron'
 import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import type { AgentAdapter, AgentId, ModelOption, SessionSummary } from '../shared/agent'
+import type { AgentAdapter, AgentId, ModelOption, SessionSummary, SlashCommand } from '../shared/agent'
 import type { LoggedEvent } from '../shared/event-log'
 import type { HostToRenderer, RendererToHost } from '../shared/protocol'
 import type { SpawnAcp } from './antigravity/acp'
@@ -28,6 +28,7 @@ const {
   HARNESS_ANTIGRAVITY_TRANSCRIPT,
   HARNESS_TEST_SESSIONS,
   HARNESS_TEST_MODELS,
+  HARNESS_TEST_COMMANDS,
   HARNESS_USER_DATA,
   LOCALAPPDATA = '',
 } = process.env
@@ -36,6 +37,9 @@ const testSessions = HARNESS_TEST_SESSIONS
   : null
 const testModels = HARNESS_TEST_MODELS
   ? (JSON.parse(readFileSync(HARNESS_TEST_MODELS, 'utf8')) as Partial<Record<AgentId, ModelOption[]>>)
+  : null
+const testCommands = HARNESS_TEST_COMMANDS
+  ? (JSON.parse(readFileSync(HARNESS_TEST_COMMANDS, 'utf8')) as Partial<Record<AgentId, SlashCommand[]>>)
   : null
 const claudeQuery: ClaudeQuery = HARNESS_CLAUDE_TRANSCRIPT
   ? claudeReplay.replayTranscript(claudeReplay.loadTranscript(HARNESS_CLAUDE_TRANSCRIPT))
@@ -169,6 +173,22 @@ function serve(port: MessagePortMain): void {
             type: 'models-listed',
             panelId: message.panelId,
             models: [],
+            error: error instanceof Error ? error.message : String(error),
+          })
+        }
+        return
+      }
+      case 'list-commands': {
+        const panel = panels.get(message.panelId)
+        if (!panel) return
+        try {
+          const commands = testCommands ? (testCommands[panel.agent] ?? []) : await panel.adapter.listCommands()
+          send({ type: 'commands-listed', panelId: message.panelId, commands })
+        } catch (error) {
+          send({
+            type: 'commands-listed',
+            panelId: message.panelId,
+            commands: [],
             error: error instanceof Error ? error.message : String(error),
           })
         }

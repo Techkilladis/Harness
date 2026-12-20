@@ -9,7 +9,7 @@ import type {
   SDKSessionInfo,
   SDKUserMessage,
 } from '@anthropic-ai/claude-agent-sdk'
-import type { AgentAdapter, AgentEvent, ModelOption, PermissionMode, PermissionOutcome, SessionSummary } from '../../shared/agent'
+import type { AgentAdapter, AgentEvent, ModelOption, PermissionMode, PermissionOutcome, SessionSummary, SlashCommand } from '../../shared/agent'
 import { EventQueue } from '../event-queue'
 import { describeClaudeTool, sessionApprovalKey } from './tool-display'
 
@@ -17,6 +17,7 @@ import { describeClaudeTool, sessionApprovalKey } from './tool-display'
 export type ClaudeSession = AsyncIterable<SDKMessage> & {
   close(): void
   supportedModels?(): Promise<ModelInfo[]>
+  supportedCommands?(): Promise<{ name: string; description?: string }[]>
   setModel?(model?: string): Promise<void>
   setPermissionMode?(mode: SDKPermissionMode): Promise<unknown>
   applyFlagSettings?(settings: { effortLevel?: EffortLevel | null }): Promise<void>
@@ -77,6 +78,7 @@ export function createClaudeAdapter({ query, claudePath, listSessions }: ClaudeA
   let effort: string | undefined
   let permissionMode: PermissionMode = 'ask'
   let cachedModels: ModelOption[] = []
+  let cachedCommands: SlashCommand[] = []
   let turnOpen = false
   let authFailed = false
   let streamingMessageId = ''
@@ -137,9 +139,21 @@ export function createClaudeAdapter({ query, claudePath, listSessions }: ClaudeA
 
     switch (message.type) {
       case 'system':
-        if (message.subtype === 'init' && message.session_id !== sessionId) {
-          sessionId = message.session_id
-          events.push({ type: 'session-started', sessionId })
+        if (message.subtype === 'init') {
+          if (message.session_id !== sessionId) {
+            sessionId = message.session_id
+            events.push({ type: 'session-started', sessionId })
+          }
+          const init = message as unknown as {
+            slash_commands?: string[]
+            terminal_slash_commands?: string[]
+            skills?: string[]
+          }
+          const merged: SlashCommand[] = []
+          for (const name of init.slash_commands ?? []) merged.push({ name, kind: 'command' })
+          for (const name of init.skills ?? []) merged.push({ name, kind: 'skill' })
+          for (const name of init.terminal_slash_commands ?? []) merged.push({ name, kind: 'command', terminalOnly: true })
+          if (merged.length > 0) cachedCommands = merged
         }
         return
       case 'stream_event': {
@@ -262,6 +276,27 @@ export function createClaudeAdapter({ query, claudePath, listSessions }: ClaudeA
         }
       }
       return cachedModels
+    },
+    async listCommands(): Promise<SlashCommand[]> {
+      if (session?.supportedCommands) {
+        try {
+          const fromSdk = await session.supportedCommands()
+          const byName = new Map(cachedCommands.map((c) => [c.name, c]))
+          for (const cmd of fromSdk) {
+            const existing = byName.get(cmd.name)
+            byName.set(cmd.name, {
+              ...existing,
+              name: cmd.name,
+              ...(cmd.description ? { description: cmd.description } : {}),
+              kind: existing?.kind ?? 'command',
+            })
+          }
+          cachedCommands = [...byName.values()]
+        } catch {
+          return cachedCommands
+        }
+      }
+      return cachedCommands
     },
     async setModel(nextModel) {
       model = nextModel
