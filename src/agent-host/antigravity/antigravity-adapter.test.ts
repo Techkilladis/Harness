@@ -1,3 +1,6 @@
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import type { AgentAdapter, AgentEvent } from '../../shared/agent'
 import { adapterContract, untilTurnEnds } from '../adapter-contract'
@@ -60,16 +63,41 @@ adapterContract('Antigravity', {
           },
           {
             models: {
-              currentModelId: 'gemini-pro',
-              availableModels: [{ modelId: 'gemini-pro', name: 'Gemini Pro' }],
+              currentModelId: 'gemini-helium-high',
+              availableModels: [
+                { modelId: 'gemini-helium-high', name: 'Gemini Helium (High)' },
+                { modelId: 'gemini-helium-low', name: 'Gemini Helium (Low)' },
+              ],
             },
             configOptions: [
-              { id: 'effort', currentValue: 'medium', options: [{ value: 'low' }, { value: 'medium' }, { value: 'high' }] },
+              {
+                id: 'model',
+                category: 'model',
+                currentValue: 'gemini-helium',
+                options: [
+                  { value: 'gemini-helium', name: 'Gemini Helium' },
+                  { value: 'gemini-4-hydrogen', name: 'Gemini Hydrogen' },
+                ],
+              },
+              {
+                id: 'thought_level',
+                category: 'thought_level',
+                currentValue: 'high',
+                options: [
+                  { value: 'low', name: 'Low' },
+                  { value: 'medium', name: 'Medium' },
+                  { value: 'high', name: 'High' },
+                  { value: 'xhigh', name: 'Extra' },
+                ],
+              },
             ],
           },
         ).spawn,
       }),
-    expected: [{ id: 'gemini-pro', label: 'Gemini Pro', efforts: ['low', 'medium', 'high'] }],
+    expected: [
+      { id: 'gemini-helium', label: 'Gemini Helium', efforts: ['low', 'medium', 'high', 'xhigh'], defaultEffort: 'high', isDefault: true },
+      { id: 'gemini-4-hydrogen', label: 'Gemini Hydrogen', efforts: ['low', 'medium', 'high', 'xhigh'], defaultEffort: 'high' },
+    ],
   },
 })
 
@@ -106,7 +134,7 @@ function fakeAgy(
   }: {
     signedIn?: boolean
     models?: { currentModelId?: string; availableModels: { modelId: string; name?: string }[] }
-    configOptions?: { id: string; currentValue?: string; options: { value: string; name?: string }[] }[]
+    configOptions?: { id: string; category?: string; currentValue?: string; options: { value: string; name?: string }[] }[]
   } = {},
 ) {
   const spawned: FakeServer[] = []
@@ -358,23 +386,35 @@ describe('Antigravity AgentAdapter (hand-driven agy acp)', () => {
     adapter.close()
   })
 
-  it('sends model, effort and permission mode changes over ACP', async () => {
-    const { spawn, spawned } = fakeAgy()
-    const adapter = createAntigravityAdapter({ spawn })
-    await adapter.startSession({ cwd })
-    await adapter.setModel('gemini-flash')
-    await adapter.setEffort('high')
-    await adapter.setPermissionMode('plan')
-    await adapter.setPermissionMode('full-auto')
+  it('sends model, effort and permission mode changes over ACP and updates settings.json', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'harness-agy-settings-'))
+    const settingsPath = join(dir, 'settings.json')
+    writeFileSync(settingsPath, JSON.stringify({ notifications: true, toolPermission: 'always-proceed' }))
+    try {
+      const { spawn, spawned } = fakeAgy()
+      const adapter = createAntigravityAdapter({ spawn, settingsPath })
+      await adapter.startSession({ cwd, permissionMode: 'ask' })
+      expect(JSON.parse(readFileSync(settingsPath, 'utf8'))).toEqual({ notifications: true, toolPermission: 'request-review' })
 
-    const methods = spawned[0]!.sent.filter((m) => 'method' in m).map((m) => ({ method: m.method, params: m.params }))
-    expect(methods).toContainEqual({ method: 'session/set_model', params: { sessionId: 'session-1', modelId: 'gemini-flash' } })
-    expect(methods).toContainEqual({
-      method: 'session/set_config_option',
-      params: { sessionId: 'session-1', configId: 'effort', value: 'high' },
-    })
-    expect(methods).toContainEqual({ method: 'session/set_mode', params: { sessionId: 'session-1', modeId: 'plan' } })
-    expect(methods).toContainEqual({ method: 'session/set_mode', params: { sessionId: 'session-1', modeId: 'bypassPermissions' } })
-    adapter.close()
+      await adapter.setModel('gemini-flash')
+      await adapter.setEffort('high')
+      await adapter.setPermissionMode('auto-edit')
+      await adapter.setPermissionMode('plan')
+      await adapter.setPermissionMode('full-auto')
+      expect(JSON.parse(readFileSync(settingsPath, 'utf8'))).toEqual({ notifications: true, toolPermission: 'always-proceed' })
+
+      const methods = spawned[0]!.sent.filter((m) => 'method' in m).map((m) => ({ method: m.method, params: m.params }))
+      expect(methods).toContainEqual({ method: 'session/set_model', params: { sessionId: 'session-1', modelId: 'gemini-flash' } })
+      expect(methods).toContainEqual({
+        method: 'session/set_config_option',
+        params: { sessionId: 'session-1', configId: 'thought_level', value: 'high' },
+      })
+      expect(methods).toContainEqual({ method: 'session/set_mode', params: { sessionId: 'session-1', modeId: 'accept-edits' } })
+      expect(methods).toContainEqual({ method: 'session/set_mode', params: { sessionId: 'session-1', modeId: 'plan' } })
+      expect(methods).toContainEqual({ method: 'session/set_mode', params: { sessionId: 'session-1', modeId: 'auto' } })
+      adapter.close()
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })

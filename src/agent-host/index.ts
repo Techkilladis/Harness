@@ -46,6 +46,9 @@ const spawnCodex: SpawnCodex = HARNESS_CODEX_TRANSCRIPT
   ? codexReplay.replayTranscript(codexReplay.loadTranscript(HARNESS_CODEX_TRANSCRIPT))
   : stdioCodex(codexPath)
 const agyPath = process.env.HARNESS_AGY_PATH ?? join(LOCALAPPDATA, 'agy', 'bin', 'agy.exe')
+const agySettingsPath = HARNESS_ANTIGRAVITY_TRANSCRIPT
+  ? undefined
+  : join(homedir(), '.gemini', 'antigravity-cli', 'settings.json')
 const spawnAgy: SpawnAcp = HARNESS_ANTIGRAVITY_TRANSCRIPT
   ? antigravityReplay.replayTranscript(antigravityReplay.loadTranscript(HARNESS_ANTIGRAVITY_TRANSCRIPT))
   : stdioAgy(agyPath)
@@ -53,7 +56,7 @@ const spawnAgy: SpawnAcp = HARNESS_ANTIGRAVITY_TRANSCRIPT
 const ADAPTERS: Record<AgentId, () => AgentAdapter> = {
   claude: () => createClaudeAdapter({ query: claudeQuery, claudePath, listSessions: sdkListSessions }),
   codex: () => createCodexAdapter({ spawn: spawnCodex }),
-  antigravity: () => createAntigravityAdapter({ spawn: spawnAgy }),
+  antigravity: () => createAntigravityAdapter({ spawn: spawnAgy, ...(agySettingsPath ? { settingsPath: agySettingsPath } : {}) }),
 }
 
 async function listAgentSessions(agent: AgentId, cwd: string): Promise<SessionSummary[]> {

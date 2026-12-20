@@ -1,3 +1,5 @@
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { dirname } from 'node:path'
 import type { AgentAdapter, AgentEvent, ModelOption, PermissionDecision, PermissionMode, PermissionOutcome, SessionSummary } from '../../shared/agent'
 import { EventQueue } from '../event-queue'
 import {
@@ -18,6 +20,8 @@ import { acpToolOutput, describeAcpTool, sessionApprovalKey } from './tool-displ
 
 export interface AntigravityAdapterDeps {
   spawn: SpawnAcp
+  /** Optional path to Antigravity CLI's settings.json; when set, permission mode changes update `toolPermission`. */
+  settingsPath?: string
 }
 
 const CLIENT_INFO = { name: 'harness', title: 'Harness', version: '0.1.0' }
@@ -44,9 +48,39 @@ const OPTION_KINDS: Record<PermissionDecision, PermissionOptionKind[]> = {
 
 const ACP_PERMISSION_MODES: Record<PermissionMode, string> = {
   ask: 'default',
-  'auto-edit': 'acceptEdits',
+  'auto-edit': 'accept-edits',
   plan: 'plan',
-  'full-auto': 'bypassPermissions',
+  'full-auto': 'auto',
+}
+
+const ACP_TOOL_PERMISSIONS: Record<PermissionMode, string> = {
+  ask: 'request-review',
+  'auto-edit': 'request-review',
+  plan: 'request-review',
+  'full-auto': 'always-proceed',
+}
+
+function writeAgyToolPermission(settingsPath: string, mode: PermissionMode): void {
+  let settings: Record<string, unknown> = {}
+  try {
+    settings = JSON.parse(readFileSync(settingsPath, 'utf8')) as Record<string, unknown>
+  } catch {
+    // Missing or unreadable file: start a minimal settings object.
+  }
+  const nextPermission = ACP_TOOL_PERMISSIONS[mode]
+  if (settings.toolPermission === nextPermission) return
+  settings.toolPermission = nextPermission
+  mkdirSync(dirname(settingsPath), { recursive: true })
+  const temp = `${settingsPath}.tmp`
+  writeFileSync(temp, JSON.stringify(settings, null, 2))
+  renameSync(temp, settingsPath)
+}
+
+interface AcpConfigOption {
+  id: string
+  category?: string
+  currentValue?: string
+  options?: { value: string; name?: string }[]
 }
 
 interface AcpSessionResponse {
@@ -55,21 +89,34 @@ interface AcpSessionResponse {
     currentModelId?: string
     availableModels?: { modelId: string; name?: string }[]
   }
-  configOptions?: {
-    id: string
-    currentValue?: string
-    options?: { value: string; name?: string }[]
-  }[]
+  configOptions?: AcpConfigOption[]
 }
 
-function findEffortConfig(response: AcpSessionResponse) {
-  return response.configOptions?.find((opt) => opt.id === 'effort' || opt.id === 'reasoning_effort')
+function findModelConfig(response: AcpSessionResponse): AcpConfigOption | undefined {
+  return response.configOptions?.find((opt) => opt.category === 'model' || opt.id === 'model')
+}
+
+function findEffortConfig(response: AcpSessionResponse): AcpConfigOption | undefined {
+  return response.configOptions?.find(
+    (opt) => opt.category === 'thought_level' || opt.id === 'thought_level' || opt.id === 'effort' || opt.id === 'reasoning_effort',
+  )
 }
 
 function mapAcpModels(response: AcpSessionResponse): ModelOption[] {
+  const effortConfig = findEffortConfig(response)
+  const efforts = (effortConfig?.options ?? []).map((o) => o.value)
+  const modelConfig = findModelConfig(response)
+  if (modelConfig?.options && modelConfig.options.length > 0) {
+    return modelConfig.options.map((m) => ({
+      id: m.value,
+      label: m.name || m.value,
+      efforts,
+      ...(effortConfig?.currentValue ? { defaultEffort: effortConfig.currentValue } : {}),
+      ...(modelConfig.currentValue === m.value ? { isDefault: true } : {}),
+    }))
+  }
   const available = response.models?.availableModels
   if (!available || available.length === 0) return []
-  const efforts = (findEffortConfig(response)?.options ?? []).map((o) => o.value)
   return available.map((m) => ({
     id: m.modelId,
     label: m.name || m.modelId,
@@ -100,7 +147,7 @@ const errorText = (error: unknown) =>
  * session" is Harness's own allowlist (it still picks agy's "allow always" if one is offered). Capabilities come from the initialize handshake. If agy.exe exits, the next turn starts
  * it again and resumes the same Session.
  */
-export function createAntigravityAdapter({ spawn }: AntigravityAdapterDeps): AgentAdapter {
+export function createAntigravityAdapter({ spawn, settingsPath }: AntigravityAdapterDeps): AgentAdapter {
   const events = new EventQueue<AgentEvent>()
   let cwd = ''
   let connection: AcpConnection | null = null
@@ -111,7 +158,9 @@ export function createAntigravityAdapter({ spawn }: AntigravityAdapterDeps): Age
   let effort: string | undefined
   let permissionMode: PermissionMode = 'ask'
   let cachedModels: ModelOption[] = []
-  let effortConfigId = 'effort'
+  let hasModelConfigOption = false
+  let modelConfigId = 'model'
+  let effortConfigId = 'thought_level'
   let capabilitiesReported = false
   /** While session/load replays history, its updates are not new events. */
   let loading = false
@@ -263,15 +312,27 @@ export function createAntigravityAdapter({ spawn }: AntigravityAdapterDeps): Age
   }
 
   function recordAcpModels(response: AcpSessionResponse): void {
+    const modelConfig = findModelConfig(response)
+    if (modelConfig) {
+      hasModelConfigOption = true
+      modelConfigId = modelConfig.id
+    }
     const effortConfig = findEffortConfig(response)
     if (effortConfig) effortConfigId = effortConfig.id
     const mapped = mapAcpModels(response)
     if (mapped.length > 0) cachedModels = mapped
   }
 
+  function applyModel(running: AcpConnection, nextModel: string): Promise<unknown> {
+    if (hasModelConfigOption) {
+      return request(running, 'session/set_config_option', { sessionId, configId: modelConfigId, value: nextModel })
+    }
+    return request(running, 'session/set_model', { sessionId, modelId: nextModel })
+  }
+
   async function applySessionSettings(running: AcpConnection): Promise<void> {
     if (!sessionId) return
-    if (model) await request(running, 'session/set_model', { sessionId, modelId: model }).catch(() => {})
+    if (model) await applyModel(running, model).catch(() => {})
     if (effort) await request(running, 'session/set_config_option', { sessionId, configId: effortConfigId, value: effort }).catch(() => {})
     if (permissionMode !== 'ask') await request(running, 'session/set_mode', { sessionId, modeId: ACP_PERMISSION_MODES[permissionMode] }).catch(() => {})
   }
@@ -392,6 +453,7 @@ export function createAntigravityAdapter({ spawn }: AntigravityAdapterDeps): Age
       if (options.model !== undefined) model = options.model
       if (options.effort !== undefined) effort = options.effort
       if (options.permissionMode !== undefined) permissionMode = options.permissionMode
+      if (settingsPath) writeAgyToolPermission(settingsPath, permissionMode)
       ready = connect()
       // Errors surface on the first turn, which starts agy.exe again.
       await ready.catch(() => {})
@@ -400,22 +462,27 @@ export function createAntigravityAdapter({ spawn }: AntigravityAdapterDeps): Age
       return listAcpSessions(dir)
     },
     async listModels() {
+      if (ready) await ready.catch(() => {})
       return cachedModels
     },
     async setModel(nextModel) {
       model = nextModel
+      if (ready) await ready.catch(() => {})
       if (connection && sessionId) {
-        await request(connection, 'session/set_model', { sessionId, modelId: nextModel })
+        await applyModel(connection, nextModel)
       }
     },
     async setEffort(nextEffort) {
       effort = nextEffort
+      if (ready) await ready.catch(() => {})
       if (connection && sessionId) {
         await request(connection, 'session/set_config_option', { sessionId, configId: effortConfigId, value: nextEffort })
       }
     },
     async setPermissionMode(nextMode) {
       permissionMode = nextMode
+      if (settingsPath) writeAgyToolPermission(settingsPath, nextMode)
+      if (ready) await ready.catch(() => {})
       if (connection && sessionId) {
         await request(connection, 'session/set_mode', { sessionId, modeId: ACP_PERMISSION_MODES[nextMode] })
       }

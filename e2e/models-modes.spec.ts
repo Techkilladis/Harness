@@ -22,8 +22,8 @@ test('picks model, effort and permission mode with Full auto confirm, remembered
   await expect(modelButton).toBeVisible()
 
   await modelButton.click()
-  await first.panel.getByRole('menuitemradio', { name: 'Opus 4.5' }).click()
-  await first.panel.getByRole('button', { name: 'Medium', exact: true }).click()
+  await first.panel.getByRole('menuitemradio', { name: /Opus 4\.5/ }).hover()
+  await first.panel.getByRole('menu', { name: 'Opus 4.5 effort' }).getByRole('menuitemradio', { name: 'Medium' }).click()
   await expect(first.panel.getByRole('button', { name: 'Opus 4.5 · Medium' })).toBeVisible()
 
   // Permission mode: shield icon beside Send, Full auto requires confirmation.

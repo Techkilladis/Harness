@@ -56,6 +56,7 @@ export function createCodexAdapter({ spawn }: CodexAdapterDeps): AgentAdapter {
   let effort: string | undefined
   let permissionMode: PermissionMode = 'ask'
   let modeDirty = false
+  let cachedModels: ModelOption[] = []
   let nextId = 1
   const responses = new Map<RequestId, { resolve(result: unknown): void; reject(error: Error): void }>()
   let turnOpen = false
@@ -283,8 +284,9 @@ export function createCodexAdapter({ spawn }: CodexAdapterDeps): AgentAdapter {
   }
 
   async function listCodexModels(): Promise<ModelOption[]> {
-    return withTempConnection(cwd, async (ask) => {
-      const result = (await ask('model/list', {})) as {
+    if (cachedModels.length > 0) return cachedModels
+    const parse = (raw: unknown): ModelOption[] => {
+      const result = raw as {
         data?: {
           id?: string
           model?: string
@@ -301,7 +303,13 @@ export function createCodexAdapter({ spawn }: CodexAdapterDeps): AgentAdapter {
         ...(m.defaultReasoningEffort ? { defaultEffort: m.defaultReasoningEffort } : {}),
         ...(m.isDefault ? { isDefault: true } : {}),
       }))
-    })
+    }
+    if (ready) await ready.catch(() => {})
+    const models = connection
+      ? parse(await request(connection, 'model/list', {}))
+      : await withTempConnection(cwd, async (ask) => parse(await ask('model/list', {})))
+    cachedModels = models
+    return models
   }
 
   return {

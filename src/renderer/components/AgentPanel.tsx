@@ -43,6 +43,7 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
   const [draft, setDraft] = useState('')
   const [pickerOpen, setPickerOpen] = useState(false)
   const [modelMenuOpen, setModelMenuOpen] = useState(false)
+  const [hoveredModelId, setHoveredModelId] = useState<string | null>(null)
   const [modeMenuOpen, setModeMenuOpen] = useState(false)
   const [confirmFullAuto, setConfirmFullAuto] = useState(false)
   const [editingId, setEditingId] = useState<string | null>(null)
@@ -285,39 +286,70 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
                 className="composer-menu"
                 role="menu"
                 aria-label="Model and effort"
-                onKeyDown={(e) => e.key === 'Escape' && setModelMenuOpen(false)}
+                onMouseLeave={() => setHoveredModelId(null)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    setModelMenuOpen(false)
+                    setHoveredModelId(null)
+                  }
+                }}
               >
                 {modelsLoading && panel.models.length === 0 && <div className="session-status">Loading models…</div>}
                 {!modelsLoading && panel.models.length === 0 && (
                   <div className="session-status">Using Agent default model.</div>
                 )}
-                {panel.models.map((m) => (
-                  <button
-                    key={m.id}
-                    type="button"
-                    role="menuitemradio"
-                    aria-checked={selectedModel?.id === m.id}
-                    className={`composer-menu-item${selectedModel?.id === m.id ? ' current' : ''}`}
-                    onClick={() => setModel(panel.id, m.id)}
-                  >
-                    {m.label}
-                  </button>
-                ))}
-                {selectedModel && selectedModel.efforts.length > 0 && (
-                  <div className="effort-row" role="group" aria-label="Effort">
-                    {selectedModel.efforts.map((level) => (
+                {panel.models.map((m) => {
+                  const isCurrent = selectedModel?.id === m.id
+                  const showEfforts = hoveredModelId === m.id && m.efforts.length > 0
+                  const currentModelEffort = isCurrent ? activeEffort : (m.defaultEffort ?? m.efforts[0])
+                  return (
+                    <div
+                      key={m.id}
+                      className="model-menu-row"
+                      onMouseEnter={() => setHoveredModelId(m.id)}
+                      onFocus={() => setHoveredModelId(m.id)}
+                    >
                       <button
-                        key={level}
                         type="button"
-                        aria-pressed={activeEffort === level}
-                        className={`effort-pill${activeEffort === level ? ' current' : ''}`}
-                        onClick={() => setEffort(panel.id, level)}
+                        role="menuitemradio"
+                        aria-checked={isCurrent}
+                        className={`composer-menu-item model-row-button${isCurrent ? ' current' : ''}`}
+                        onClick={() => {
+                          setModel(panel.id, m.id)
+                          if (m.efforts.length === 0) setModelMenuOpen(false)
+                        }}
                       >
-                        {capitalize(level)}
+                        <span className="model-row-label">{m.label}</span>
+                        {m.efforts.length > 0 && (
+                          <span className="model-row-chevron" aria-hidden="true">
+                            ›
+                          </span>
+                        )}
                       </button>
-                    ))}
-                  </div>
-                )}
+                      {showEfforts && (
+                        <div className="effort-submenu" role="menu" aria-label={`${m.label} effort`}>
+                          {m.efforts.map((level) => (
+                            <button
+                              key={level}
+                              type="button"
+                              role="menuitemradio"
+                              aria-checked={currentModelEffort === level}
+                              className={`composer-menu-item${currentModelEffort === level ? ' current' : ''}`}
+                              onClick={() => {
+                                setModel(panel.id, m.id)
+                                setEffort(panel.id, level)
+                                setModelMenuOpen(false)
+                                setHoveredModelId(null)
+                              }}
+                            >
+                              {capitalize(level)}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )
+                })}
               </div>
             )}
           </div>
