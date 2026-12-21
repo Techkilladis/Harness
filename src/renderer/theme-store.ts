@@ -21,14 +21,14 @@ function readStored(): ThemePreference {
 
 /** The theme on `<html data-theme>`, so the tokens in styles.css switch with it. */
 export const useTheme = create<ThemeState>((set, get) => {
-  const apply = (preference: ThemePreference) => {
+  const resolveAndApply = (preference: ThemePreference): Theme => {
     const theme = resolveTheme(preference, systemQuery().matches)
     document.documentElement.dataset.theme = theme
-    set({ preference, theme })
+    return theme
   }
+  const apply = (preference: ThemePreference) => set({ preference, theme: resolveAndApply(preference) })
   const preference = readStored()
-  const theme = resolveTheme(preference, systemQuery().matches)
-  document.documentElement.dataset.theme = theme
+  const theme = resolveAndApply(preference)
   systemQuery().addEventListener('change', () => apply(get().preference))
   return {
     preference,

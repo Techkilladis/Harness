@@ -32,29 +32,9 @@
   --del: #cf222e;
   --add-tint: rgb(26 127 55 / 0.1);
   --del-tint: rgb(207 34 46 / 0.1);
-  --shadow-float: 0 12px 40px rgb(0 0 0 / 0.12), 0 0 0 1px #e5e5e5;
+  --shadow-float: 0 12px 40px rgb(0 0 0 / 0.12), 0 0 0 1px var(--border);
   --shadow-menu: 0 8px 24px rgb(0 0 0 / 0.1), 0 0 0 1px var(--border);
   color-scheme: light;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme='light']) {
-    --bg: #000;
-    --surface: #0a0a0a;
-    --surface-2: #161616;
-    --border: #1f1f1f;
-    --hover: #1a1a1a;
-    --fg: #ededed;
-    --fg-2: #a1a1a1;
-    --fg-3: #666;
-    --add: #3fb950;
-    --del: #f85149;
-    --add-tint: rgb(63 185 80 / 0.13);
-    --del-tint: rgb(248 81 73 / 0.13);
-    --shadow-float: 0 12px 40px rgb(0 0 0 / 0.7), 0 0 0 1px #222;
-    --shadow-menu: 0 8px 24px rgb(0 0 0 / 0.6), 0 0 0 1px #222;
-    color-scheme: dark;
-  }
 }
 
 :root[data-theme='dark'] {
@@ -70,8 +50,8 @@
   --del: #f85149;
   --add-tint: rgb(63 185 80 / 0.13);
   --del-tint: rgb(248 81 73 / 0.13);
-  --shadow-float: 0 12px 40px rgb(0 0 0 / 0.7), 0 0 0 1px #222;
-  --shadow-menu: 0 8px 24px rgb(0 0 0 / 0.6), 0 0 0 1px #222;
+  --shadow-float: 0 12px 40px rgb(0 0 0 / 0.7), 0 0 0 1px var(--border);
+  --shadow-menu: 0 8px 24px rgb(0 0 0 / 0.6), 0 0 0 1px var(--border);
   color-scheme: dark;
 }
 
@@ -162,7 +142,8 @@ svg.lucide {
 }
 
 /* Quiet controls sit at fg-3 until hovered. */
-.icon-button {
+.icon-button,
+.composer-icon {
   display: inline-grid;
   place-items: center;
   flex: none;
@@ -178,8 +159,14 @@ svg.lucide {
     color var(--duration) var(--spring);
 }
 
+.composer-icon {
+  border-radius: var(--radius-pill);
+}
+
 .icon-button:hover,
-.icon-button[aria-expanded='true'] {
+.icon-button[aria-expanded='true'],
+.composer-icon:hover,
+.composer-icon[aria-expanded='true'] {
   background: var(--hover);
   color: var(--fg);
 }
@@ -228,18 +215,13 @@ svg.lucide {
   color: var(--fg);
 }
 
-.round-button.stop svg.lucide {
-  width: 12px;
-  height: 12px;
-  fill: currentColor;
-}
-
 /* Popover menus. */
 .popover-anchor {
   position: relative;
 }
 
-.menu {
+.menu,
+.composer-menu {
   position: absolute;
   top: calc(100% + 4px);
   left: 0;
@@ -253,6 +235,13 @@ svg.lucide {
   flex-direction: column;
   gap: 2px;
   animation: pop var(--duration) var(--spring) both;
+}
+
+.composer-menu {
+  top: auto;
+  bottom: calc(100% + 8px);
+  z-index: 15;
+  min-width: 220px;
 }
 
 .menu-right {
@@ -270,7 +259,7 @@ svg.lucide {
   border-radius: var(--radius-control);
   background: transparent;
   text-align: left;
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 400;
 }
 
@@ -419,7 +408,7 @@ svg.lucide {
   right: 8px;
   bottom: 8px;
   top: 50%;
-  border-radius: 12px;
+  border-radius: var(--radius-track);
   border: 2px dashed var(--fg-3);
   background: color-mix(in srgb, var(--fg) 4%, transparent);
   pointer-events: none;
@@ -547,7 +536,7 @@ svg.lucide {
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  padding: 12px 20px;
+  padding: 20px;
 }
 
 .tab-track {
@@ -658,7 +647,7 @@ svg.lucide {
 
 .message.assistant code {
   padding: 1px 5px;
-  border-radius: 6px;
+  border-radius: var(--radius-ref);
   background: var(--surface-2);
   font-family: var(--font-mono);
   font-size: 12.5px;
@@ -667,7 +656,7 @@ svg.lucide {
 .message.assistant pre {
   overflow-x: auto;
   padding: 12px 14px;
-  border-radius: 12px;
+  border-radius: var(--radius-track);
   background: var(--bg);
 }
 
@@ -789,7 +778,7 @@ svg.lucide {
   height: 26px;
   padding: 0;
   border: 0;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: transparent;
   color: var(--fg-2);
   cursor: pointer;
@@ -842,7 +831,7 @@ svg.lucide {
   width: 100%;
   padding: 8px 10px;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--radius-control);
   background: transparent;
   color: var(--fg);
   text-align: left;
@@ -956,8 +945,6 @@ details[open] > summary > .disclosure {
 
 .tool-call > summary > svg.lucide {
   color: var(--fg-3);
-  width: 14px;
-  height: 14px;
 }
 
 .tool-name {
@@ -1009,8 +996,6 @@ details[open] > summary > .disclosure {
 
 .subagent > summary > svg.lucide:first-child {
   color: var(--fg-3);
-  width: 14px;
-  height: 14px;
 }
 
 .subagent-tag {
@@ -1071,7 +1056,7 @@ details[open] > summary > .disclosure {
 .permission-argument {
   margin: 0 0 14px;
   padding: 8px 12px;
-  border-radius: 10px;
+  border-radius: var(--radius-control-l);
   background: rgb(128 128 128 / 0.18);
   font-family: var(--font-mono);
   font-size: 12.5px;
@@ -1137,7 +1122,7 @@ details[open] > summary > .disclosure {
   flex-direction: column;
   align-items: flex-start;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius-control);
   padding: 8px 12px;
   background: var(--surface);
   cursor: pointer;
@@ -1190,8 +1175,6 @@ details[open] > summary > .disclosure {
 }
 
 .session-trigger > svg.lucide {
-  width: 14px;
-  height: 14px;
   color: var(--fg-3);
 }
 
@@ -1205,7 +1188,7 @@ details[open] > summary > .disclosure {
 
 .session-new {
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: var(--radius-ref);
   padding: 6px 10px;
   background: var(--surface);
   text-align: left;
@@ -1246,7 +1229,7 @@ details[open] > summary > .disclosure {
   flex: 1;
   min-width: 0;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--radius-ref);
   padding: 6px 8px;
   background: transparent;
   text-align: left;
@@ -1285,7 +1268,7 @@ details[open] > summary > .disclosure {
   flex: 1;
   min-width: 0;
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: var(--radius-ref);
   padding: 4px 8px;
   background: var(--surface);
 }
@@ -1299,7 +1282,7 @@ details[open] > summary > .disclosure {
   align-items: center;
   gap: 10px;
   padding: 6px 8px 6px 14px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--surface-2);
   font-size: 13px;
 }
@@ -1332,8 +1315,6 @@ details[open] > summary > .disclosure {
 
 .diff-block > summary > svg.lucide {
   color: var(--fg-3);
-  width: 14px;
-  height: 14px;
 }
 
 .diff-block:not([open]) {
@@ -1364,8 +1345,6 @@ details[open] > summary > .disclosure {
 
 .diff-file > summary > svg.lucide:first-child {
   color: var(--fg-3);
-  width: 14px;
-  height: 14px;
 }
 
 .diff-file > summary .diff-path {
@@ -1457,28 +1436,6 @@ details[open] > summary > .disclosure {
   gap: 4px;
 }
 
-.composer-icon {
-  display: inline-grid;
-  place-items: center;
-  flex: none;
-  width: 30px;
-  height: 30px;
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius-pill);
-  background: transparent;
-  color: var(--fg-3);
-  transition:
-    background var(--duration) var(--spring),
-    color var(--duration) var(--spring);
-}
-
-.composer-icon:hover,
-.composer-icon[aria-expanded='true'] {
-  background: var(--hover);
-  color: var(--fg);
-}
-
 .composer-popover-anchor {
   position: relative;
   display: flex;
@@ -1507,22 +1464,6 @@ details[open] > summary > .disclosure {
   color: var(--del);
 }
 
-.composer-menu {
-  position: absolute;
-  bottom: calc(100% + 8px);
-  left: 0;
-  z-index: 15;
-  min-width: 220px;
-  padding: 4px;
-  border-radius: var(--radius-track);
-  background: var(--bg);
-  box-shadow: var(--shadow-menu);
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  animation: pop var(--duration) var(--spring) both;
-}
-
 .composer-menu-right {
   left: auto;
   right: 0;
@@ -1535,7 +1476,7 @@ details[open] > summary > .disclosure {
   width: 100%;
   padding: 7px 10px;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--radius-control);
   background: transparent;
   text-align: left;
   font-size: 13px;
@@ -1681,7 +1622,7 @@ details[open] > summary > .disclosure {
 .tray-card.needs-approval {
   background: var(--fg);
   color: var(--bg);
-  box-shadow: 0 8px 24px rgb(0 0 0 / 0.24);
+  box-shadow: var(--shadow-float);
   animation: attention 2.2s ease-in-out infinite;
 }
 
@@ -1735,8 +1676,7 @@ details[open] > summary > .disclosure {
 }
 
 .tray-card-status > svg.lucide {
-  width: 13px;
-  height: 13px;
+  color: var(--fg-2);
 }
 
 .tray-card.needs-approval .tray-card-status {
@@ -1746,7 +1686,7 @@ details[open] > summary > .disclosure {
 
 .tray-card-detail {
   padding: 4px 8px;
-  border-radius: 8px;
+  border-radius: var(--radius-control);
   background: rgb(128 128 128 / 0.18);
   font-family: var(--font-mono);
   font-size: 11.5px;
@@ -1791,7 +1731,7 @@ details[open] > summary > .disclosure {
   width: 100%;
   padding: 6px 10px;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--radius-control);
   background: transparent;
   text-align: left;
   font-size: 13px;
@@ -1818,7 +1758,7 @@ details[open] > summary > .disclosure {
 
 .suggestion-badge {
   padding: 1px 6px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--surface-2);
   color: var(--fg-2);
   font-size: 11px;
@@ -1837,7 +1777,7 @@ details[open] > summary > .disclosure {
   gap: 8px;
   padding: 8px 10px;
   margin-bottom: 6px;
-  border-radius: 10px;
+  border-radius: var(--radius-control-l);
   background: var(--surface-2);
   font-size: 12.5px;
 }
@@ -1878,7 +1818,7 @@ details[open] > summary > .disclosure {
   align-items: center;
   gap: 8px;
   padding: 6px 10px;
-  border-radius: 10px;
+  border-radius: var(--radius-control-l);
   background: var(--surface-2);
   font-size: 12.5px;
 }
@@ -1918,7 +1858,7 @@ details[open] > summary > .disclosure {
 
 /* Image attachments (P1.14): chips in the composer, thumbnails in sent prompts. */
 .composer[data-dragging='true'] {
-  box-shadow: 0 0 0 2px var(--fg-3), 0 4px 24px rgb(0 0 0 / 0.12);
+  box-shadow: 0 0 0 2px var(--fg-3), var(--shadow-float);
 }
 
 .attachment-chips {
@@ -1936,7 +1876,7 @@ details[open] > summary > .disclosure {
   gap: 6px;
   max-width: 200px;
   padding: 4px;
-  border-radius: 10px;
+  border-radius: var(--radius-control-l);
   background: var(--surface-2);
 }
 
@@ -1944,7 +1884,7 @@ details[open] > summary > .disclosure {
   width: 28px;
   height: 28px;
   flex: none;
-  border-radius: 6px;
+  border-radius: var(--radius-ref);
   object-fit: cover;
 }
 
@@ -1980,7 +1920,7 @@ details[open] > summary > .disclosure {
 .message-images img {
   max-width: 160px;
   max-height: 120px;
-  border-radius: 8px;
+  border-radius: var(--radius-control);
   object-fit: cover;
 }
 
@@ -2021,7 +1961,7 @@ details[open] > summary > .disclosure {
   display: grid;
   gap: 10px;
   padding: 16px;
-  border-radius: 12px;
+  border-radius: var(--radius-track);
   background: var(--surface);
 }
 
@@ -2090,7 +2030,7 @@ details[open] > summary > .disclosure {
   min-width: 0;
   padding: 4px 10px;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--radius-control);
   background: var(--surface-2);
   font-family: var(--font-mono);
   font-size: 12px;
@@ -2098,7 +2038,7 @@ details[open] > summary > .disclosure {
 
 .setup-tag {
   padding: 0 8px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--surface-2);
   color: var(--fg-2);
   font-size: 12px;
@@ -2119,7 +2059,7 @@ details[open] > summary > .disclosure {
 .reconnect code {
   display: block;
   padding: 8px 10px;
-  border-radius: 8px;
+  border-radius: var(--radius-control);
   background: var(--surface-2);
   font-family: var(--font-mono);
   font-size: 12px;
@@ -2141,7 +2081,7 @@ details[open] > summary > .disclosure {
   max-height: 160px;
   overflow: auto;
   padding: 8px 10px;
-  border-radius: 8px;
+  border-radius: var(--radius-control);
   background: var(--surface-2);
   color: var(--fg-2);
   font: 12px/18px var(--font-mono);
@@ -2184,9 +2124,9 @@ details[open] > summary > .disclosure {
   overflow: auto;
   box-sizing: border-box;
   padding: 20px;
-  border-radius: 16px;
+  border-radius: var(--radius-card);
   background: var(--bg);
-  box-shadow: 0 12px 40px rgb(0 0 0 / 0.2);
+  box-shadow: var(--shadow-float);
 }
 
 .settings-header {
@@ -2230,7 +2170,7 @@ details[open] > summary > .disclosure {
 .panel-badge {
   flex: none;
   padding: 1px 8px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--surface-2);
   color: var(--fg-2);
   font-size: 11px;
@@ -2248,7 +2188,7 @@ details[open] > summary > .disclosure {
 .message.usage {
   align-self: center;
   padding: 6px 14px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--surface-2);
   color: var(--fg-2);
   font-size: 12.5px;
