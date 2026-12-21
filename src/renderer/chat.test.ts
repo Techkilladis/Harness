@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { applyAgentEvent, applyLoggedEvent, newPanel, type PanelState } from './chat'
+import { applyAgentEvent, applyLoggedEvent, newPanel, subagentStatusLine, type PanelState } from './chat'
 
 function streamingPanel(): PanelState {
   let panel = newPanel('panel-1', 'claude')
@@ -50,5 +50,72 @@ describe('a failed turn', () => {
 
     const recovered = applyAgentEvent(applyAgentEvent(failed, { type: 'turn-started' }), { type: 'turn-ended', outcome: 'success' })
     expect(recovered.queueHeld).toBe(false)
+  })
+})
+
+describe('a Subagent', () => {
+  function spawned(): PanelState {
+    let panel = applyAgentEvent(newPanel('panel-1', 'claude'), { type: 'turn-started' })
+    panel = applyAgentEvent(panel, { type: 'tool-call-started', toolCallId: 'agent-1', toolName: 'Agent', kind: 'other', detail: 'Write note', input: {} })
+    panel = applyAgentEvent(panel, { type: 'subagent-started', subagentId: 'sub-1', toolCallId: 'agent-1', name: 'Write note' })
+    return applyAgentEvent(panel, {
+      type: 'tool-call-started',
+      toolCallId: 'write-1',
+      subagentId: 'sub-1',
+      toolName: 'Write',
+      kind: 'edit',
+      detail: 'note.txt',
+      input: {},
+    })
+  }
+  const parentCall = (panel: PanelState) => {
+    const group = panel.items.find((item) => item.kind === 'tools')
+    return group?.kind === 'tools' ? group.calls.find((call) => call.id === 'agent-1') : undefined
+  }
+
+  it('nests inside the tool call that spawned it, with its own tool calls inside it', () => {
+    const panel = spawned()
+    expect(panel.items).toHaveLength(1)
+    const subagent = parentCall(panel)?.subagent
+    expect(subagent).toMatchObject({ id: 'sub-1', name: 'Write note', status: 'running' })
+    expect(subagent?.items).toEqual([
+      { kind: 'tools', id: 'tools-write-1', calls: [{ id: 'write-1', toolName: 'Write', kind: 'edit', detail: 'note.txt', status: 'running' }] },
+    ])
+  })
+
+  it("names the Subagent on its permission request, and the status line says it's waiting", () => {
+    const panel = applyAgentEvent(spawned(), {
+      type: 'permission-requested',
+      requestId: 'write-1',
+      toolCallId: 'write-1',
+      subagentId: 'sub-1',
+      toolName: 'Write',
+      detail: 'note.txt',
+      input: {},
+    })
+    expect(panel.permissions).toEqual([{ requestId: 'write-1', toolName: 'Write', detail: 'note.txt', subagentId: 'sub-1', subagentName: 'Write note' }])
+    expect(subagentStatusLine(parentCall(panel)!.subagent!, panel)).toBe('Waiting for approval')
+  })
+
+  it('shows its latest activity live, then Done', () => {
+    let panel = spawned()
+    expect(subagentStatusLine(parentCall(panel)!.subagent!, panel)).toBe('Write note.txt')
+
+    panel = applyAgentEvent(panel, { type: 'tool-call-completed', toolCallId: 'write-1', output: 'ok', isError: false })
+    panel = applyAgentEvent(panel, { type: 'message-completed', messageId: 'm-sub', text: 'Created note.txt.\nAll good.', subagentId: 'sub-1' })
+    const subagent = parentCall(panel)!.subagent!
+    expect(subagent.items[0]).toMatchObject({ kind: 'tools', calls: [{ id: 'write-1', status: 'done', output: 'ok' }] })
+    expect(subagentStatusLine(subagent, panel)).toBe('Created note.txt.')
+
+    panel = applyAgentEvent(panel, { type: 'subagent-ended', subagentId: 'sub-1', outcome: 'success' })
+    expect(subagentStatusLine(parentCall(panel)!.subagent!, panel)).toBe('Done')
+  })
+
+  it('shows as stopped if the turn ends before it does', () => {
+    const panel = applyAgentEvent(spawned(), { type: 'turn-ended', outcome: 'interrupted' })
+    expect(subagentStatusLine(parentCall(panel)!.subagent!, panel)).toBe('Stopped')
+
+    const nextTurn = applyAgentEvent(panel, { type: 'turn-started' })
+    expect(subagentStatusLine(parentCall(nextTurn)!.subagent!, nextTurn), 'and stays stopped in later turns').toBe('Stopped')
   })
 })

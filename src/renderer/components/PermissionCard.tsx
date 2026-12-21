@@ -11,8 +11,8 @@ interface Props {
 export function PermissionCard({ agentName, request, onAnswer }: Props) {
   return (
     <section className="permission-card" aria-label="Permission request">
-      <p className="permission-label">Needs approval</p>
-      <p className="permission-question">{request.title ?? `${agentName} wants to use ${request.toolName}`}</p>
+      <p className="permission-label">{request.subagentName ? `Needs approval · Subagent ${request.subagentName}` : 'Needs approval'}</p>
+      <p className="permission-question">{request.title ?? `${request.subagentName ?? agentName} wants to use ${request.toolName}`}</p>
       {request.detail && <pre className="permission-argument">{request.detail}</pre>}
       <div className="permission-actions">
         <button className="pill approve" onClick={() => onAnswer('approve')}>

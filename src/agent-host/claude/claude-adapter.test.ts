@@ -11,6 +11,7 @@ const writeDenied = loadTranscript('test/fixtures/claude/write-denied.jsonl')
 const writeTwice = loadTranscript('test/fixtures/claude/write-twice-approved-for-session.jsonl')
 const interrupted = loadTranscript('test/fixtures/claude/interrupted.jsonl')
 const image = loadTranscript('test/fixtures/claude/image.jsonl')
+const subagent = loadTranscript('test/fixtures/claude/subagent.jsonl')
 
 function adapterFor(transcript: TranscriptLine[] = twoTurnText): AgentAdapter {
   return createClaudeAdapter({ query: replayTranscript(transcript), claudePath: 'claude.exe' })
@@ -28,6 +29,7 @@ adapterContract('Claude', {
   approvedForSession: () => adapterFor(writeTwice),
   interrupted: { adapter: () => adapterFor(interrupted), nextReply: 'ok' },
   image: () => adapterFor(image),
+  subagent: { adapter: () => adapterFor(subagent), name: 'Write note' },
   listedSessions: {
     adapter: () =>
       createClaudeAdapter({

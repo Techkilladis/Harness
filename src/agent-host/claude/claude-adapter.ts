@@ -110,6 +110,10 @@ export function createClaudeAdapter({ query, claudePath, listSessions }: ClaudeA
   const waiting = new Map<string, (outcome: PermissionOutcome) => void>()
   /** What the user approved for the rest of this Session (see sessionApprovalKey). */
   const approvedForSession = new Set<string>()
+  /** Running Subagents: the Agent tool call that spawned each one → its task id (the Subagent's id). */
+  const subagents = new Map<string, string>()
+  /** Tool calls a Subagent made → that Subagent's id, so its permission requests can name it. */
+  const subagentTools = new Map<string, string>()
 
   function endTurn(event: Extract<AgentEvent, { type: 'turn-ended' }>): void {
     if (!turnOpen) return
@@ -125,6 +129,7 @@ export function createClaudeAdapter({ query, claudePath, listSessions }: ClaudeA
     if (approvedForSession.has(approvalKey)) return { behavior: 'allow', updatedInput: input }
 
     const requestId = toolUseID
+    const subagentId = subagentTools.get(toolUseID)
     events.push({
       type: 'permission-requested',
       requestId,
@@ -133,6 +138,7 @@ export function createClaudeAdapter({ query, claudePath, listSessions }: ClaudeA
       detail: describeClaudeTool(toolName, input, cwd).detail,
       input,
       ...(title ? { title } : {}),
+      ...(subagentId ? { subagentId } : {}),
     })
     const decision = await new Promise<PermissionOutcome>((resolve) => {
       const settle = (answer: PermissionOutcome) => {
@@ -160,11 +166,24 @@ export function createClaudeAdapter({ query, claudePath, listSessions }: ClaudeA
   }
 
   function translate(message: SDKMessage): void {
-    // Subagent traffic (parent_tool_use_id set) belongs to P1.15.
-    if ('parent_tool_use_id' in message && message.parent_tool_use_id !== null) return
+    // A Subagent's traffic names the Agent tool call that spawned it; one Harness didn't see start is skipped.
+    let subagentId: string | undefined
+    if ('parent_tool_use_id' in message && message.parent_tool_use_id !== null) {
+      subagentId = subagents.get(message.parent_tool_use_id)
+      if (!subagentId || message.type === 'stream_event') return
+    }
+    const tagged = subagentId ? { subagentId } : {}
 
     switch (message.type) {
       case 'system':
+        if (message.subtype === 'task_started' && message.task_type === 'local_agent' && message.tool_use_id) {
+          subagents.set(message.tool_use_id, message.task_id)
+          events.push({ type: 'subagent-started', subagentId: message.task_id, toolCallId: message.tool_use_id, name: message.description })
+        }
+        if (message.subtype === 'task_notification' && message.tool_use_id && subagents.get(message.tool_use_id) === message.task_id) {
+          subagents.delete(message.tool_use_id)
+          events.push({ type: 'subagent-ended', subagentId: message.task_id, outcome: message.status === 'completed' ? 'success' : 'error' })
+        }
         if (message.subtype === 'init') {
           if (message.session_id !== sessionId) {
             sessionId = message.session_id
@@ -197,13 +216,15 @@ export function createClaudeAdapter({ query, claudePath, listSessions }: ClaudeA
         }
         const content = message.message.content
         const text = content.flatMap((block) => (block.type === 'text' ? [block.text] : [])).join('')
-        if (text !== '') events.push({ type: 'message-completed', messageId: message.message.id, text })
+        if (text !== '') events.push({ type: 'message-completed', messageId: message.message.id, text, ...tagged })
         for (const block of content) {
           if (block.type !== 'tool_use') continue
           const input = (block.input ?? {}) as Record<string, unknown>
+          if (subagentId) subagentTools.set(block.id, subagentId)
           events.push({
             type: 'tool-call-started',
             toolCallId: block.id,
+            ...tagged,
             toolName: block.name,
             ...describeClaudeTool(block.name, input, cwd),
             input,

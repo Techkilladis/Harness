@@ -46,6 +46,8 @@ export type ThreadItem =
     }
   | { type: 'dynamicToolCall'; id: string; tool: string; status: Status; arguments: unknown; success: boolean | null }
   | { type: 'webSearch'; id: string; query: string }
+  /** A Subagent starting or finishing; it runs on its own thread, `agentThreadId`, named by `agentPath`'s last part. */
+  | { type: 'subAgentActivity'; id: string; kind: 'started' | 'interacted' | 'interrupted' | 'completed'; agentThreadId: string; agentPath: string }
 
 export interface TurnError {
   message: string
@@ -58,6 +60,9 @@ export interface Turn {
   status: 'completed' | 'interrupted' | 'failed' | 'inProgress'
   error: TurnError | null
 }
+
+/** A Subagent's name: the last part of its path ("/root/create_note" → "create_note"). */
+export const subagentName = (agentPath: string) => agentPath.split('/').filter(Boolean).at(-1) ?? agentPath
 
 export interface CommandApprovalParams {
   threadId: string

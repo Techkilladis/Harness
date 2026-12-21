@@ -711,6 +711,53 @@ input {
   white-space: pre-wrap;
 }
 
+/* Subagent: a nested block on the parent's rail, collapsed to its name and a live status line. */
+.subagent > summary {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  min-width: 0;
+  cursor: pointer;
+  list-style: none;
+}
+
+.subagent > summary::-webkit-details-marker {
+  display: none;
+}
+
+.subagent > summary::after {
+  content: '⌄';
+  color: var(--fg-3);
+}
+
+.subagent[open] > summary::after {
+  content: '⌃';
+}
+
+.subagent-name {
+  flex: none;
+  font-weight: 600;
+}
+
+.subagent-status {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--fg-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.subagent[data-status='failed'] .subagent-status {
+  color: var(--del);
+}
+
+.subagent-message,
+.subagent-empty {
+  margin: 0;
+  color: var(--fg-2);
+  white-space: pre-wrap;
+}
+
 /* Permission card: inverted, with a soft pulsing ring while it waits. */
 .permission-card {
   padding: 16px 18px;

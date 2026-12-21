@@ -31,6 +31,11 @@ export interface ContractRecordings {
    * --image flag). Replay throws unless the adapter sends exactly one image, as the recording did.
    */
   image(): AgentAdapter
+  /**
+   * The Agent spawns one Subagent (named `name`) to create a file; the Subagent asks for one permission, approved,
+   * and then the Agent replies.
+   */
+  subagent: { adapter(): AgentAdapter; name: string }
   /** Adapter wired to recorded session list entries, out of order, to verify newest-first sorting and auto names. */
   listedSessions: { adapter(): AgentAdapter; expected: SessionSummary[] }
   /** Adapter wired to recorded model entries (and their effort levels). */
@@ -189,6 +194,37 @@ export function adapterContract(agent: string, recordings: ContractRecordings): 
       const reply = events.flatMap((e) => (e.type === 'message-completed' ? [e.text] : [])).join('\n')
       expect(reply).toMatch(/red/i)
       expect(reply).toMatch(/square/i)
+      expect(events.at(-1)).toEqual({ type: 'turn-ended', outcome: 'success' })
+      adapter.close()
+    })
+
+    it('nests a Subagent in its parent tool call, tags what it does, and names it on its permission request', async () => {
+      const adapter = recordings.subagent.adapter()
+      await adapter.startSession({ cwd })
+      await adapter.startTurn('spawn a subagent to write note.txt')
+      const events = await untilTurnEnds(adapter, 'approve')
+
+      const starts = events.filter((e) => e.type === 'subagent-started')
+      expect(starts).toHaveLength(1)
+      const started = starts[0]!
+      expect(started.name).toBe(recordings.subagent.name)
+      const parent = events.findIndex((e) => e.type === 'tool-call-started' && e.toolCallId === started.toolCallId)
+      expect(parent, 'the parent tool call starts before its Subagent').toBeGreaterThan(-1)
+      expect(events[parent]).not.toHaveProperty('subagentId')
+      expect(parent).toBeLessThan(events.indexOf(started))
+
+      const own = events.filter((e) => 'subagentId' in e && e.subagentId === started.subagentId)
+      expect(own.some((e) => e.type === 'tool-call-started'), "the Subagent's tool calls carry its id").toBe(true)
+      const requests = events.filter((e) => e.type === 'permission-requested')
+      expect(requests).toHaveLength(1)
+      expect(requests[0]).toMatchObject({ subagentId: started.subagentId })
+
+      const ended = events.findIndex((e) => e.type === 'subagent-ended' && e.subagentId === started.subagentId)
+      expect(ended, 'the Subagent ends before the turn does').toBeGreaterThan(events.indexOf(requests[0]!))
+      expect(events[ended]).toMatchObject({ outcome: 'success' })
+      const reply = events.filter((e) => e.type === 'message-completed' && !('subagentId' in e && e.subagentId))
+      expect(reply.length, 'the Agent itself replies').toBeGreaterThan(0)
+      expect(events.filter((e) => e.type === 'turn-ended')).toEqual([{ type: 'turn-ended', outcome: 'success' }])
       expect(events.at(-1)).toEqual({ type: 'turn-ended', outcome: 'success' })
       adapter.close()
     })

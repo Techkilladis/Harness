@@ -76,7 +76,7 @@ createInterface({ input: codex.stdout }).on('line', (line) => {
   } else if (message.method === 'item/agentMessage/delta' && !interruptDone && turnId) {
     interruptDone = true
     void request('turn/interrupt', { threadId, turnId })
-  } else if (message.method === 'turn/completed') {
+  } else if (message.method === 'turn/completed' && message.params.threadId === threadId) {
     turnDone?.()
   }
 })

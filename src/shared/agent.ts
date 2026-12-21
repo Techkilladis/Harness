@@ -2,7 +2,7 @@
 // protocol into AgentEvents. One adapter instance drives one Session.
 // So far: streaming text (P1.1), tool calls and permissions (P1.2), for Claude Code, Codex (P1.3) and
 // Antigravity (P1.4), whose capabilities come from its ACP handshake, Sessions (P1.7), and models,
-// effort and permission modes (P1.9), native interrupt (P1.13), and image attachments (P1.14).
+// effort and permission modes (P1.9), native interrupt (P1.13), image attachments (P1.14), and Subagents (P1.15).
 
 export type AgentId = 'claude' | 'codex' | 'antigravity'
 
@@ -62,13 +62,21 @@ export type AgentEvent =
   /** The CLI reported its Session id (Claude: system/init; Codex: the thread id). */
   | { type: 'session-started'; sessionId: string }
   | { type: 'turn-started' }
-  /** A streamed chunk of an assistant message. */
+  /** A streamed chunk of an assistant message. Subagents' messages arrive only completed. */
   | { type: 'message-delta'; messageId: string; text: string }
   /** The full text of an assistant message, once it is complete. */
-  | { type: 'message-completed'; messageId: string; text: string }
+  | { type: 'message-completed'; messageId: string; text: string; subagentId?: string }
+  /**
+   * The Agent spawned a Subagent from its tool call `toolCallId`. The Subagent's own messages, tool calls and
+   * permission requests carry its `subagentId`.
+   */
+  | { type: 'subagent-started'; subagentId: string; toolCallId: string; name: string }
+  | { type: 'subagent-ended'; subagentId: string; outcome: 'success' | 'error' }
   | {
       type: 'tool-call-started'
       toolCallId: string
+      /** Set when a Subagent made the call. */
+      subagentId?: string
       toolName: string
       kind: ToolKind
       /** The one argument worth showing: a project-relative path, a command, a pattern or a URL. */
@@ -89,6 +97,8 @@ export type AgentEvent =
       input: Record<string, unknown>
       /** The CLI's own wording for the prompt, when it gives one ("Claude wants to read foo.txt"). */
       title?: string
+      /** Set when a Subagent asks. */
+      subagentId?: string
     }
   | { type: 'permission-resolved'; requestId: string; decision: PermissionOutcome }
   /** "interrupted": the user stopped the turn (`interruptTurn`), and the Agent stopped natively. */

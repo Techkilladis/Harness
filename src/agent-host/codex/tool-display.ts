@@ -1,6 +1,6 @@
 import type { ToolKind } from '../../shared/agent'
 import { relativeToProject } from '../project-path'
-import type { CommandAction, ThreadItem } from './protocol'
+import { subagentName, type CommandAction, type ThreadItem } from './protocol'
 
 export interface CodexTool {
   toolName: string
@@ -35,6 +35,10 @@ export function describeCodexItem(item: ThreadItem, cwd: string): CodexTool | nu
       return { toolName: item.tool, kind: 'other', detail: '', input: asInput(item.arguments) }
     case 'webSearch':
       return { toolName: 'WebSearch', kind: 'other', detail: item.query, input: { query: item.query } }
+    case 'subAgentActivity':
+      // Spawning is the tool call a Subagent nests in; its other activity isn't a call of its own.
+      if (item.kind !== 'started') return null
+      return { toolName: 'Subagent', kind: 'other', detail: subagentName(item.agentPath), input: { agentPath: item.agentPath } }
     default:
       return null
   }

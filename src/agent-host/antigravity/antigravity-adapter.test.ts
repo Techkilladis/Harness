@@ -16,6 +16,7 @@ const writeDenied = recording('write-denied')
 const sameCommandTwice = recording('same-command-approved-for-session')
 const interrupted = recording('interrupted')
 const image = recording('image')
+const subagent = recording('subagent')
 
 const adapterFor = (transcript: TranscriptLine[]): AgentAdapter => createAntigravityAdapter({ spawn: replayTranscript(transcript) })
 const cwd = 'C:\\project'
@@ -36,6 +37,7 @@ adapterContract('Antigravity', {
   approvedForSession: () => adapterFor(sameCommandTwice),
   interrupted: { adapter: () => adapterFor(interrupted), nextReply: 'ok' },
   image: () => adapterFor(image),
+  subagent: { adapter: () => adapterFor(subagent), name: 'File Creator' },
   listedSessions: {
     adapter: () =>
       createAntigravityAdapter({

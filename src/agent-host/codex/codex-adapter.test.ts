@@ -17,6 +17,7 @@ const sameCommandTwice = recording('same-command-approved-for-session')
 const modelNotSupported = recording('model-not-supported')
 const interrupted = recording('interrupted')
 const image = recording('image')
+const subagent = recording('subagent')
 
 const adapterFor = (transcript: TranscriptLine[]): AgentAdapter => createCodexAdapter({ spawn: replayTranscript(transcript) })
 const cwd = 'C:\\project'
@@ -33,6 +34,7 @@ adapterContract('Codex', {
   approvedForSession: () => adapterFor(sameCommandTwice),
   interrupted: { adapter: () => adapterFor(interrupted), nextReply: 'ok' },
   image: () => adapterFor(image),
+  subagent: { adapter: () => adapterFor(subagent), name: 'create_note' },
   listedSessions: {
     adapter: () =>
       createCodexAdapter({

@@ -179,6 +179,13 @@ export function createAntigravityAdapter({ spawn, settingsPath }: AntigravityAda
   const waiting = new Map<string, (outcome: PermissionOutcome) => void>()
   /** What the user approved for the rest of this Session: a tool, or for the shell, one exact command. */
   const approvedForSession = new Set<string>()
+  /**
+   * Running Subagents, by id (the invoke_subagent call that spawned each one), oldest first. agy's spawn call
+   * finishes at once, so a Subagent counts as running until the turn ends.
+   */
+  const subagents = new Map<string, { conversation: string | null }>()
+  /** A Subagent's own tool call ids start with its conversation id and a colon: conversation → Subagent id. */
+  const subagentConversations = new Map<string, string>()
 
   function completeMessage(): void {
     if (message?.text) events.push({ type: 'message-completed', messageId: message.id, text: message.text })
@@ -190,7 +197,31 @@ export function createAntigravityAdapter({ spawn, settingsPath }: AntigravityAda
     turnOpen = false
     completeMessage()
     cancelOpenRequests()
+    // agy reports no Subagent ending: they finish with a successful turn. Otherwise the Agent Panel shows them stopped.
+    if (event.outcome === 'success') for (const subagentId of subagents.keys()) endSubagent(subagentId, 'success')
+    subagents.clear()
     events.push(event)
+  }
+
+  function endSubagent(subagentId: string, outcome: 'success' | 'error'): void {
+    if (subagents.delete(subagentId)) events.push({ type: 'subagent-ended', subagentId, outcome })
+  }
+
+  /**
+   * The Subagent that made a tool call, from its id's conversation prefix. agy doesn't say which spawn a
+   * conversation came from, so a new one goes to the oldest running Subagent that has none yet.
+   */
+  function claimSubagent(toolCallId: string): string | undefined {
+    const colon = toolCallId.indexOf(':')
+    if (colon < 0) return undefined
+    const conversation = toolCallId.slice(0, colon)
+    const known = subagentConversations.get(conversation)
+    if (known) return known
+    const unclaimed = [...subagents].find(([, subagent]) => subagent.conversation === null)
+    if (!unclaimed) return undefined
+    unclaimed[1].conversation = conversation
+    subagentConversations.set(conversation, unclaimed[0])
+    return unclaimed[0]
   }
 
   function request(to: AcpConnection, method: string, params: unknown): Promise<unknown> {
@@ -208,11 +239,18 @@ export function createAntigravityAdapter({ spawn, settingsPath }: AntigravityAda
     tools.set(call.toolCallId, call)
     if (!known) {
       completeMessage()
-      events.push({ type: 'tool-call-started', toolCallId: call.toolCallId, ...describeAcpTool(call, cwd) })
+      const subagentId = claimSubagent(call.toolCallId)
+      events.push({ type: 'tool-call-started', toolCallId: call.toolCallId, ...(subagentId ? { subagentId } : {}), ...describeAcpTool(call, cwd) })
+      if (call.name === 'invoke_subagent') {
+        subagents.set(call.toolCallId, { conversation: null })
+        const role = call.rawInput?.Role
+        events.push({ type: 'subagent-started', subagentId: call.toolCallId, toolCallId: call.toolCallId, name: typeof role === 'string' && role ? role : 'unnamed' })
+      }
     }
     if ((call.status === 'completed' || call.status === 'failed') && !finished.has(call.toolCallId)) {
       finished.add(call.toolCallId)
       events.push({ type: 'tool-call-completed', toolCallId: call.toolCallId, output: acpToolOutput(call), isError: call.status === 'failed' })
+      if (call.status === 'failed') endSubagent(call.toolCallId, 'error')
     }
     return call
   }
@@ -270,6 +308,7 @@ export function createAntigravityAdapter({ spawn, settingsPath }: AntigravityAda
       events.push({ type: 'permission-resolved', requestId, decision: outcome })
       reply(outcome === 'cancelled' ? { outcome: 'cancelled' } : choose(outcome))
     })
+    const subagentId = claimSubagent(call.toolCallId)
     events.push({
       type: 'permission-requested',
       requestId,
@@ -277,6 +316,7 @@ export function createAntigravityAdapter({ spawn, settingsPath }: AntigravityAda
       toolName: tool.toolName,
       detail: tool.detail,
       input: tool.input,
+      ...(subagentId ? { subagentId } : {}),
     })
   }
 

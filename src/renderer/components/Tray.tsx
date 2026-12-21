@@ -60,6 +60,7 @@ export function Tray() {
               </span>
               {request && (
                 <span className="tray-card-detail">
+                  {request.subagentName && `${request.subagentName} · `}
                   {request.toolName}: {request.detail}
                 </span>
               )}

@@ -438,7 +438,7 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
                 </div>
               )
             case 'tools':
-              return <ToolGroup key={item.id} calls={item.calls} />
+              return <ToolGroup key={item.id} calls={item.calls} live={panel} />
             case 'diff':
               return <DiffBlock key={item.id} files={item.files} />
             case 'error':

@@ -16,17 +16,18 @@ import type {
 import { imageExtension } from '../../shared/attachments'
 import { CODEX_BUILTIN_COMMANDS, extractFileMentions } from '../../shared/composer'
 import { EventQueue } from '../event-queue'
-import type {
-  ApprovalDecision,
-  CodexConnection,
-  CommandApprovalParams,
-  FileChangeApprovalParams,
-  JsonRpcMessage,
-  RequestId,
-  SpawnCodex,
-  ThreadItem,
-  Turn,
-  TurnError,
+import {
+  subagentName,
+  type ApprovalDecision,
+  type CodexConnection,
+  type CommandApprovalParams,
+  type FileChangeApprovalParams,
+  type JsonRpcMessage,
+  type RequestId,
+  type SpawnCodex,
+  type ThreadItem,
+  type Turn,
+  type TurnError,
 } from './protocol'
 import { codexItemResult, describeCodexItem, describeCommand, type CodexTool } from './tool-display'
 
@@ -100,6 +101,10 @@ export function createCodexAdapter({ spawn, imageDir = join(tmpdir(), 'harness-i
   const waiting = new Map<string, (outcome: PermissionOutcome) => void>()
   /** What the user approved for the rest of this Session: edits as a whole, shell commands one by one. */
   const approvedForSession = new Set<string>()
+  /** Subagent threads seen this Session; a Subagent's id is its thread id. */
+  const subagentThreads = new Set<string>()
+  /** The Subagents that haven't ended yet, so each ends once. */
+  const runningSubagents = new Set<string>()
 
   function endTurn(event: Extract<AgentEvent, { type: 'turn-ended' }>): void {
     if (!turnOpen) return
@@ -133,7 +138,17 @@ export function createCodexAdapter({ spawn, imageDir = join(tmpdir(), 'harness-i
     if (interruptPending) sendInterrupt()
   }
 
-  function askPermission(id: RequestId, approvalKey: string, tool: CodexTool, toolCallId: string, title?: string | null): void {
+  /** The Subagent a thread belongs to, if it isn't the Session's own thread. */
+  const subagentOf = (thread: string | undefined) => (thread && subagentThreads.has(thread) ? { subagentId: thread } : {})
+
+  function askPermission(
+    id: RequestId,
+    approvalKey: string,
+    tool: CodexTool,
+    toolCallId: string,
+    title: string | null | undefined,
+    thread: string | undefined,
+  ): void {
     // Only the codex.exe that asked can take the answer; a restarted one never saw the request.
     const asker = connection
     const reply = (decision: ApprovalDecision) => {
@@ -156,20 +171,21 @@ export function createCodexAdapter({ spawn, imageDir = join(tmpdir(), 'harness-i
       detail: tool.detail,
       input: tool.input,
       ...(title ? { title } : {}),
+      ...subagentOf(thread),
     })
   }
 
   function onServerRequest(id: RequestId, method: string, params: unknown): void {
     switch (method) {
       case 'item/commandExecution/requestApproval': {
-        const { itemId, command, commandActions, reason } = params as CommandApprovalParams
+        const { itemId, command, commandActions, reason, threadId: thread } = params as CommandApprovalParams
         const tool = command ? describeCommand(command, commandActions ?? [], cwd) : (tools.get(itemId) ?? describeCommand('', [], cwd))
-        return askPermission(id, `Shell\n${tool.input.command}`, tool, itemId, reason)
+        return askPermission(id, `Shell\n${tool.input.command}`, tool, itemId, reason, thread)
       }
       case 'item/fileChange/requestApproval': {
-        const { itemId, reason } = params as FileChangeApprovalParams
+        const { itemId, reason, threadId: thread } = params as FileChangeApprovalParams
         const tool = tools.get(itemId) ?? { toolName: 'Edit', kind: 'edit', detail: '', input: {} }
-        return askPermission(id, 'Edit', tool, itemId, reason)
+        return askPermission(id, 'Edit', tool, itemId, reason, thread)
       }
       default:
         // Questions, MCP elicitations, network permissions and the rest come in later slices.
@@ -177,8 +193,46 @@ export function createCodexAdapter({ spawn, imageDir = join(tmpdir(), 'harness-i
     }
   }
 
+  /** A thread item starting or finishing, on the Session's thread or (tagged with its id) a Subagent's. */
+  function onItem(method: 'item/started' | 'item/completed', item: ThreadItem, tagged: { subagentId?: string }): void {
+    if (method === 'item/started') {
+      const tool = describeCodexItem(item, cwd)
+      if (tool) {
+        tools.set(item.id, tool)
+        events.push({ type: 'tool-call-started', toolCallId: item.id, ...tagged, ...tool })
+      }
+    } else if (item.type === 'agentMessage') {
+      if (item.text !== '') events.push({ type: 'message-completed', messageId: item.id, text: item.text, ...tagged })
+    } else if (tools.has(item.id)) {
+      events.push({ type: 'tool-call-completed', toolCallId: item.id, ...codexItemResult(item) })
+    }
+    // After its spawning tool call has started, so the Subagent has a call to nest in.
+    if (item.type === 'subAgentActivity') onSubagentActivity(item)
+  }
+
+  function onSubagentActivity(item: Extract<ThreadItem, { type: 'subAgentActivity' }>): void {
+    const id = item.agentThreadId
+    if (item.kind === 'started' && !subagentThreads.has(id)) {
+      subagentThreads.add(id)
+      runningSubagents.add(id)
+      events.push({ type: 'subagent-started', subagentId: id, toolCallId: item.id, name: subagentName(item.agentPath) })
+    } else if (item.kind === 'completed' && runningSubagents.delete(id)) {
+      events.push({ type: 'subagent-ended', subagentId: id, outcome: 'success' })
+    } else if (item.kind === 'interrupted') {
+      // Stopped, not failed: the Agent Panel shows it as stopped when the turn ends.
+      runningSubagents.delete(id)
+    }
+  }
+
   function onNotification(method: string, params: Record<string, unknown>): void {
-    if ('threadId' in params && params.threadId !== threadId) return // Subagent threads belong to P1.15.
+    if ('threadId' in params && params.threadId !== threadId) {
+      // A Subagent's own turns and streaming leave the Session's turn alone.
+      const thread = params.threadId as string
+      if (!subagentThreads.has(thread)) return
+      if (method === 'serverRequest/resolved') waiting.get(String(params.requestId))?.('cancelled')
+      if (method === 'item/started' || method === 'item/completed') onItem(method, params.item as ThreadItem, { subagentId: thread })
+      return
+    }
     switch (method) {
       case 'turn/started':
         onTurnId((params.turn as Turn).id)
@@ -186,23 +240,9 @@ export function createCodexAdapter({ spawn, imageDir = join(tmpdir(), 'harness-i
       case 'item/agentMessage/delta':
         events.push({ type: 'message-delta', messageId: params.itemId as string, text: params.delta as string })
         return
-      case 'item/started': {
-        const item = params.item as ThreadItem
-        const tool = describeCodexItem(item, cwd)
-        if (!tool) return
-        tools.set(item.id, tool)
-        events.push({ type: 'tool-call-started', toolCallId: item.id, ...tool })
-        return
-      }
-      case 'item/completed': {
-        const item = params.item as ThreadItem
-        if (item.type === 'agentMessage') {
-          if (item.text !== '') events.push({ type: 'message-completed', messageId: item.id, text: item.text })
-        } else if (tools.has(item.id)) {
-          events.push({ type: 'tool-call-completed', toolCallId: item.id, ...codexItemResult(item) })
-        }
-        return
-      }
+      case 'item/started':
+      case 'item/completed':
+        return onItem(method, params.item as ThreadItem, {})
       case 'serverRequest/resolved':
         // Codex withdrew a request (e.g. the turn ended) before the user answered it.
         waiting.get(String(params.requestId))?.('cancelled')
