@@ -187,3 +187,14 @@ describe('a replayed Session', () => {
     expect(panel.usage).toEqual({ level: 'ok' })
   })
 })
+
+describe('a turn refused at the usage limit', () => {
+  it('shows only the usage notice, not a second error, and holds pending prompts', () => {
+    let panel = applyAgentEvent(newPanel('panel-1', 'claude'), { type: 'turn-started' })
+    panel = applyAgentEvent(panel, { type: 'usage-limit', level: 'hit', resetsAt: 5000 })
+    panel = applyAgentEvent(panel, { type: 'turn-ended', outcome: 'error', error: 'Claude Code has hit its usage limit.', usageLimit: true })
+    expect(panel.items.map((item) => item.kind)).toEqual(['usage'])
+    expect(panel.queueHeld).toBe(true)
+    expect(panel.working).toBe(false)
+  })
+})

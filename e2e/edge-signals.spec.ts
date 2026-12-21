@@ -24,11 +24,11 @@ test('an Agent CLI at a version Harness was tested with shows no badge; any othe
   const newer = editedClaudeTranscript('two-turn-text', (line) => line.replace('"claude_code_version":"2.1.300"', '"claude_code_version":"2.2.0"'))
   const untested = await openProject(newer)
   try {
-    await sendPrompt(untested.panel, 'Say hello')
-    await expect(untested.panel.locator('.message.assistant')).toContainText('Hello from Harness')
+    // Shown as soon as the panel opens: Claude reports its version before the first prompt.
     const badge = untested.panel.getByText('Untested version')
     await expect(badge).toBeVisible()
     await expect(badge).toHaveAttribute('title', /2\.2\.0.*Tested: 2\.1\.300/)
+    await expect(untested.panel.locator('.message')).toHaveCount(0)
   } finally {
     await untested.harness.close()
   }
@@ -57,37 +57,52 @@ test('nearing the usage limit shows an inline notice and a Tray card with the re
   }
 })
 
-test("two panels whose unreviewed changes touch the same file both show an overlap badge until it's reviewed", async () => {
-  // Two Claude panels, each replaying the same recorded turn that writes note.txt.
-  const { harness, window } = await openProject('test/fixtures/claude/write-approved.jsonl')
+test('a turn refused at the usage limit shows the usage notice, not an error', async () => {
+  const refused = editedClaudeTranscript('signed-out', (line) => line.replace('"error":"authentication_failed"', '"error":"rate_limit"'))
+  const { harness, window, panel } = await openProject(refused)
+  try {
+    await sendPrompt(panel, 'Say hello')
+    await expect(panel.locator('.message.usage')).toHaveText('Claude has hit its usage limit.')
+    await expect(panel.locator('.message.error')).toHaveCount(0)
+    await expect(window.getByRole('region', { name: 'Tray' }).locator('.tray-card')).toHaveAttribute('data-usage', 'hit')
+  } finally {
+    await harness.close()
+  }
+})
+
+test("a Claude and a Codex panel whose unreviewed changes touch the same file both show an overlap badge until it's reviewed", async () => {
+  // Each replays a recorded turn that creates note.txt: Claude with its Write tool, Codex with a file change.
+  const { harness, window, panel: claude } = await openProject('test/fixtures/claude/write-approved.jsonl', 'Claude', {
+    transcripts: { Codex: 'test/fixtures/codex/edit-approved.jsonl' },
+  })
   try {
     await window.getByRole('button', { name: 'New Agent Panel' }).click()
-    await window.getByRole('menuitem', { name: 'Claude' }).click()
+    await window.getByRole('menuitem', { name: 'Codex' }).click()
     const area = window.locator('.dock-area').first()
     const areaBox = (await area.boundingBox())!
     await window.getByRole('tab').nth(1).dragTo(area, { targetPosition: { x: areaBox.width / 2, y: areaBox.height * 0.8 } })
     await expect(window.locator('.dock-area')).toHaveCount(2)
-    const [top, bottom] = [0, 1].map((n) => window.locator('.dock-area').nth(n).getByRole('region', { name: 'Claude Agent Panel' }))
+    const codex = window.getByRole('region', { name: 'Codex Agent Panel' })
 
-    await sendPrompt(top!, 'Create note.txt containing hello')
-    await top!.getByRole('button', { name: 'Approve', exact: true }).click()
-    await expect(top!.locator('.diff-block > summary')).toContainText('Changed files (1)')
-    await expect(top!.getByRole('status', { name: /^Overlap:/ }), 'no overlap with one panel').toHaveCount(0)
+    await sendPrompt(claude, 'Create note.txt containing hello')
+    await claude.getByRole('button', { name: 'Approve', exact: true }).click()
+    await expect(claude.locator('.diff-block > summary')).toContainText('Changed files (1)')
+    await expect(claude.getByRole('status', { name: /^Overlap:/ }), 'no overlap with one panel').toHaveCount(0)
 
-    await sendPrompt(bottom!, 'Create note.txt containing hello')
-    await bottom!.getByRole('button', { name: 'Approve', exact: true }).click()
-    await expect(bottom!.locator('.diff-block > summary')).toContainText('Changed files (1)')
+    await sendPrompt(codex, 'Create note.txt containing hello')
+    await codex.getByRole('button', { name: 'Approve', exact: true }).click()
+    await expect(codex.locator('.diff-block > summary')).toContainText('Changed files (1)')
 
-    const topBadge = top!.getByRole('status', { name: /^Overlap:/ })
-    const bottomBadge = bottom!.getByRole('status', { name: /^Overlap:/ })
-    // The recording names the file by its path on the recording machine.
-    await expect(topBadge).toHaveAttribute('title', /^Claude · .+ also changed \S*note\.txt$/)
-    await expect(bottomBadge).toHaveAttribute('title', /^Claude · .+ also changed \S*note\.txt$/)
+    const claudeBadge = claude.getByRole('status', { name: /^Overlap:/ })
+    const codexBadge = codex.getByRole('status', { name: /^Overlap:/ })
+    // Both recordings name the file by its path on the recording machine.
+    await expect(claudeBadge).toHaveAttribute('title', /^Codex · .+ also changed \S*note\.txt$/)
+    await expect(codexBadge).toHaveAttribute('title', /^Claude · .+ also changed \S*note\.txt$/)
 
     // Reviewing one side's diff clears both badges.
-    await bottom!.locator('.diff-block > summary').click()
-    await expect(topBadge).toHaveCount(0)
-    await expect(bottomBadge).toHaveCount(0)
+    await codex.locator('.diff-block > summary').click()
+    await expect(claudeBadge).toHaveCount(0)
+    await expect(codexBadge).toHaveCount(0)
   } finally {
     await harness.close()
   }

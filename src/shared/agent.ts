@@ -117,7 +117,7 @@ export type AgentEvent =
    * "interrupted": the user stopped the turn (`interruptTurn`), and the Agent stopped natively. `needsSignIn`: it
    * failed because the CLI isn't signed in, so the Agent Panel offers Reconnect.
    */
-  | { type: 'turn-ended'; outcome: 'success' | 'error' | 'interrupted'; error?: string; needsSignIn?: true }
+  | { type: 'turn-ended'; outcome: 'success' | 'error' | 'interrupted'; error?: string; needsSignIn?: true; usageLimit?: true }
 
 /** One Session reported by an Agent CLI's own store. */
 export interface SessionSummary {

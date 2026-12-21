@@ -47,7 +47,8 @@ export function loadTranscript(path: string): TranscriptLine[] {
  * Recorded permission prompts go through `options.canUseTool`; an answer that differs from the
  * recording throws, because the rest of the transcript would no longer match, and so does a prompt with a
  * different number of images than the recording's. At a recorded interrupt, replay waits for the adapter's own
- * `interrupt()`.
+ * `interrupt()`. The SDK's initialize answer carries the same version as system/init, so replay answers
+ * `initializationResult()` with the recording's.
  */
 export function replayTranscript(transcript: TranscriptLine[]): ClaudeQuery {
   const turns: TranscriptLine[][] = [[]]
@@ -55,6 +56,8 @@ export function replayTranscript(transcript: TranscriptLine[]): ClaudeQuery {
     turns.at(-1)!.push(line)
     if (line.type === 'result') turns.push([])
   }
+  const init = transcript.find((line) => line.type === 'system' && line.subtype === 'init')
+  const claudeCodeVersion = init && 'claude_code_version' in init ? (init.claude_code_version as string) : undefined
 
   return ({ prompt, options }) => {
     let closed = false
@@ -96,6 +99,7 @@ export function replayTranscript(transcript: TranscriptLine[]): ClaudeQuery {
     }
     return Object.assign(replay(), {
       interrupt: async () => interrupted(),
+      initializationResult: async () => ({ ...(claudeCodeVersion ? { claude_code_version: claudeCodeVersion } : {}) }),
       close: () => {
         closed = true
         abort.abort()

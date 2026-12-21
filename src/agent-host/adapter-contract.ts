@@ -48,6 +48,11 @@ export interface ContractRecordings {
    * (`hit`) its limit, which resets at `resetsAt` (ms since epoch). Optional: Antigravity's ACP reports no usage.
    */
   usageLimit?: { near(): AgentAdapter; hit(): AgentAdapter; resetsAt: number }
+  /**
+   * A prompt refused because the account is at its usage limit: the signed-out recording with its failure edited to
+   * the CLI's usage-limit error (Claude `rate_limit`, Codex `usageLimitExceeded`). Optional: agy's is unknown.
+   */
+  refusedAtLimit?: () => AgentAdapter
   /** Adapter wired to recorded session list entries, out of order, to verify newest-first sorting and auto names. */
   listedSessions: { adapter(): AgentAdapter; expected: SessionSummary[] }
   /** Adapter wired to recorded model entries (and their effort levels). */
@@ -265,6 +270,34 @@ export function adapterContract(agent: string, recordings: ContractRecordings): 
       expect(reported).toHaveLength(1)
       expect(reported[0]!.capabilities.version).toBe(recordings.version)
       expect(reported[0]!.capabilities.agentName).not.toBe('')
+      adapter.close()
+    })
+
+    it("reports the CLI's version as soon as the Session starts, before any prompt", async () => {
+      const adapter = recordings.twoTurnText.adapter()
+      await adapter.startSession({ cwd })
+      const iterator = adapter.events[Symbol.asyncIterator]()
+      const before: AgentEvent[] = []
+      for (;;) {
+        const next = await Promise.race([iterator.next(), new Promise<null>((resolve) => setTimeout(() => resolve(null), 500))])
+        if (!next || next.done) break
+        before.push(next.value)
+        if (next.value.type === 'capabilities') break
+      }
+      expect(before.find((e) => e.type === 'capabilities')).toMatchObject({ capabilities: { version: recordings.version } })
+      adapter.close()
+    })
+
+    it.runIf(recordings.refusedAtLimit)('ends a turn refused at the usage limit as hitting it, not as a reply', async () => {
+      const adapter = recordings.refusedAtLimit!()
+      await adapter.startSession({ cwd })
+      await adapter.startTurn('Say hello')
+      const events = await untilTurnEnds(adapter)
+
+      expect(events.filter((e) => e.type === 'usage-limit')).toEqual([expect.objectContaining({ type: 'usage-limit', level: 'hit' })])
+      expect(events.at(-1)).toMatchObject({ type: 'turn-ended', outcome: 'error', usageLimit: true })
+      expect(events.at(-1)).not.toHaveProperty('needsSignIn')
+      expect(events.some((e) => e.type === 'message-completed'), 'the CLI’s own limit text isn’t shown as a reply').toBe(false)
       adapter.close()
     })
 

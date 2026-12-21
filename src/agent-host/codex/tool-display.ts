@@ -27,7 +27,10 @@ export function describeCodexItem(item: ThreadItem, cwd: string): CodexTool | nu
       return describeCommand(item.command, item.commandActions, cwd)
     case 'fileChange': {
       const paths = item.changes.map((change) => relativeToProject(change.path, cwd))
-      return { toolName: 'Edit', kind: 'edit', detail: paths.join(', '), input: { paths } }
+      // A new file's `diff` is its content: the diff to show if the file can't be read back.
+      const [only] = item.changes
+      const content = item.changes.length === 1 && only!.kind?.type === 'add' ? { content: only!.diff } : {}
+      return { toolName: 'Edit', kind: 'edit', detail: paths.join(', '), input: { paths, ...content } }
     }
     case 'mcpToolCall':
       return { toolName: `${item.server}.${item.tool}`, kind: 'other', detail: '', input: asInput(item.arguments) }

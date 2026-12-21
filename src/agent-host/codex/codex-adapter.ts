@@ -58,6 +58,7 @@ const CODEX_PERMISSION_MODES: Record<PermissionMode, { approvalPolicy: string; s
   'full-auto': { approvalPolicy: 'never', sandbox: 'danger-full-access', sandboxPolicy: { type: 'dangerFullAccess' } },
 }
 const NOT_SIGNED_IN = 'Codex is not signed in.'
+const AT_USAGE_LIMIT = 'Codex has hit its usage limit.'
 const STOPPED = 'Codex stopped before finishing the turn.'
 
 const DECISIONS: Record<PermissionOutcome, ApprovalDecision> = {
@@ -67,7 +68,7 @@ const DECISIONS: Record<PermissionOutcome, ApprovalDecision> = {
   cancelled: 'cancel',
 }
 
-type TurnFailure = { error: string; needsSignIn?: true }
+type TurnFailure = { error: string; needsSignIn?: true; usageLimit?: true }
 
 /** Codex reports a missing sign-in as `unauthorized`, or as an HTTP 401 (`{ httpConnectionFailed: { httpStatusCode: 401 } }`). */
 const isUnauthorized = (info: unknown) =>
@@ -83,18 +84,19 @@ const codexVersion = (userAgent: string | undefined): string | null => /^[^/\s]+
 const NEAR_PERCENT = 90
 
 /** The usage level of the fullest window, and when that window resets. */
-function codexUsage(limits: CodexRateLimits): [UsageLevel, number?] {
+function codexUsage(limits: CodexRateLimits): { level: UsageLevel; resetsAt?: number } {
   const windows = [limits.primary, limits.secondary].filter((w): w is RateLimitWindow => w != null)
   const fullest = windows.reduce<RateLimitWindow | undefined>((a, b) => (a && a.usedPercent >= b.usedPercent ? a : b), undefined)
   const resetsAt = fullest?.resetsAt ? fullest.resetsAt * 1000 : undefined
   const used = fullest?.usedPercent ?? 0
-  if (limits.rateLimitReachedType != null || used >= 100) return ['hit', resetsAt]
-  return used >= NEAR_PERCENT ? ['near', resetsAt] : ['ok']
+  const level = limits.rateLimitReachedType != null || used >= 100 ? 'hit' : used >= NEAR_PERCENT ? 'near' : 'ok'
+  return { level, ...(resetsAt ? { resetsAt } : {}) }
 }
 
 function turnFailure(error: TurnError | null): TurnFailure | null {
   if (!error) return null
   if (isUnauthorized(error.codexErrorInfo)) return { error: NOT_SIGNED_IN, needsSignIn: true }
+  if (error.codexErrorInfo === 'usageLimitExceeded') return { error: AT_USAGE_LIMIT, usageLimit: true }
   return { error: error.additionalDetails ? `${error.message}\n${error.additionalDetails}` : error.message }
 }
 
@@ -135,7 +137,9 @@ export function createCodexAdapter({ spawn, imageDir = join(tmpdir(), 'harness-i
   /** The Subagents that haven't ended yet, so each ends once. */
   const runningSubagents = new Set<string>()
   let capabilitiesReported = false
-  const reportUsage = usageReporter((event) => events.push(event))
+  const usage = usageReporter((event) => events.push(event))
+  /** When the fullest usage window resets, from Codex's last report. */
+  let limitResetsAt: number | undefined
 
   function endTurn(event: Extract<AgentEvent, { type: 'turn-ended' }>): void {
     if (!turnOpen) return
@@ -143,6 +147,7 @@ export function createCodexAdapter({ spawn, imageDir = join(tmpdir(), 'harness-i
     turnId = null
     interruptPending = false
     lastError = null
+    if (event.usageLimit) usage.report('hit', limitResetsAt)
     events.push(event)
   }
 
@@ -281,8 +286,11 @@ export function createCodexAdapter({ spawn, imageDir = join(tmpdir(), 'harness-i
       case 'error':
         if (!params.willRetry) lastError = turnFailure(params.error as TurnError)
         return
-      case 'account/rateLimits/updated':
-        return reportUsage(...codexUsage(params.rateLimits as CodexRateLimits))
+      case 'account/rateLimits/updated': {
+        const { level, resetsAt } = codexUsage(params.rateLimits as CodexRateLimits)
+        limitResetsAt = resetsAt
+        return usage.report(level, level === 'ok' ? undefined : resetsAt)
+      }
       case 'turn/completed': {
         cancelOpenRequests()
         const turn = params.turn as Turn
@@ -556,6 +564,7 @@ export function createCodexAdapter({ spawn, imageDir = join(tmpdir(), 'harness-i
     },
     close() {
       cancelOpenRequests()
+      usage.close()
       connection?.close()
       connection = null
       ready = null

@@ -6,7 +6,7 @@ import type { AgentAdapter, AgentEvent } from '../../shared/agent'
 import { adapterContract, untilTurnEnds } from '../adapter-contract'
 import { EventQueue } from '../event-queue'
 import type { AcpConnection, JsonRpcMessage, RequestId, SpawnAcp } from './acp'
-import { createAntigravityAdapter } from './antigravity-adapter'
+import { createAntigravityAdapter, type AgyUsage } from './antigravity-adapter'
 import { loadTranscript, replayTranscript, type TranscriptLine } from './replay'
 
 const recording = (name: string) => loadTranscript(`test/fixtures/antigravity/${name}.jsonl`)
@@ -18,12 +18,28 @@ const interrupted = recording('interrupted')
 const image = recording('image')
 const subagent = recording('subagent')
 
-const adapterFor = (transcript: TranscriptLine[]): AgentAdapter => createAntigravityAdapter({ spawn: replayTranscript(transcript) })
+/** `agy usage --json`, as recorded. */
+const usage = JSON.parse(readFileSync('test/fixtures/antigravity/usage.json', 'utf8')) as AgyUsage
+const [weekly, fiveHour] = usage.command.data.groups[0]!.buckets
+
+/** The recorded quota with the five-hour bucket down to `remaining_fraction`. */
+const withFiveHourLeft = (remaining: number): AgyUsage => {
+  const buckets = [weekly!, { ...fiveHour!, remaining_fraction: remaining }]
+  return { ...usage, command: { data: { groups: [{ ...usage.command.data.groups[0]!, buckets }] } } }
+}
+
+const adapterFor = (transcript: TranscriptLine[], quota: AgyUsage = usage): AgentAdapter =>
+  createAntigravityAdapter({ spawn: replayTranscript(transcript), readUsage: async () => quota })
 const cwd = 'C:\\project'
 
 adapterContract('Antigravity', {
   cwd,
   version: '1.6.1',
+  usageLimit: {
+    near: () => adapterFor(twoTurnText, withFiveHourLeft(0.08)),
+    hit: () => adapterFor(twoTurnText, withFiveHourLeft(0)),
+    resetsAt: Date.parse(fiveHour!.reset_time),
+  },
   twoTurnText: {
     adapter: () => adapterFor(twoTurnText),
     sessionId: '7bb67349-39d8-4499-8689-774c946e535c',

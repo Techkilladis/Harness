@@ -1,9 +1,20 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import type { AgentAdapter, AgentEvent, ModelOption, PermissionDecision, PermissionMode, PermissionOutcome, SessionSummary, SlashCommand } from '../../shared/agent'
+import type {
+  AgentAdapter,
+  AgentEvent,
+  ModelOption,
+  PermissionDecision,
+  PermissionMode,
+  PermissionOutcome,
+  SessionSummary,
+  SlashCommand,
+  UsageLevel,
+} from '../../shared/agent'
 import { extractFileMentions } from '../../shared/composer'
 import { EventQueue } from '../event-queue'
+import { usageReporter } from '../usage-limit'
 import {
   PROTOCOL_VERSION,
   type AcpConnection,
@@ -24,6 +35,26 @@ export interface AntigravityAdapterDeps {
   spawn: SpawnAcp
   /** Optional path to Antigravity CLI's settings.json; when set, permission mode changes update `toolPermission`. */
   settingsPath?: string
+  /** Runs `agy usage --json`. ACP reports no usage, so the adapter asks as the Session starts and after each turn. */
+  readUsage?: () => Promise<AgyUsage>
+}
+
+/** The slice of `agy usage --json` Harness reads: quota buckets, each with what is left and when it refills. */
+export interface AgyUsage {
+  command: { data: { groups: { name: string; buckets: { id: string; remaining_fraction: number; reset_time: string }[] }[] } }
+}
+
+/** A bucket with at most this much left counts as nearing the limit (as Codex's 90% used). */
+const NEAR_REMAINING = 0.1
+
+/** The usage level of the emptiest bucket, and when it refills. */
+function agyUsage(usage: AgyUsage): { level: UsageLevel; resetsAt?: number } {
+  const buckets = usage.command.data.groups.flatMap((group) => group.buckets)
+  const emptiest = buckets.reduce<(typeof buckets)[number] | undefined>((a, b) => (a && a.remaining_fraction <= b.remaining_fraction ? a : b), undefined)
+  if (!emptiest) return { level: 'ok' }
+  const level = emptiest.remaining_fraction <= 0 ? 'hit' : emptiest.remaining_fraction <= NEAR_REMAINING ? 'near' : 'ok'
+  const resetsAt = Date.parse(emptiest.reset_time)
+  return { level, ...(Number.isNaN(resetsAt) ? {} : { resetsAt }) }
 }
 
 const CLIENT_INFO = { name: 'harness', title: 'Harness', version: '0.1.0' }
@@ -146,7 +177,7 @@ const failure = (error: unknown): { error: string; needsSignIn?: true } =>
  * session" is Harness's own allowlist (it still picks agy's "allow always" if one is offered). Capabilities come from the initialize handshake. If agy.exe exits, the next turn starts
  * it again and resumes the same Session.
  */
-export function createAntigravityAdapter({ spawn, settingsPath }: AntigravityAdapterDeps): AgentAdapter {
+export function createAntigravityAdapter({ spawn, settingsPath, readUsage }: AntigravityAdapterDeps): AgentAdapter {
   const events = new EventQueue<AgentEvent>()
   let cwd = ''
   let connection: AcpConnection | null = null
@@ -162,6 +193,7 @@ export function createAntigravityAdapter({ spawn, settingsPath }: AntigravityAda
   let modelConfigId = 'model'
   let effortConfigId = 'thought_level'
   let capabilitiesReported = false
+  const usage = usageReporter((event) => events.push(event))
   /** While session/load replays history, its updates are not new events. */
   let loading = false
   let nextId = 1
@@ -199,6 +231,16 @@ export function createAntigravityAdapter({ spawn, settingsPath }: AntigravityAda
     if (event.outcome === 'success') for (const subagentId of subagents.keys()) endSubagent(subagentId, 'success')
     subagents.clear()
     events.push(event)
+    void checkUsage()
+  }
+
+  /** Asks agy for its quota; a failed check just leaves the last report standing. */
+  async function checkUsage(): Promise<void> {
+    if (!readUsage) return
+    try {
+      const { level, resetsAt } = agyUsage(await readUsage())
+      usage.report(level, level === 'ok' ? undefined : resetsAt)
+    } catch {}
   }
 
   function endSubagent(subagentId: string, outcome: 'success' | 'error'): void {
@@ -506,7 +548,7 @@ export function createAntigravityAdapter({ spawn, settingsPath }: AntigravityAda
       if (settingsPath) writeAgyToolPermission(settingsPath, permissionMode)
       ready = connect()
       // Errors surface on the first turn, which starts agy.exe again.
-      await ready.catch(() => {})
+      await Promise.all([ready.catch(() => {}), checkUsage()])
     },
     listSessions(dir) {
       return listAcpSessions(dir)
@@ -583,6 +625,7 @@ export function createAntigravityAdapter({ spawn, settingsPath }: AntigravityAda
     },
     close() {
       cancelOpenRequests()
+      usage.close()
       connection?.close()
       connection = null
       ready = null

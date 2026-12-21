@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk'
 import type { AgentAdapter, AgentEvent } from '../../shared/agent'
 import { adapterContract, untilTurnEnds } from '../adapter-contract'
@@ -44,6 +44,8 @@ adapterContract('Claude', {
   image: () => adapterFor(image),
   subagent: { adapter: () => adapterFor(subagent), name: 'Write note' },
   signedOut: () => adapterFor(signedOut),
+  refusedAtLimit: () =>
+    adapterFor(signedOut.map((line) => JSON.parse(JSON.stringify(line).replace('"error":"authentication_failed"', '"error":"rate_limit"')))),
   listedSessions: {
     adapter: () =>
       createClaudeAdapter({
@@ -91,6 +93,11 @@ adapterContract('Claude', {
 
 describe('Claude AgentAdapter (recorded transcripts)', () => {
   it('reports the most limited usage window: a window that is fine does not clear a warning on another', async () => {
+    // Before the recording's five-hour window resets, so its warning still counts.
+    vi.useFakeTimers({ toFake: ['Date'], now: 1797770000_000 })
+    onTestFinished(() => {
+      vi.useRealTimers()
+    })
     let seen = 0
     const windows = [
       { status: 'allowed_warning', rateLimitType: 'five_hour' },

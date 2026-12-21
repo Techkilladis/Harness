@@ -34,6 +34,7 @@ export type ClaudeSession = AsyncIterable<SDKMessage> & {
   setModel?(model?: string): Promise<void>
   setPermissionMode?(mode: SDKPermissionMode): Promise<unknown>
   applyFlagSettings?(settings: { effortLevel?: EffortLevel | null }): Promise<void>
+  initializationResult?(): Promise<{ claude_code_version?: string }>
 }
 
 /** The slice of the Agent SDK's query() the adapter relies on; tests replace it with a recorded transcript. */
@@ -50,6 +51,7 @@ export interface ClaudeAdapterDeps {
 }
 
 const NOT_SIGNED_IN = 'Claude Code is not signed in.'
+const AT_USAGE_LIMIT = 'Claude Code has hit its usage limit.'
 const DENIED = 'The user denied this tool call.'
 const CANCELLED = 'The turn stopped before the user answered this permission request.'
 
@@ -115,9 +117,10 @@ export function createClaudeAdapter({ query, claudePath, listSessions }: ClaudeA
   let turnOpen = false
   /** Set by interruptTurn until the turn ends: Claude Code then reports it as error_during_execution. */
   let interrupting = false
-  let authFailed = false
+  /** The CLI refused the turn: not signed in, or at the usage limit. Its own message isn't a reply. */
+  let refused: 'sign-in' | 'usage-limit' | null = null
   let capabilitiesReported = false
-  const reportUsage = usageReporter((event) => events.push(event))
+  const usage = usageReporter((event) => events.push(event))
   /** The last report for each usage window. */
   const usageWindows = new Map<string, { level: UsageLevel; resetsAt?: number }>()
   let streamingMessageId = ''
@@ -130,12 +133,20 @@ export function createClaudeAdapter({ query, claudePath, listSessions }: ClaudeA
   /** Tool calls a Subagent made → that Subagent's id, so its permission requests can name it. */
   const subagentTools = new Map<string, string>()
 
+  /** Once per Session: from the SDK's initialize answer as the Session starts, else from the first system/init. */
+  function reportCapabilities(version: string | undefined): void {
+    if (capabilitiesReported) return
+    capabilitiesReported = true
+    events.push({ type: 'capabilities', capabilities: { agentName: 'Claude Code', version: version || null, images: true, resumeSessions: true } })
+  }
+
   function endTurn(event: Extract<AgentEvent, { type: 'turn-ended' }>): void {
     if (!turnOpen) return
     turnOpen = false
-    const interrupted = interrupting && event.outcome === 'error' && !authFailed
-    authFailed = false
+    const interrupted = interrupting && event.outcome === 'error' && !refused
+    refused = null
     interrupting = false
+    if (event.usageLimit) usage.report('hit', [...usageWindows.values()].find((w) => w.level === 'hit')?.resetsAt)
     events.push(interrupted ? { type: 'turn-ended', outcome: 'interrupted' } : event)
   }
 
@@ -200,13 +211,7 @@ export function createClaudeAdapter({ query, claudePath, listSessions }: ClaudeA
           events.push({ type: 'subagent-ended', subagentId: message.task_id, outcome: message.status === 'completed' ? 'success' : 'error' })
         }
         if (message.subtype === 'init') {
-          if (!capabilitiesReported) {
-            capabilitiesReported = true
-            events.push({
-              type: 'capabilities',
-              capabilities: { agentName: 'Claude Code', version: message.claude_code_version || null, images: true, resumeSessions: true },
-            })
-          }
+          reportCapabilities(message.claude_code_version)
           if (message.session_id !== sessionId) {
             sessionId = message.session_id
             events.push({ type: 'session-started', sessionId })
@@ -227,8 +232,10 @@ export function createClaudeAdapter({ query, claudePath, listSessions }: ClaudeA
         // Each event speaks for one window (five-hour, weekly…); the most limited one sets the level.
         const { status, resetsAt, rateLimitType = 'unknown' } = message.rate_limit_info
         usageWindows.set(rateLimitType, { level: USAGE_LEVELS[status], ...(resetsAt ? { resetsAt: resetsAt * 1000 } : {}) })
-        const worst = [...usageWindows.values()].reduce((a, b) => (USAGE_RANK[b.level] > USAGE_RANK[a.level] ? b : a))
-        reportUsage(worst.level, worst.resetsAt)
+        // Another window's warning counts only until that window resets.
+        const current = [...usageWindows].filter(([type, w]) => type === rateLimitType || !w.resetsAt || w.resetsAt > Date.now())
+        const worst = current.map(([, w]) => w).reduce((a, b) => (USAGE_RANK[b.level] > USAGE_RANK[a.level] ? b : a))
+        usage.report(worst.level, worst.resetsAt)
         return
       }
       case 'stream_event': {
@@ -240,8 +247,8 @@ export function createClaudeAdapter({ query, claudePath, listSessions }: ClaudeA
         return
       }
       case 'assistant': {
-        if (message.error === 'authentication_failed') {
-          authFailed = true
+        if (message.error === 'authentication_failed' || message.error === 'rate_limit') {
+          refused = message.error === 'rate_limit' ? 'usage-limit' : 'sign-in'
           return
         }
         const content = message.message.content
@@ -277,8 +284,10 @@ export function createClaudeAdapter({ query, claudePath, listSessions }: ClaudeA
         return
       }
       case 'result':
-        if (authFailed) {
+        if (refused === 'sign-in') {
           endTurn({ type: 'turn-ended', outcome: 'error', error: NOT_SIGNED_IN, needsSignIn: true })
+        } else if (refused === 'usage-limit') {
+          endTurn({ type: 'turn-ended', outcome: 'error', error: AT_USAGE_LIMIT, usageLimit: true })
         } else if (message.subtype === 'success' && !message.is_error) {
           endTurn({ type: 'turn-ended', outcome: 'success' })
         } else {
@@ -325,6 +334,7 @@ export function createClaudeAdapter({ query, claudePath, listSessions }: ClaudeA
     })
     session = running
     void pump(running)
+    running.initializationResult?.().then(({ claude_code_version: version }) => version && reportCapabilities(version), () => {})
   }
 
   return {
@@ -405,6 +415,7 @@ export function createClaudeAdapter({ query, claudePath, listSessions }: ClaudeA
     },
     close() {
       cancelOpenRequests()
+      usage.close()
       prompts.close()
       session?.close()
       session = null

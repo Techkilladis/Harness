@@ -53,6 +53,12 @@ adapterContract('Codex', {
   image: () => adapterFor(image),
   subagent: { adapter: () => adapterFor(subagent), name: 'create_note' },
   signedOut: () => adapterFor(signedOut),
+  refusedAtLimit: () =>
+    adapterFor(
+      signedOut.map((line) =>
+        JSON.parse(JSON.stringify(line).replaceAll('{"httpConnectionFailed":{"httpStatusCode":401}}', '"usageLimitExceeded"')),
+      ),
+    ),
   listedSessions: {
     adapter: () =>
       createCodexAdapter({
@@ -232,6 +238,8 @@ describe('Codex AgentAdapter (recorded transcripts)', () => {
     expect(events).toContainEqual(
       expect.objectContaining({ type: 'tool-call-started', toolCallId: request?.toolCallId, kind: 'edit', detail: 'note.txt' }),
     )
+    const started = events.find((e) => e.type === 'tool-call-started' && e.toolCallId === request?.toolCallId)
+    expect(started, "a new file's content, for its diff outside git").toMatchObject({ input: { content: 'hello\n' } })
     expect(events).toContainEqual({ type: 'tool-call-completed', toolCallId: request?.toolCallId, isError: false, output: 'hello\n' })
     expect(events.at(-1)).toEqual({ type: 'turn-ended', outcome: 'success' })
     adapter.close()

@@ -33,7 +33,7 @@ export type ThreadItem =
       aggregatedOutput: string | null
       exitCode: number | null
     }
-  | { type: 'fileChange'; id: string; changes: { path: string; diff: string }[]; status: Status }
+  | { type: 'fileChange'; id: string; changes: { path: string; kind?: { type: 'add' | 'delete' | 'update' }; diff: string }[]; status: Status }
   | {
       type: 'mcpToolCall'
       id: string

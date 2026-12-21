@@ -251,7 +251,8 @@ export function applyAgentEvent(panel: PanelState, event: AgentEvent): PanelStat
       const stopRunning = (call: ToolCall) =>
         call.subagent?.status === 'running' ? { ...call, subagent: { ...call.subagent, status: 'stopped' as const } } : call
       const items = mapCalls(panel.items, stopRunning).map((item) => (item.kind === 'assistant' ? { ...item, streaming: false } : item))
-      if (event.outcome === 'error') {
+      // A turn refused at the usage limit already shows its usage notice.
+      if (event.outcome === 'error' && !event.usageLimit) {
         items.push({
           kind: 'error',
           id: `error-${items.length}`,

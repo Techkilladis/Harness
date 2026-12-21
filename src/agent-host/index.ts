@@ -10,7 +10,7 @@ import type { SetupAction } from '../shared/agent-setup'
 import type { LoggedEvent } from '../shared/event-log'
 import type { HostToRenderer, RendererToHost } from '../shared/protocol'
 import type { SpawnAcp } from './antigravity/acp'
-import { createAntigravityAdapter } from './antigravity/antigravity-adapter'
+import { createAntigravityAdapter, type AgyUsage } from './antigravity/antigravity-adapter'
 import * as antigravityReplay from './antigravity/replay'
 import { stdioAgy } from './antigravity/stdio'
 import { createClaudeAdapter, type ClaudeQuery } from './claude/claude-adapter'
@@ -84,10 +84,21 @@ const spawnAgy: SpawnAcp = HARNESS_ANTIGRAVITY_TRANSCRIPT
   ? antigravityReplay.replayTranscript(antigravityReplay.loadTranscript(HARNESS_ANTIGRAVITY_TRANSCRIPT))
   : (options) => stdioAgy(setup.binaryPath('antigravity'))(options)
 
+/** agy's quota, from `agy usage --json` (ACP reports none). Not used while replaying a transcript. */
+async function readAgyUsage(): Promise<AgyUsage> {
+  const { code, stdout } = await runCommand(setup.binaryPath('antigravity'), ['usage', '--json'])
+  if (code !== 0) throw new Error(`agy usage exited ${code}`)
+  return JSON.parse(stdout) as AgyUsage
+}
+
 const ADAPTERS: Record<AgentId, () => AgentAdapter> = {
   claude: () => createClaudeAdapter({ query: claudeQuery, claudePath: setup.binaryPath('claude'), listSessions: sdkListSessions }),
   codex: () => createCodexAdapter({ spawn: spawnCodex }),
-  antigravity: () => createAntigravityAdapter({ spawn: spawnAgy, ...(agySettingsPath ? { settingsPath: agySettingsPath } : {}) }),
+  antigravity: () =>
+    createAntigravityAdapter({
+      spawn: spawnAgy,
+      ...(agySettingsPath ? { settingsPath: agySettingsPath, readUsage: readAgyUsage } : {}),
+    }),
 }
 
 async function listAgentSessions(agent: AgentId, cwd: string): Promise<SessionSummary[]> {
