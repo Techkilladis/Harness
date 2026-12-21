@@ -7,6 +7,11 @@ export const DEFAULT_FALLBACK_REGION_SIZE = 48
 export const SMALL_REGION_AREA_RATIO = 0.25
 export const MAX_ANNOTATION_IMAGES = 6
 
+export interface ViewportSize {
+  width: number
+  height: number
+}
+
 export interface Rect {
   x: number
   y: number
@@ -33,7 +38,7 @@ export interface TreeNode {
 
 export interface FrozenTree {
   url: string
-  viewport: { width: number; height: number }
+  viewport: ViewportSize
   nodes: TreeNode[]
 }
 
@@ -51,42 +56,43 @@ export interface OverlayPin {
   comment: string
 }
 
-export interface LiveAnnotateSubmission {
-  kind: AnnotationKind
+interface AnnotationBase {
   selector: string
-  outerHtml: string
   rect: Rect
   url: string
-  viewport: { width: number; height: number }
+  viewport: ViewportSize
   comment: string
+}
+
+export type OverlayAnnotationPayload =
+  | (AnnotationBase & {
+      kind: 'element'
+      outerHtml: string
+      computedStyles?: Record<string, string>
+      reactPath?: string[]
+    })
+  | (AnnotationBase & {
+      kind: 'region'
+      elements?: string[]
+    })
+  | (AnnotationBase & {
+      kind: 'point'
+      hintSelector?: string
+    })
+
+export type LiveAnnotateSubmission = OverlayAnnotationPayload & {
+  /** Data URL of the Stage Snapshot captured for this Annotation. */
   snapshot: string
-  computedStyles?: Record<string, string>
-  reactPath?: string[]
-  elements?: string[]
-  hintSelector?: string
 }
 
 export type LiveAnnotateEvent =
   | { type: 'add'; annotation: LiveAnnotateSubmission }
   | { type: 'exit' }
 
-export interface Annotation {
+export type Annotation = LiveAnnotateSubmission & {
   id: number
   panelId: string
-  kind: AnnotationKind
-  selector: string
-  outerHtml: string
-  rect: Rect
-  url: string
-  viewport: { width: number; height: number }
   timestamp: number
-  comment: string
-  /** Data URL of the Stage Snapshot captured for this Annotation. */
-  snapshot: string
-  computedStyles?: Record<string, string>
-  reactPath?: string[]
-  elements?: string[]
-  hintSelector?: string
 }
 
 export type AnnotationGesture =
@@ -116,7 +122,7 @@ export function resolveTarget(tree: FrozenTree, point: Point): TreeNode | null {
   return best
 }
 
-function normalizeRect(start: Point, end: Point): Rect {
+export function normalizeRect(start: Point, end: Point): Rect {
   const x = Math.round(Math.min(start.x, end.x))
   const y = Math.round(Math.min(start.y, end.y))
   const width = Math.round(Math.abs(end.x - start.x))
@@ -124,7 +130,7 @@ function normalizeRect(start: Point, end: Point): Rect {
   return { x, y, width, height }
 }
 
-function rectContains(outer: Rect, inner: Rect): boolean {
+export function rectContains(outer: Rect, inner: Rect): boolean {
   return (
     inner.x >= outer.x &&
     inner.y >= outer.y &&
@@ -136,7 +142,7 @@ function rectContains(outer: Rect, inner: Rect): boolean {
 /** Returns a centered square fallback region clamped to the viewport. */
 export function fallbackRegionAround(
   point: Point,
-  viewport: { width: number; height: number },
+  viewport: ViewportSize,
   size = DEFAULT_FALLBACK_REGION_SIZE,
 ): Rect {
   const width = Math.min(size, Math.max(0, viewport.width))
@@ -147,7 +153,7 @@ export function fallbackRegionAround(
 }
 
 /** True when a region covers less than ~25% of the Stage viewport. */
-export function isSmallRegion(rect: Rect, viewport: { width: number; height: number }): boolean {
+export function isSmallRegion(rect: Rect, viewport: ViewportSize): boolean {
   const viewportArea = viewport.width * viewport.height
   if (viewportArea <= 0 || rect.width <= 0 || rect.height <= 0) return false
   return (rect.width * rect.height) / viewportArea < SMALL_REGION_AREA_RATIO

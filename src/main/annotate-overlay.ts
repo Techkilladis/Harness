@@ -1,6 +1,15 @@
 // Self-contained live Shadow DOM overlay injected into the Stage WebContentsView during Annotate mode.
 // Uses a per-session console prefix so main receives events without modifying the Target App's JS globals.
-import { DEFAULT_FALLBACK_REGION_SIZE, type OverlayPin } from '../shared/annotations'
+import {
+  DEFAULT_FALLBACK_REGION_SIZE,
+  fallbackRegionAround,
+  formatPointLabel,
+  formatRegionLabel,
+  normalizeRect,
+  rectContains,
+  trimOuterHtml,
+  type OverlayPin,
+} from '../shared/annotations'
 
 export const ANNOTATE_HOST_ID = '__harness-annotate-host'
 
@@ -13,9 +22,8 @@ export function buildAnnotateOverlayScript(token: string, initialPins: readonly 
   const HOST_ID = ${hostIdJson};
   const TOKEN = ${tokenJson};
   const SKIP = new Set(['HTML', 'BODY', 'SCRIPT', 'STYLE', 'META', 'LINK', 'NOSCRIPT', 'TITLE', 'HEAD']);
-  const MAX_HTML = 300;
   const DRAG_THRESHOLD = 8;
-  const FALLBACK_SIZE = ${DEFAULT_FALLBACK_REGION_SIZE};
+  const DEFAULT_FALLBACK_REGION_SIZE = ${DEFAULT_FALLBACK_REGION_SIZE};
   const STYLE_PROPS = [
     'display',
     'position',
@@ -33,13 +41,15 @@ export function buildAnnotateOverlayScript(token: string, initialPins: readonly 
 
   if (window.__harnessAnnotateCleanup) window.__harnessAnnotateCleanup();
 
+  ${trimOuterHtml.toString()}
+  ${normalizeRect.toString()}
+  ${rectContains.toString()}
+  ${fallbackRegionAround.toString()}
+  ${formatRegionLabel.toString()}
+  ${formatPointLabel.toString()}
+
   function emit(payload) {
     console.debug(TOKEN + JSON.stringify(payload));
-  }
-
-  function trimHtml(html) {
-    const collapsed = html.replace(/\\s+/g, ' ').trim();
-    return collapsed.length <= MAX_HTML ? collapsed : collapsed.slice(0, MAX_HTML - 1) + '…';
   }
 
   function partFor(el) {
@@ -117,7 +127,7 @@ export function buildAnnotateOverlayScript(token: string, initialPins: readonly 
     const info = {
       kind: 'element',
       selector: selectorFor(el),
-      outerHtml: trimHtml(el.outerHTML),
+      outerHtml: trimOuterHtml(el.outerHTML),
       rect: roundRect(el.getBoundingClientRect()),
       computedStyles: getComputedStyleSnapshot(el),
       url: location.href,
@@ -125,36 +135,6 @@ export function buildAnnotateOverlayScript(token: string, initialPins: readonly 
     };
     if (reactPath.length > 0) info.reactPath = reactPath;
     return info;
-  }
-
-  function formatRegionLabel(rect) {
-    return 'region (' + rect.width + '×' + rect.height + ' at ' + rect.x + ',' + rect.y + ')';
-  }
-
-  function formatPointLabel(x, y) {
-    return 'point (' + Math.round(x) + ',' + Math.round(y) + ')';
-  }
-
-  function fallbackRegionAround(x, y) {
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
-    const w = Math.min(FALLBACK_SIZE, Math.max(0, vw));
-    const h = Math.min(FALLBACK_SIZE, Math.max(0, vh));
-    return {
-      x: Math.round(Math.min(Math.max(0, x - w / 2), Math.max(0, vw - w))),
-      y: Math.round(Math.min(Math.max(0, y - h / 2), Math.max(0, vh - h))),
-      width: w,
-      height: h,
-    };
-  }
-
-  function rectContains(outer, inner) {
-    return (
-      inner.x >= outer.x &&
-      inner.y >= outer.y &&
-      inner.x + inner.width <= outer.x + outer.width &&
-      inner.y + inner.height <= outer.y + outer.height
-    );
   }
 
   function elementsInsideRect(rect) {
@@ -465,15 +445,6 @@ export function buildAnnotateOverlayScript(token: string, initialPins: readonly 
     });
   }
 
-  function normalizeRect(start, end) {
-    return {
-      x: Math.round(Math.min(start.x, end.x)),
-      y: Math.round(Math.min(start.y, end.y)),
-      width: Math.round(Math.abs(end.x - start.x)),
-      height: Math.round(Math.abs(end.y - start.y)),
-    };
-  }
-
   function onPointerDown(e) {
     const path = e.composedPath ? e.composedPath() : [];
     if (path.includes(popover) || selectedInfo || e.button !== 0 || e.altKey) return;
@@ -516,7 +487,6 @@ export function buildAnnotateOverlayScript(token: string, initialPins: readonly 
       {
         kind: 'region',
         selector: formatRegionLabel(rect),
-        outerHtml: '',
         rect,
         elements,
         url: location.href,
@@ -582,8 +552,7 @@ export function buildAnnotateOverlayScript(token: string, initialPins: readonly 
       const y = Math.round(e.clientY);
       const info = {
         kind: 'point',
-        selector: formatPointLabel(x, y),
-        outerHtml: '',
+        selector: formatPointLabel({ x, y }),
         rect: { x, y, width: 0, height: 0 },
         url: location.href,
         viewport: { width: window.innerWidth, height: window.innerHeight },
@@ -594,12 +563,14 @@ export function buildAnnotateOverlayScript(token: string, initialPins: readonly 
     }
     const el = hoveredEl || pickElement(e.clientX, e.clientY);
     if (!el) {
-      const rect = fallbackRegionAround(e.clientX, e.clientY);
+      const rect = fallbackRegionAround(
+        { x: e.clientX, y: e.clientY },
+        { width: window.innerWidth, height: window.innerHeight },
+      );
       openPopover(
         {
           kind: 'region',
           selector: formatRegionLabel(rect),
-          outerHtml: '',
           rect,
           elements: [],
           url: location.href,

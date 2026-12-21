@@ -1,5 +1,5 @@
 import type { ImageAttachment } from '../shared/agent'
-import type { Annotation, Rect } from '../shared/annotations'
+import type { Annotation, Rect, ViewportSize } from '../shared/annotations'
 import { imageFromDataUrl } from '../shared/attachments'
 
 function loadImage(src: string): Promise<HTMLImageElement> {
@@ -36,11 +36,13 @@ export async function markupSnapshot(
     const w = annotation.rect.width * scaleX
     const h = annotation.rect.height * scaleY
 
-    ctx.fillStyle = 'rgba(248, 81, 73, 0.14)'
-    ctx.fillRect(x, y, w, h)
-    ctx.strokeStyle = '#f85149'
-    ctx.lineWidth = Math.max(2, 2 * scale)
-    ctx.strokeRect(x, y, w, h)
+    if (annotation.kind !== 'point') {
+      ctx.fillStyle = 'rgba(248, 81, 73, 0.14)'
+      ctx.fillRect(x, y, w, h)
+      ctx.strokeStyle = '#f85149'
+      ctx.lineWidth = Math.max(2, 2 * scale)
+      ctx.strokeRect(x, y, w, h)
+    }
 
     const radius = Math.max(11, 11 * scale)
     const cx = Math.min(Math.max(radius + 2, x), canvas.width - radius - 2)
@@ -67,7 +69,7 @@ export async function markupSnapshot(
 export async function cropRegion(
   snapshotUrl: string,
   rect: Rect,
-  viewport: { width: number; height: number },
+  viewport: ViewportSize,
   name: string,
 ): Promise<ImageAttachment | null> {
   const img = await loadImage(snapshotUrl)

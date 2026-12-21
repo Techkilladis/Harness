@@ -27,7 +27,7 @@ import {
 } from '../shared/dock-layout'
 import { cancelQueued, editQueued, enqueue, takeNext } from '../shared/prompt-queue'
 import { findLocalUrls, markAllSeen, recordDetectedUrl, selectStageUrl, shouldAutoSwitch, type StageUrls } from '../shared/stage-urls'
-import type { Annotation } from '../shared/annotations'
+import type { Annotation, LiveAnnotateSubmission } from '../shared/annotations'
 import { onHostMessage, sendToHost } from './agent-port'
 import { AGENT_NAMES } from './agents'
 import { findOverlaps, type Overlap } from '../shared/edge-signals'
@@ -103,7 +103,7 @@ interface HarnessState {
   loadStageUrl(url: string): Promise<void>
   markStageUrlsSeen(): void
   checkStageUrlsServing(): Promise<void>
-  addAnnotation(input: Omit<Annotation, 'id' | 'panelId' | 'timestamp'>): Annotation | null
+  addAnnotation(input: LiveAnnotateSubmission): Annotation | null
   removeAnnotation(id: number): void
   clearPanelAnnotations(panelId: string): void
 }
@@ -117,6 +117,7 @@ const DEFAULT_AGENT_SETTINGS: Record<AgentId, AgentSettings> = {
 let nextPanel = 1
 let nextListRequest = 1
 let nextQueuedId = 1
+let nextLocalPrompt = 1
 let nextAnnotationId = 1
 const pendingListRequests = new Map<string, AgentId>()
 /** The project whose remembered Stage URLs have been read back; nothing is saved before then. */
@@ -134,7 +135,7 @@ function startTurn(panelId: string, prompt: string, images: readonly ImageAttach
   updatePanel(panelId, (panel) => ({
     ...panel,
     working: true,
-    items: [...panel.items, { kind: 'user', id: `user-${panel.items.length}`, text: prompt, ...attached }],
+    items: [...panel.items, { kind: 'user', id: `user-local-${nextLocalPrompt++}`, text: prompt, ...attached }],
   }))
   sendToHost({ type: 'start-turn', panelId, prompt, ...attached })
 }

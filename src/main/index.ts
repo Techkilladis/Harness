@@ -4,7 +4,7 @@ import updaterPkg from 'electron-updater'
 import { randomBytes } from 'node:crypto'
 import { join } from 'node:path'
 import type { AgentId, AgentSettings } from '../shared/agent'
-import type { FrozenTree, LiveAnnotateSubmission, OverlayPin } from '../shared/annotations'
+import type { FrozenTree, OverlayAnnotationPayload, OverlayPin } from '../shared/annotations'
 import type { DockLayout } from '../shared/dock-layout'
 import { AGENT_PORT_MESSAGE, IPC, type StageBounds } from '../shared/protocol'
 import type { StageUrlEntry } from '../shared/stage-urls'
@@ -90,7 +90,7 @@ function createWindow(agentHost: Electron.UtilityProcess): BrowserWindow {
   stage.webContents.on('console-message', (details) => {
     const message = details.message
     if (typeof message !== 'string' || !message.startsWith(annotateToken)) return
-    let payload: { type: string; open?: boolean; annotation?: Omit<LiveAnnotateSubmission, 'snapshot'> }
+    let payload: { type: string; open?: boolean; annotation?: OverlayAnnotationPayload }
     try {
       payload = JSON.parse(message.slice(annotateToken.length))
     } catch {
