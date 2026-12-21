@@ -1,3 +1,4 @@
+import { Check } from 'lucide-react'
 import type { CSSProperties } from 'react'
 import { usageNotice } from '../../shared/edge-signals'
 import { getTrayStatus, showsInTray, sortTrayPanels, type TrayStatus } from '../../shared/tray'
@@ -60,13 +61,18 @@ export function Tray() {
             >
               <span className="tray-card-header">
                 <span className={`agent-dot ${panel.agent}`} />
-                <span className="tray-card-title">{name}</span>
+                <span className="tray-card-title">
+                  {AGENT_NAMES[panel.agent]} <span className="tray-card-session">· {name}</span>
+                </span>
                 {overlap && (
                   <span className="panel-badge overlap" title={overlap}>
                     Overlap
                   </span>
                 )}
-                <span className="tray-card-status">{STATUS_LABELS[status]}</span>
+                <span className={`tray-card-status${status === 'working' ? ' shimmer' : ''}`}>
+                  {status === 'done' && <Check aria-hidden="true" />}
+                  {STATUS_LABELS[status]}
+                </span>
               </span>
               {request && (
                 <span className="tray-card-detail">

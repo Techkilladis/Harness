@@ -1,5 +1,25 @@
-/* Tokens from DESIGN.md ("Gallery, calm"). The full design pass is P1.17a. */
+/* Tokens from DESIGN.md ("Gallery, calm"): monochrome, airy, surfaces separated by fill. */
 :root {
+  --font: 'Geist Variable', 'Geist', system-ui, 'Segoe UI', sans-serif;
+  --font-mono: 'Geist Mono Variable', 'Geist Mono', ui-monospace, 'Cascadia Mono', monospace;
+
+  --radius-ref: 6px;
+  --radius-control: 8px;
+  --radius-control-l: 10px;
+  --radius-track: 12px;
+  --radius-message: 14px;
+  --radius-card: 16px;
+  --radius-float: 18px;
+  --radius-pill: 999px;
+
+  --spring: cubic-bezier(0.34, 1.4, 0.64, 1);
+  --duration: 320ms;
+
+  --claude: #d97757;
+  --codex: #3fa37a;
+  --antigravity: #4c7df0;
+  --on-add: #fff;
+
   --bg: #fff;
   --surface: #fafafa;
   --surface-2: #f1f1f1;
@@ -9,16 +29,16 @@
   --fg-2: #666;
   --fg-3: #a3a3a3;
   --add: #1a7f37;
-  --on-add: #fff;
   --del: #cf222e;
-  --claude: #d97757;
-  --codex: #3fa37a;
-  --antigravity: #4c7df0;
-  color-scheme: light dark;
+  --add-tint: rgb(26 127 55 / 0.1);
+  --del-tint: rgb(207 34 46 / 0.1);
+  --shadow-float: 0 12px 40px rgb(0 0 0 / 0.12), 0 0 0 1px #e5e5e5;
+  --shadow-menu: 0 8px 24px rgb(0 0 0 / 0.1), 0 0 0 1px var(--border);
+  color-scheme: light;
 }
 
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme='light']) {
     --bg: #000;
     --surface: #0a0a0a;
     --surface-2: #161616;
@@ -29,7 +49,30 @@
     --fg-3: #666;
     --add: #3fb950;
     --del: #f85149;
+    --add-tint: rgb(63 185 80 / 0.13);
+    --del-tint: rgb(248 81 73 / 0.13);
+    --shadow-float: 0 12px 40px rgb(0 0 0 / 0.7), 0 0 0 1px #222;
+    --shadow-menu: 0 8px 24px rgb(0 0 0 / 0.6), 0 0 0 1px #222;
+    color-scheme: dark;
   }
+}
+
+:root[data-theme='dark'] {
+  --bg: #000;
+  --surface: #0a0a0a;
+  --surface-2: #161616;
+  --border: #1f1f1f;
+  --hover: #1a1a1a;
+  --fg: #ededed;
+  --fg-2: #a1a1a1;
+  --fg-3: #666;
+  --add: #3fb950;
+  --del: #f85149;
+  --add-tint: rgb(63 185 80 / 0.13);
+  --del-tint: rgb(248 81 73 / 0.13);
+  --shadow-float: 0 12px 40px rgb(0 0 0 / 0.7), 0 0 0 1px #222;
+  --shadow-menu: 0 8px 24px rgb(0 0 0 / 0.6), 0 0 0 1px #222;
+  color-scheme: dark;
 }
 
 * {
@@ -46,7 +89,8 @@ body,
 body {
   background: var(--bg);
   color: var(--fg);
-  font: 14px/22px system-ui, 'Segoe UI', sans-serif;
+  font: 14px/22px var(--font);
+  -webkit-font-smoothing: antialiased;
 }
 
 button,
@@ -56,12 +100,51 @@ input {
   color: inherit;
 }
 
+button {
+  cursor: pointer;
+}
+
+code,
+pre,
+kbd {
+  font-family: var(--font-mono);
+}
+
+:focus-visible {
+  outline: 2px solid var(--fg-3);
+  outline-offset: 2px;
+}
+
+/* Lucide: 16px, 1.5 stroke, round caps and joins, currentColor. */
+svg.lucide {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  stroke-width: 1.5;
+}
+
 .pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   border: 0;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   padding: 6px 16px;
   background: var(--surface-2);
+  font-weight: 500;
   cursor: pointer;
+  transition:
+    background var(--duration) var(--spring),
+    transform var(--duration) var(--spring);
+}
+
+.pill:hover:not(:disabled) {
+  background: var(--hover);
+}
+
+.pill:active:not(:disabled) {
+  transform: scale(0.97);
 }
 
 .pill.primary {
@@ -69,9 +152,190 @@ input {
   color: var(--bg);
 }
 
+.pill.primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--fg) 85%, var(--bg));
+}
+
 .pill:disabled {
   opacity: 0.4;
   cursor: default;
+}
+
+/* Quiet controls sit at fg-3 until hovered. */
+.icon-button {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--fg-3);
+  transition:
+    background var(--duration) var(--spring),
+    color var(--duration) var(--spring);
+}
+
+.icon-button:hover,
+.icon-button[aria-expanded='true'] {
+  background: var(--hover);
+  color: var(--fg);
+}
+
+.ghost {
+  padding: 2px 8px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--fg-2);
+  font-size: 12.5px;
+}
+
+.ghost:hover {
+  background: var(--hover);
+  color: var(--fg);
+}
+
+.round-button {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--fg);
+  color: var(--bg);
+  transition:
+    opacity var(--duration) var(--spring),
+    transform var(--duration) var(--spring);
+}
+
+.round-button:active:not(:disabled) {
+  transform: scale(0.92);
+}
+
+.round-button:disabled {
+  opacity: 0.25;
+  cursor: default;
+}
+
+.round-button.stop {
+  background: var(--surface-2);
+  color: var(--fg);
+}
+
+.round-button.stop svg.lucide {
+  width: 12px;
+  height: 12px;
+  fill: currentColor;
+}
+
+/* Popover menus. */
+.popover-anchor {
+  position: relative;
+}
+
+.menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 20;
+  min-width: 160px;
+  padding: 4px;
+  border-radius: var(--radius-track);
+  background: var(--bg);
+  box-shadow: var(--shadow-menu);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  animation: pop var(--duration) var(--spring) both;
+}
+
+.menu-right {
+  left: auto;
+  right: 0;
+}
+
+.menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  text-align: left;
+  font-size: 13px;
+  font-weight: 400;
+}
+
+.menu-item:hover {
+  background: var(--hover);
+}
+
+@keyframes pop {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.98);
+  }
+}
+
+/* Working: a monochrome text shimmer. */
+.shimmer {
+  background: linear-gradient(90deg, var(--fg-3) 0%, var(--fg) 50%, var(--fg-3) 100%) 0 0 / 200% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: shimmer 1.8s linear infinite;
+}
+
+@keyframes shimmer {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: -100% 0;
+  }
+}
+
+/* New messages rise 8px and fade in. */
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+/* Needs attention: a soft pulsing ring. */
+@keyframes attention {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--fg) 35%, transparent);
+  }
+  70%,
+  100% {
+    box-shadow: 0 0 0 10px transparent;
+  }
+}
+
+/* prefers-reduced-motion turns every animation off. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+.launch-theme {
+  position: fixed;
+  top: 12px;
+  left: 12px;
 }
 
 .launch {
@@ -217,19 +481,8 @@ input {
 }
 
 .dock-action-button {
-  display: grid;
-  place-items: center;
-  width: 26px;
-  height: 26px;
-  padding: 0;
-  border-radius: 6px;
-  font-size: 14px;
-  color: var(--fg-2);
-}
-
-.dock-action-button:hover {
-  background: var(--hover);
-  color: var(--fg);
+  width: 28px;
+  height: 28px;
 }
 
 .dock-add-anchor {
@@ -237,18 +490,7 @@ input {
 }
 
 .dock-add-menu {
-  position: absolute;
-  top: calc(100% + 4px);
-  right: 0;
-  z-index: 20;
   min-width: 150px;
-  padding: 4px;
-  border-radius: 12px;
-  background: var(--bg);
-  box-shadow: 0 8px 24px rgb(0 0 0 / 0.14), 0 0 0 1px var(--border);
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
 }
 
 .dock-add-item {
@@ -297,8 +539,6 @@ input {
 
 .dock-toggle {
   margin-left: auto;
-  font-size: 12.5px;
-  white-space: nowrap;
 }
 
 .agent-panel {
@@ -314,7 +554,7 @@ input {
   display: flex;
   gap: 4px;
   padding: 4px;
-  border-radius: 12px;
+  border-radius: var(--radius-track);
   background: var(--surface-2);
 }
 
@@ -322,8 +562,9 @@ input {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  padding: 2px 12px;
-  border-radius: 8px;
+  padding: 4px 12px;
+  border-radius: var(--radius-control);
+  transition: background var(--duration) var(--spring);
 }
 
 .tab.active {
@@ -352,6 +593,7 @@ input {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
   margin: 16px 0 8px;
   font-size: 16px;
   font-weight: 600;
@@ -375,6 +617,7 @@ input {
 
 .message {
   overflow-wrap: anywhere;
+  animation: rise 500ms var(--spring) both;
 }
 
 .message.user,
@@ -417,7 +660,7 @@ input {
   padding: 1px 5px;
   border-radius: 6px;
   background: var(--surface-2);
-  font-family: ui-monospace, 'Cascadia Mono', monospace;
+  font-family: var(--font-mono);
   font-size: 12.5px;
 }
 
@@ -460,7 +703,7 @@ input {
 .message.user {
   margin-left: 36px;
   padding: 10px 14px;
-  border-radius: 14px;
+  border-radius: var(--radius-message);
   background: var(--surface-2);
 }
 
@@ -473,13 +716,15 @@ input {
 }
 
 .composer {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 12px;
-  border-radius: 18px;
+  margin: 0 -8px;
+  padding: 12px 14px 10px;
+  border-radius: var(--radius-float);
   background: var(--bg);
-  box-shadow: 0 4px 24px rgb(0 0 0 / 0.12);
+  box-shadow: var(--shadow-float);
 }
 
 .composer textarea {
@@ -487,6 +732,10 @@ input {
   border: 0;
   outline: none;
   background: transparent;
+}
+
+.composer textarea::placeholder {
+  color: var(--fg-3);
 }
 
 .composer .send {
@@ -513,14 +762,21 @@ input {
   width: min(480px, 100%);
 }
 
+.url-globe {
+  position: absolute;
+  left: 12px;
+  color: var(--fg-3);
+  pointer-events: none;
+}
+
 .url-pill {
   width: 100%;
-  padding: 6px 36px 6px 16px;
+  padding: 6px 36px 6px 34px;
   border: 0;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   outline: none;
   background: var(--surface-2);
-  font-family: ui-monospace, 'Cascadia Mono', monospace;
+  font-family: var(--font-mono);
   font-size: 12.5px;
 }
 
@@ -568,9 +824,9 @@ input {
   max-height: 360px;
   overflow-y: auto;
   padding: 4px;
-  border-radius: 12px;
+  border-radius: var(--radius-track);
   background: var(--bg);
-  box-shadow: 0 8px 24px rgb(0 0 0 / 0.12), 0 0 0 1px var(--border);
+  box-shadow: var(--shadow-menu);
 }
 
 .url-menu ul {
@@ -602,7 +858,7 @@ input {
   display: flex;
   align-items: center;
   gap: 6px;
-  font-family: ui-monospace, 'Cascadia Mono', monospace;
+  font-family: var(--font-mono);
   font-size: 12.5px;
 }
 
@@ -660,20 +916,25 @@ input {
 }
 
 .tool-group > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   color: var(--fg-2);
+  font-size: 12.5px;
 }
 
-.tool-group > summary::after {
-  content: ' ⌄';
+.disclosure {
   color: var(--fg-3);
+  transition: transform var(--duration) var(--spring);
 }
 
-.tool-group[open] > summary::after {
-  content: ' ⌃';
+details[open] > summary > .disclosure {
+  transform: rotate(180deg);
 }
 
 .tool-running {
   color: var(--fg-3);
+  font-size: 12px;
 }
 
 .tool-rail {
@@ -685,18 +946,38 @@ input {
   border-left: 1px solid var(--border);
 }
 
+.tool-call > summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 12.5px;
+}
+
+.tool-call > summary > svg.lucide {
+  color: var(--fg-3);
+  width: 14px;
+  height: 14px;
+}
+
 .tool-name {
-  font-weight: 600;
+  flex: none;
+  font-weight: 500;
 }
 
 .tool-call code {
-  font-family: ui-monospace, 'Cascadia Mono', monospace;
-  font-size: 12.5px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 12px;
   color: var(--fg-2);
 }
 
 .tool-failed {
   color: var(--del);
+  font-size: 12px;
 }
 
 .tool-output {
@@ -704,9 +985,9 @@ input {
   overflow: auto;
   margin: 6px 0 0;
   padding: 10px 12px;
-  border-radius: 12px;
+  border-radius: var(--radius-track);
   background: var(--bg);
-  font-family: ui-monospace, 'Cascadia Mono', monospace;
+  font-family: var(--font-mono);
   font-size: 12px;
   white-space: pre-wrap;
 }
@@ -714,30 +995,28 @@ input {
 /* Subagent: a nested block on the parent's rail, collapsed to its name and a live status line. */
 .subagent > summary {
   display: flex;
-  gap: 8px;
-  align-items: baseline;
+  gap: 6px;
+  align-items: center;
   min-width: 0;
   cursor: pointer;
   list-style: none;
+  font-size: 12.5px;
 }
 
 .subagent > summary::-webkit-details-marker {
   display: none;
 }
 
-.subagent > summary::after {
-  content: '⌄';
+.subagent > summary > svg.lucide:first-child {
   color: var(--fg-3);
-}
-
-.subagent[open] > summary::after {
-  content: '⌃';
+  width: 14px;
+  height: 14px;
 }
 
 .subagent-tag {
   flex: none;
   padding: 1px 8px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--surface-2);
   color: var(--fg-2);
   font-size: 11.5px;
@@ -770,20 +1049,10 @@ input {
 /* Permission card: inverted, with a soft pulsing ring while it waits. */
 .permission-card {
   padding: 16px 18px;
-  border-radius: 18px;
+  border-radius: var(--radius-float);
   background: var(--fg);
   color: var(--bg);
   animation: attention 2.2s ease-in-out infinite;
-}
-
-@keyframes attention {
-  0%,
-  100% {
-    box-shadow: 0 0 0 0 rgb(128 128 128 / 0.45);
-  }
-  50% {
-    box-shadow: 0 0 0 6px rgb(128 128 128 / 0);
-  }
 }
 
 .permission-label {
@@ -804,7 +1073,7 @@ input {
   padding: 8px 12px;
   border-radius: 10px;
   background: rgb(128 128 128 / 0.18);
-  font-family: ui-monospace, 'Cascadia Mono', monospace;
+  font-family: var(--font-mono);
   font-size: 12.5px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -838,12 +1107,6 @@ input {
 
 .quiet:hover {
   opacity: 1;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .permission-card {
-    animation: none;
-  }
 }
 
 /* Recent projects (launch) */
@@ -901,12 +1164,35 @@ input {
 
 /* Session picker (Agent Panel) */
 .session-trigger {
-  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 75%;
+  padding: 2px 8px 2px 4px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  font-weight: 600;
   text-align: left;
+  transition: background var(--duration) var(--spring);
+}
+
+.session-trigger:hover,
+.session-trigger[aria-expanded='true'] {
+  background: var(--hover);
+}
+
+.session-title {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  max-width: 75%;
+}
+
+.session-trigger > svg.lucide {
+  width: 14px;
+  height: 14px;
+  color: var(--fg-3);
 }
 
 .session-picker {
@@ -1024,20 +1310,67 @@ input {
 }
 
 .diff-block {
-  border-radius: 10px;
-  background: var(--surface-2);
-  padding: 6px 10px;
-  font-size: 13px;
+  font-size: 12.5px;
 }
 
-.diff-block > summary,
+.diff-block > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 auto;
+  padding: 5px 14px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
+  cursor: pointer;
+  list-style: none;
+  transition: background var(--duration) var(--spring);
+}
+
+.diff-block > summary:hover {
+  background: var(--hover);
+}
+
+.diff-block > summary > svg.lucide {
+  color: var(--fg-3);
+  width: 14px;
+  height: 14px;
+}
+
+.diff-block:not([open]) {
+  text-align: center;
+}
+
+.diff-block[open] > summary {
+  display: flex;
+  width: fit-content;
+}
+
+.diff-review {
+  padding: 1px 8px;
+  border-radius: var(--radius-pill);
+  background: var(--bg);
+  color: var(--fg-2);
+  font-size: 12px;
+  font-weight: 500;
+}
+
 .diff-file > summary {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 8px;
   cursor: pointer;
   list-style: none;
+}
+
+.diff-file > summary > svg.lucide:first-child {
+  color: var(--fg-3);
+  width: 14px;
+  height: 14px;
+}
+
+.diff-file > summary .diff-path {
+  flex: 1;
+  min-width: 0;
 }
 
 .diff-block > summary::-webkit-details-marker,
@@ -1048,18 +1381,18 @@ input {
 .diff-files {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  margin-top: 8px;
+  gap: 8px;
+  margin-top: 10px;
 }
 
 .diff-file {
-  border-radius: 8px;
-  background: var(--bg);
-  padding: 6px 8px;
+  border-radius: var(--radius-card);
+  background: var(--surface-2);
+  padding: 8px 12px;
 }
 
 .diff-path {
-  font-family: ui-monospace, 'Cascadia Mono', monospace;
+  font-family: var(--font-mono);
   font-size: 12px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1067,7 +1400,7 @@ input {
 }
 
 .diff-stats {
-  font-family: ui-monospace, 'Cascadia Mono', monospace;
+  font-family: var(--font-mono);
   font-size: 12px;
   white-space: nowrap;
 }
@@ -1081,9 +1414,12 @@ input {
 }
 
 .diff-patch {
-  margin: 6px 0 0;
+  margin: 8px 0 0;
+  padding: 8px;
+  border-radius: var(--radius-control-l);
+  background: var(--bg);
   overflow-x: auto;
-  font-family: ui-monospace, 'Cascadia Mono', monospace;
+  font-family: var(--font-mono);
   font-size: 12px;
   line-height: 18px;
 }
@@ -1094,12 +1430,12 @@ input {
 }
 
 .diff-line.add {
-  background: color-mix(in srgb, var(--add) 14%, transparent);
+  background: var(--add-tint);
   color: var(--add);
 }
 
 .diff-line.del {
-  background: color-mix(in srgb, var(--del) 14%, transparent);
+  background: var(--del-tint);
   color: var(--del);
 }
 
@@ -1118,7 +1454,29 @@ input {
 .composer-right {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
+}
+
+.composer-icon {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--fg-3);
+  transition:
+    background var(--duration) var(--spring),
+    color var(--duration) var(--spring);
+}
+
+.composer-icon:hover,
+.composer-icon[aria-expanded='true'] {
+  background: var(--hover);
+  color: var(--fg);
 }
 
 .composer-popover-anchor {
@@ -1129,30 +1487,24 @@ input {
 
 .model-trigger {
   padding: 4px 8px;
-  border-radius: 8px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
   font-size: 12.5px;
-  color: var(--fg-2);
+  color: var(--fg-3);
+  transition:
+    background var(--duration) var(--spring),
+    color var(--duration) var(--spring);
 }
 
 .model-trigger:hover,
-.mode-trigger:hover {
+.model-trigger[aria-expanded='true'] {
   background: var(--hover);
   color: var(--fg);
 }
 
-.mode-trigger {
-  display: grid;
-  place-items: center;
-  width: 30px;
-  height: 30px;
-  padding: 0;
-  border-radius: 999px;
-  color: var(--fg-2);
-}
-
 .mode-trigger.danger {
   color: var(--del);
-  opacity: 1;
 }
 
 .composer-menu {
@@ -1162,12 +1514,13 @@ input {
   z-index: 15;
   min-width: 220px;
   padding: 4px;
-  border-radius: 12px;
+  border-radius: var(--radius-track);
   background: var(--bg);
-  box-shadow: 0 8px 24px rgb(0 0 0 / 0.14), 0 0 0 1px var(--border);
+  box-shadow: var(--shadow-menu);
   display: flex;
   flex-direction: column;
   gap: 2px;
+  animation: pop var(--duration) var(--spring) both;
 }
 
 .composer-menu-right {
@@ -1227,9 +1580,9 @@ input {
   z-index: 16;
   min-width: 120px;
   padding: 4px;
-  border-radius: 12px;
+  border-radius: var(--radius-track);
   background: var(--bg);
-  box-shadow: 0 8px 24px rgb(0 0 0 / 0.14), 0 0 0 1px var(--border);
+  box-shadow: var(--shadow-menu);
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -1301,18 +1654,20 @@ input {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 10px 12px;
-  border-radius: 14px;
+  padding: 12px 14px;
+  border-radius: var(--radius-card);
   background: var(--bg);
-  box-shadow: 0 8px 24px rgb(0 0 0 / 0.14), 0 0 0 1px var(--border);
-  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease;
+  box-shadow: var(--shadow-float);
+  transition:
+    transform var(--duration) var(--spring),
+    opacity 180ms ease;
   transform-origin: bottom center;
   z-index: calc(100 - var(--tray-index, 0));
 }
 
 /* Collapsed Sonner-style stack until hovered or focused. */
 .tray:not(:hover):not(:focus-within) .tray-card {
-  transform: translateY(calc(var(--tray-index, 0) * -10px)) scale(calc(1 - var(--tray-index, 0) * 0.04));
+  transform: translateY(calc(var(--tray-index, 0) * -10px)) scale(calc(1 - var(--tray-index, 0) * 0.06));
 }
 
 .tray:not(:hover):not(:focus-within) .tray-card:not(:first-child) {
@@ -1360,10 +1715,28 @@ input {
   font-weight: 600;
 }
 
+.tray-card-session {
+  font-weight: 400;
+  color: var(--fg-2);
+}
+
+.tray-card.needs-approval .tray-card-session {
+  color: inherit;
+  opacity: 0.75;
+}
+
 .tray-card-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   flex: none;
   font-size: 12px;
   color: var(--fg-2);
+}
+
+.tray-card-status > svg.lucide {
+  width: 13px;
+  height: 13px;
 }
 
 .tray-card.needs-approval .tray-card-status {
@@ -1375,7 +1748,7 @@ input {
   padding: 4px 8px;
   border-radius: 8px;
   background: rgb(128 128 128 / 0.18);
-  font-family: ui-monospace, 'Cascadia Mono', monospace;
+  font-family: var(--font-mono);
   font-size: 11.5px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1392,20 +1765,7 @@ input {
   font-size: 12px;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .tray-card {
-    transition: none;
-  }
-  .tray-card.needs-approval {
-    animation: none;
-  }
-}
-
 /* Composer @file and /command pickers (P1.12) */
-.composer {
-  position: relative;
-}
-
 .composer-suggestions {
   position: absolute;
   left: 0;
@@ -1415,9 +1775,9 @@ input {
   max-height: 240px;
   overflow-y: auto;
   padding: 4px;
-  border-radius: 12px;
+  border-radius: var(--radius-track);
   background: var(--bg);
-  box-shadow: 0 8px 24px rgb(0 0 0 / 0.14), 0 0 0 1px var(--border);
+  box-shadow: var(--shadow-menu);
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -1445,7 +1805,7 @@ input {
 
 .suggestion-path,
 .suggestion-name {
-  font-family: ui-monospace, 'Cascadia Mono', monospace;
+  font-family: var(--font-mono);
   font-size: 12.5px;
 }
 
@@ -1488,7 +1848,7 @@ input {
 }
 
 .terminal-hint-text code {
-  font-family: ui-monospace, 'Cascadia Mono', monospace;
+  font-family: var(--font-mono);
   font-size: 12px;
 }
 
@@ -1721,7 +2081,7 @@ input {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-family: ui-monospace, 'Cascadia Mono', monospace;
+  font-family: var(--font-mono);
   font-size: 12px;
 }
 
@@ -1732,7 +2092,7 @@ input {
   border: 0;
   border-radius: 8px;
   background: var(--surface-2);
-  font-family: ui-monospace, 'Cascadia Mono', monospace;
+  font-family: var(--font-mono);
   font-size: 12px;
 }
 
@@ -1761,7 +2121,7 @@ input {
   padding: 8px 10px;
   border-radius: 8px;
   background: var(--surface-2);
-  font-family: ui-monospace, 'Cascadia Mono', monospace;
+  font-family: var(--font-mono);
   font-size: 12px;
   overflow-wrap: anywhere;
 }
@@ -1784,7 +2144,7 @@ input {
   border-radius: 8px;
   background: var(--surface-2);
   color: var(--fg-2);
-  font: 12px/18px ui-monospace, 'Cascadia Mono', monospace;
+  font: 12px/18px var(--font-mono);
   white-space: pre-wrap;
 }
 

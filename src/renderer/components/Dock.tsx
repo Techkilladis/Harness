@@ -1,3 +1,4 @@
+import { ArrowLeftRight, PanelLeftClose, PanelRightClose, Plus, Settings } from 'lucide-react'
 import { useRef, useState, type DragEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import type { AgentId } from '../../shared/agent'
 import { AGENT_NAMES } from '../agents'
@@ -5,6 +6,7 @@ import type { PanelState } from '../chat'
 import { useSetup } from '../setup'
 import { useHarness } from '../store'
 import { AgentPanel } from './AgentPanel'
+import { ThemeToggle } from './ThemeToggle'
 
 const AGENT_IDS: AgentId[] = ['claude', 'codex', 'antigravity']
 
@@ -227,23 +229,23 @@ export function Dock() {
                     <div className="dock-add-anchor">
                       <button
                         type="button"
-                        className="quiet dock-action-button"
+                        className="icon-button dock-action-button"
                         aria-label="New Agent Panel"
                         aria-haspopup="menu"
                         aria-expanded={addMenuAreaId === area.id}
                         title="New Agent Panel"
                         onClick={() => setAddMenuAreaId((current) => (current === area.id ? null : area.id))}
                       >
-                        +
+                        <Plus aria-hidden="true" />
                       </button>
                       {addMenuAreaId === area.id && (
-                        <div className="dock-add-menu" role="menu" aria-label="Choose Agent">
+                        <div className="menu menu-right dock-add-menu" role="menu" aria-label="Choose Agent">
                           {AGENT_IDS.map((agentId) => (
                             <button
                               key={agentId}
                               type="button"
                               role="menuitem"
-                              className="composer-menu-item dock-add-item"
+                              className="menu-item dock-add-item"
                               onClick={() => {
                                 addPanel(agentId, area.id)
                                 setAddMenuAreaId(null)
@@ -258,32 +260,33 @@ export function Dock() {
                     </div>
                     {index === 0 && (
                       <>
+                        <ThemeToggle className="icon-button dock-action-button" />
                         <button
                           type="button"
-                          className="quiet dock-action-button"
+                          className="icon-button dock-action-button"
                           aria-label="Settings"
                           title="Settings → Agents"
                           onClick={openSettings}
                         >
-                          ⚙
+                          <Settings aria-hidden="true" />
                         </button>
                         <button
                           type="button"
-                          className="quiet dock-action-button"
+                          className="icon-button dock-action-button"
                           aria-label={dock.side === 'left' ? 'Move Dock to right' : 'Move Dock to left'}
                           title={dock.side === 'left' ? 'Move Dock to right' : 'Move Dock to left'}
                           onClick={toggleDockSide}
                         >
-                          ⇄
+                          <ArrowLeftRight aria-hidden="true" />
                         </button>
                         <button
                           type="button"
-                          className="quiet dock-action-button"
+                          className="icon-button dock-action-button"
                           aria-label="Hide Dock"
                           title="Hide Dock (Ctrl+B)"
                           onClick={() => setDockHidden(true)}
                         >
-                          ✕
+                          {dock.side === 'left' ? <PanelLeftClose aria-hidden="true" /> : <PanelRightClose aria-hidden="true" />}
                         </button>
                       </>
                     )}

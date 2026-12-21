@@ -1,3 +1,4 @@
+import { ChevronDown, Globe, PanelLeft, PanelRight } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import type { StageUrlEntry } from '../../shared/stage-urls'
 import { AGENT_NAMES } from '../agents'
@@ -13,6 +14,7 @@ export function Stage() {
   const stageUrls = useHarness((s) => s.stageUrls)
   const loadStageUrl = useHarness((s) => s.loadStageUrl)
   const dockHidden = useHarness((s) => s.dock.hidden)
+  const dockSide = useHarness((s) => s.dock.side)
   const toggleDockHidden = useHarness((s) => s.toggleDockHidden)
   const [url, setUrl] = useState('')
   const [error, setError] = useState<string | null>(null)
@@ -86,6 +88,7 @@ export function Stage() {
     <section className="stage" aria-label="Stage">
       <form className="stage-toolbar" onSubmit={load}>
         <div className="url-field">
+          <Globe className="url-globe" aria-hidden="true" />
           <input
             className="url-pill"
             aria-label="Stage URL"
@@ -101,16 +104,7 @@ export function Stage() {
               aria-expanded={menuOpen}
               onClick={() => (menuOpen ? closeMenu() : void openMenu())}
             >
-              <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
-                <path
-                  d="M3 4.5 6 7.5 9 4.5"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.5"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              </svg>
+              <ChevronDown aria-hidden="true" />
               {hasNew && <span className="new-dot" />}
             </button>
           )}
@@ -119,12 +113,13 @@ export function Stage() {
         {error && <span className="stage-error">{error}</span>}
         <button
           type="button"
-          className="quiet dock-toggle"
+          className="icon-button dock-toggle"
           aria-label={dockHidden ? 'Show Dock' : 'Hide Dock'}
+          aria-pressed={!dockHidden}
           title={dockHidden ? 'Show Dock (Ctrl+B)' : 'Hide Dock (Ctrl+B)'}
           onClick={toggleDockHidden}
         >
-          {dockHidden ? 'Show Dock' : 'Hide Dock'}
+          {dockSide === 'left' ? <PanelLeft aria-hidden="true" /> : <PanelRight aria-hidden="true" />}
         </button>
       </form>
       <div ref={viewport} className="stage-viewport">

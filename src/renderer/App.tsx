@@ -4,6 +4,7 @@ import { AGENT_NAMES } from './agents'
 import { AgentSettings, SetupScreen } from './components/AgentSetup'
 import { Dock } from './components/Dock'
 import { Stage } from './components/Stage'
+import { ThemeToggle } from './components/ThemeToggle'
 import { useSetup } from './setup'
 import { useHarness } from './store'
 
@@ -74,6 +75,7 @@ export function App() {
       <main className="launch">
         {settings}
         {updateBanner}
+        <ThemeToggle className="icon-button launch-theme" />
         <h1>Harness</h1>
         <p>Open a project folder to start working with an Agent.</p>
         <div className="tab-track" role="radiogroup" aria-label="Agent">

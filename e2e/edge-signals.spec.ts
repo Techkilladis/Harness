@@ -86,12 +86,12 @@ test("a Claude and a Codex panel whose unreviewed changes touch the same file bo
 
     await sendPrompt(claude, 'Create note.txt containing hello')
     await claude.getByRole('button', { name: 'Approve', exact: true }).click()
-    await expect(claude.locator('.diff-block > summary')).toContainText('Changed files (1)')
+    await expect(claude.locator('.diff-block > summary')).toContainText('1 file changed')
     await expect(claude.getByRole('status', { name: /^Overlap:/ }), 'no overlap with one panel').toHaveCount(0)
 
     await sendPrompt(codex, 'Create note.txt containing hello')
     await codex.getByRole('button', { name: 'Approve', exact: true }).click()
-    await expect(codex.locator('.diff-block > summary')).toContainText('Changed files (1)')
+    await expect(codex.locator('.diff-block > summary')).toContainText('1 file changed')
 
     const claudeBadge = claude.getByRole('status', { name: /^Overlap:/ })
     const codexBadge = codex.getByRole('status', { name: /^Overlap:/ })

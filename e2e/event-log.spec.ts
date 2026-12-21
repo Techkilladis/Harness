@@ -36,7 +36,8 @@ test('writes messages, tool calls and permission answers to SQLite and replays o
   expect(types).toContain('message-completed')
 
   // Close and reopen the panel; the Session replays identically without re-asking for permission.
-  await panel.getByRole('button', { name: 'Close panel' }).click()
+  await panel.getByRole('button', { name: 'More actions' }).click()
+  await panel.getByRole('menuitem', { name: 'Close panel' }).click()
   await expect(panel).toBeHidden()
   await window.getByRole('button', { name: 'Reopen session' }).click()
 

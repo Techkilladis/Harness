@@ -18,7 +18,10 @@
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.3.353",
     "@anthropic-ai/sdk": "^1.23.0",
+    "@fontsource-variable/geist": "^5.3.1",
+    "@fontsource-variable/geist-mono": "^5.3.1",
     "electron-updater": "^6.8.11",
+    "lucide-react": "^1.94.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-markdown": "^10.1.0",

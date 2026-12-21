@@ -1,3 +1,4 @@
+import { ArrowUp, AtSign, ChevronDown, ChevronRight, Ellipsis, Minus, Pencil, Shield, ShieldAlert, Square } from 'lucide-react'
 import { useEffect, useRef, useState, type DragEvent, type KeyboardEvent } from 'react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
@@ -84,6 +85,7 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
   const [terminalHint, setTerminalHint] = useState<{ name: string; command: string } | null>(null)
   const [hintCopied, setHintCopied] = useState(false)
   const [pickerOpen, setPickerOpen] = useState(false)
+  const [moreOpen, setMoreOpen] = useState(false)
   const [modelMenuOpen, setModelMenuOpen] = useState(false)
   const [hoveredModelId, setHoveredModelId] = useState<string | null>(null)
   const [modeMenuOpen, setModeMenuOpen] = useState(false)
@@ -179,6 +181,21 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
     if (!activeTrigger) return
     const { value, cursor } = replaceTrigger(draft, activeTrigger, `/${entry.name} `)
     setDraft(value)
+    requestAnimationFrame(() => {
+      textareaRef.current?.focus()
+      textareaRef.current?.setSelectionRange(cursor, cursor)
+    })
+  }
+
+  /** The composer's `@` button: types an `@` at the cursor, which opens the file picker. */
+  function mentionFile() {
+    const textarea = textareaRef.current
+    const at = textarea?.selectionStart ?? draft.length
+    const spaced = at > 0 && !/\s/.test(draft[at - 1]!) ? ' @' : '@'
+    const value = draft.slice(0, at) + spaced + draft.slice(textarea?.selectionEnd ?? at)
+    const cursor = at + spaced.length
+    setDraft(value)
+    updateTrigger(value, cursor)
     requestAnimationFrame(() => {
       textareaRef.current?.focus()
       textareaRef.current?.setSelectionRange(cursor, cursor)
@@ -325,12 +342,14 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
     >
       <header className="panel-header">
         <button
-          className="ghost session-trigger"
+          className="session-trigger"
           aria-haspopup="menu"
           aria-expanded={pickerOpen}
+          title="Switch Session"
           onClick={togglePicker}
         >
-          {headerTitle}
+          <span className="session-title">{headerTitle}</span>
+          <ChevronDown aria-hidden="true" />
         </button>
         <div className="panel-badges">
           {overlap && (
@@ -349,17 +368,50 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
           )}
         </div>
         <div className="panel-header-actions">
+          <div className="popover-anchor">
+            <button
+              type="button"
+              className="icon-button"
+              aria-label="More actions"
+              aria-haspopup="menu"
+              aria-expanded={moreOpen}
+              title="More"
+              onClick={() => setMoreOpen((open) => !open)}
+            >
+              <Ellipsis aria-hidden="true" />
+            </button>
+            {moreOpen && (
+              <div
+                className="menu menu-right panel-more-menu"
+                role="menu"
+                aria-label="More actions"
+                onKeyDown={(event) => event.key === 'Escape' && setMoreOpen(false)}
+              >
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="menu-item"
+                  onClick={() => {
+                    newSession(panel.id)
+                    setMoreOpen(false)
+                  }}
+                >
+                  New session
+                </button>
+                <button type="button" role="menuitem" className="menu-item" onClick={() => closePanel(panel.id)}>
+                  Close panel
+                </button>
+              </div>
+            )}
+          </div>
           <button
             type="button"
-            className="ghost"
+            className="icon-button"
             aria-label="Minimize panel"
             title="Minimize to Tray"
             onClick={() => minimizePanel(panel.id)}
           >
-            Minimize
-          </button>
-          <button className="ghost" aria-label="Close panel" onClick={() => closePanel(panel.id)}>
-            Close
+            <Minus aria-hidden="true" />
           </button>
         </div>
       </header>
@@ -420,11 +472,12 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
                         <span className="session-name">{displayName}</span>
                       </button>
                       <button
-                        className="ghost session-rename"
+                        className="icon-button session-rename"
                         aria-label={`Rename ${displayName}`}
+                        title="Rename"
                         onClick={() => startRename(session.sessionId, displayName)}
                       >
-                        Rename
+                        <Pencil aria-hidden="true" />
                       </button>
                     </>
                   )}
@@ -491,7 +544,7 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
           />
         ))}
         {panel.working && panel.permissions.length === 0 && (
-          <div className="working">{panel.interrupting ? 'Stopping…' : 'Working…'}</div>
+          <div className="working shimmer">{panel.interrupting ? 'Stopping…' : 'Working…'}</div>
         )}
         <div ref={messagesEnd} />
       </div>
@@ -612,102 +665,106 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
           }}
         />
         <div className="composer-controls">
-          <div className="composer-popover-anchor">
-            <button
-              type="button"
-              className="quiet model-trigger"
-              aria-haspopup="menu"
-              aria-expanded={modelMenuOpen}
-              onClick={toggleModelMenu}
-            >
-              {modelButtonText}
-            </button>
-            {modelMenuOpen && (
-              <div
-                className="composer-menu"
-                role="menu"
-                aria-label="Model and effort"
-                onMouseLeave={() => setHoveredModelId(null)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Escape') {
-                    setModelMenuOpen(false)
-                    setHoveredModelId(null)
-                  }
-                }}
-              >
-                {modelsLoading && panel.models.length === 0 && <div className="session-status">Loading models…</div>}
-                {!modelsLoading && panel.models.length === 0 && (
-                  <div className="session-status">Using Agent default model.</div>
-                )}
-                {panel.models.map((m) => {
-                  const isCurrent = selectedModel?.id === m.id
-                  const showEfforts = hoveredModelId === m.id && m.efforts.length > 0
-                  const currentModelEffort = isCurrent ? activeEffort : (m.defaultEffort ?? m.efforts[0])
-                  return (
-                    <div
-                      key={m.id}
-                      className="model-menu-row"
-                      onMouseEnter={() => setHoveredModelId(m.id)}
-                      onFocus={() => setHoveredModelId(m.id)}
-                    >
-                      <button
-                        type="button"
-                        role="menuitemradio"
-                        aria-checked={isCurrent}
-                        className={`composer-menu-item model-row-button${isCurrent ? ' current' : ''}`}
-                        onClick={() => {
-                          setModel(panel.id, m.id)
-                          if (m.efforts.length === 0) setModelMenuOpen(false)
-                        }}
-                      >
-                        <span className="model-row-label">{m.label}</span>
-                        {m.efforts.length > 0 && (
-                          <span className="model-row-chevron" aria-hidden="true">
-                            ›
-                          </span>
-                        )}
-                      </button>
-                      {showEfforts && (
-                        <div className="effort-submenu" role="menu" aria-label={`${m.label} effort`}>
-                          {m.efforts.map((level) => (
-                            <button
-                              key={level}
-                              type="button"
-                              role="menuitemradio"
-                              aria-checked={currentModelEffort === level}
-                              className={`composer-menu-item${currentModelEffort === level ? ' current' : ''}`}
-                              onClick={() => {
-                                setModel(panel.id, m.id)
-                                setEffort(panel.id, level)
-                                setModelMenuOpen(false)
-                                setHoveredModelId(null)
-                              }}
-                            >
-                              {capitalize(level)}
-                            </button>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  )
-                })}
-              </div>
-            )}
-          </div>
+          <button
+            type="button"
+            className="composer-icon mention-trigger"
+            aria-label="Mention a file"
+            title="Mention a file (@)"
+            onClick={mentionFile}
+          >
+            <AtSign aria-hidden="true" />
+          </button>
           <div className="composer-right">
             <div className="composer-popover-anchor">
               <button
                 type="button"
-                className={`quiet mode-trigger${settings.permissionMode === 'full-auto' ? ' danger' : ''}`}
+                className="model-trigger"
+                aria-haspopup="menu"
+                aria-expanded={modelMenuOpen}
+                title="Model and effort"
+                onClick={toggleModelMenu}
+              >
+                {modelButtonText}
+              </button>
+              {modelMenuOpen && (
+                <div
+                  className="composer-menu composer-menu-right"
+                  role="menu"
+                  aria-label="Model and effort"
+                  onMouseLeave={() => setHoveredModelId(null)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') {
+                      setModelMenuOpen(false)
+                      setHoveredModelId(null)
+                    }
+                  }}
+                >
+                  {modelsLoading && panel.models.length === 0 && <div className="session-status">Loading models…</div>}
+                  {!modelsLoading && panel.models.length === 0 && (
+                    <div className="session-status">Using Agent default model.</div>
+                  )}
+                  {panel.models.map((m) => {
+                    const isCurrent = selectedModel?.id === m.id
+                    const showEfforts = hoveredModelId === m.id && m.efforts.length > 0
+                    const currentModelEffort = isCurrent ? activeEffort : (m.defaultEffort ?? m.efforts[0])
+                    return (
+                      <div
+                        key={m.id}
+                        className="model-menu-row"
+                        onMouseEnter={() => setHoveredModelId(m.id)}
+                        onFocus={() => setHoveredModelId(m.id)}
+                      >
+                        <button
+                          type="button"
+                          role="menuitemradio"
+                          aria-checked={isCurrent}
+                          className={`composer-menu-item model-row-button${isCurrent ? ' current' : ''}`}
+                          onClick={() => {
+                            setModel(panel.id, m.id)
+                            if (m.efforts.length === 0) setModelMenuOpen(false)
+                          }}
+                        >
+                          <span className="model-row-label">{m.label}</span>
+                          {m.efforts.length > 0 && <ChevronRight className="model-row-chevron" aria-hidden="true" />}
+                        </button>
+                        {showEfforts && (
+                          <div className="effort-submenu" role="menu" aria-label={`${m.label} effort`}>
+                            {m.efforts.map((level) => (
+                              <button
+                                key={level}
+                                type="button"
+                                role="menuitemradio"
+                                aria-checked={currentModelEffort === level}
+                                className={`composer-menu-item${currentModelEffort === level ? ' current' : ''}`}
+                                onClick={() => {
+                                  setModel(panel.id, m.id)
+                                  setEffort(panel.id, level)
+                                  setModelMenuOpen(false)
+                                  setHoveredModelId(null)
+                                }}
+                              >
+                                {capitalize(level)}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+            </div>
+            <div className="composer-popover-anchor">
+              <button
+                type="button"
+                className={`composer-icon mode-trigger${settings.permissionMode === 'full-auto' ? ' danger' : ''}`}
                 aria-label={`Permission mode: ${currentMode.label}`}
                 aria-haspopup="menu"
                 aria-expanded={modeMenuOpen}
                 title={`Permission mode: ${currentMode.label}`}
                 onClick={toggleModeMenu}
               >
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
-                </svg>
+                {settings.permissionMode === 'full-auto' ? <ShieldAlert aria-hidden="true" /> : <Shield aria-hidden="true" />}
               </button>
               {modeMenuOpen && (
                 <div
@@ -762,21 +819,24 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
             {panel.working && (
               <button
                 type="button"
-                className="pill"
-                title="Stop (Esc)"
+                className="round-button stop"
+                aria-label="Stop"
+                title={panel.interrupting ? 'Stopping…' : 'Stop (Esc)'}
                 onClick={() => interruptTurn(panel.id)}
                 disabled={panel.interrupting}
               >
-                {panel.interrupting ? 'Stopping…' : 'Stop'}
+                <Square aria-hidden="true" />
               </button>
             )}
             <button
-              className="pill primary send"
+              type="button"
+              className="round-button send"
+              aria-label="Send"
               onClick={send}
               disabled={!draft.trim() && images.length === 0}
-              title={panel.working ? 'Queues until the current turn ends' : undefined}
+              title={panel.working ? 'Queues until the current turn ends' : 'Send (Enter)'}
             >
-              Send
+              <ArrowUp aria-hidden="true" />
             </button>
           </div>
         </div>
