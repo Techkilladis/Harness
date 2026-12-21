@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import {
+  fallbackRegionAround,
   formatAnnotationsPrompt,
+  isSmallRegion,
   parseAnnotationsPrompt,
+  resolveGesture,
+  resolveRegionElements,
   resolveTarget,
   trimOuterHtml,
   type Annotation,
@@ -149,5 +153,161 @@ describe('parseAnnotationsPrompt', () => {
       annotations: [],
       prompt: 'Just a regular message',
     })
+  })
+})
+
+describe('resolveGesture (frozen tree + gesture → target)', () => {
+  const sampleTree = tree([
+    { id: 1, parentId: null, tag: 'main', selector: 'main#app', outerHtml: '<main id="app"></main>', rect: { x: 0, y: 0, width: 960, height: 720 }, depth: 0, order: 0 },
+    { id: 2, parentId: 1, tag: 'section', selector: 'section.card', outerHtml: '<section class="card"></section>', rect: { x: 20, y: 20, width: 420, height: 220 }, depth: 1, order: 1 },
+    { id: 3, parentId: 2, tag: 'h1', selector: 'h1#heading', outerHtml: '<h1 id="heading">Hi</h1>', rect: { x: 40, y: 40, width: 200, height: 32 }, depth: 2, order: 2 },
+    { id: 4, parentId: 2, tag: 'div', selector: 'div.actions', outerHtml: '<div class="actions"></div>', rect: { x: 40, y: 100, width: 300, height: 60 }, depth: 2, order: 3 },
+    { id: 5, parentId: 4, tag: 'button', selector: 'button#save', outerHtml: '<button id="save">Save</button>', rect: { x: 48, y: 108, width: 120, height: 40 }, depth: 3, order: 4 },
+    { id: 6, parentId: 5, tag: 'span', selector: 'button#save > span', outerHtml: '<span>Save</span>', rect: { x: 64, y: 116, width: 60, height: 24 }, depth: 4, order: 5 },
+    { id: 7, parentId: 4, tag: 'button', selector: 'button#cancel', outerHtml: '<button id="cancel">Cancel</button>', rect: { x: 180, y: 108, width: 100, height: 40 }, depth: 3, order: 6 },
+  ])
+
+  it('walks up parents when altScrollSteps is positive and clamps at the root', () => {
+    const deepest = resolveGesture(sampleTree, { type: 'click', point: { x: 70, y: 120 }, altScrollSteps: 0 })
+    expect(deepest).toMatchObject({ kind: 'element', selector: 'button#save > span' })
+
+    const oneUp = resolveGesture(sampleTree, { type: 'click', point: { x: 70, y: 120 }, altScrollSteps: 1 })
+    expect(oneUp).toMatchObject({ kind: 'element', selector: 'button#save' })
+
+    const twoUp = resolveGesture(sampleTree, { type: 'click', point: { x: 70, y: 120 }, altScrollSteps: 2 })
+    expect(twoUp).toMatchObject({ kind: 'element', selector: 'div.actions' })
+
+    const clamped = resolveGesture(sampleTree, { type: 'click', point: { x: 70, y: 120 }, altScrollSteps: 99 })
+    expect(clamped).toMatchObject({ kind: 'element', selector: 'main#app' })
+  })
+
+  it('falls back to a small region when element lookup fails', () => {
+    const sparse = tree([
+      { id: 1, tag: 'button', selector: 'button#save', outerHtml: '<button id="save">Save</button>', rect: { x: 20, y: 20, width: 100, height: 40 }, depth: 1, order: 0 },
+    ])
+    const result = resolveGesture(sparse, { type: 'click', point: { x: 5, y: 5 } })
+    expect(result.kind).toBe('region')
+    expect(result.rect).toEqual({ x: 0, y: 0, width: 48, height: 48 })
+    expect(result.selector).toBe('region (48×48 at 0,0)')
+  })
+
+  it('resolves a drag gesture to a normalized region with top-level elements inside', () => {
+    const result = resolveGesture(sampleTree, {
+      type: 'drag',
+      start: { x: 320, y: 180 },
+      end: { x: 30, y: 90 },
+    })
+    expect(result.kind).toBe('region')
+    expect(result.rect).toEqual({ x: 30, y: 90, width: 290, height: 90 })
+    expect(result.selector).toBe('region (290×90 at 30,90)')
+    expect(result.elements).toEqual(['button#save', 'button#cancel'])
+  })
+
+  it('resolves a point gesture with bare coordinates and an element hint', () => {
+    const result = resolveGesture(sampleTree, { type: 'point', point: { x: 70, y: 120 } })
+    expect(result).toEqual({
+      kind: 'point',
+      selector: 'point (70,120)',
+      rect: { x: 70, y: 120, width: 0, height: 0 },
+      hintSelector: 'button#save > span',
+    })
+  })
+})
+
+describe('resolveRegionElements', () => {
+  it('returns shallowest elements fully contained in the region', () => {
+    const frozen = tree([
+      { id: 1, tag: 'div', selector: 'div.outer', outerHtml: '<div></div>', rect: { x: 0, y: 0, width: 500, height: 500 }, depth: 0, order: 0 },
+      { id: 2, tag: 'button', selector: 'button#a', outerHtml: '<button>A</button>', rect: { x: 20, y: 20, width: 80, height: 30 }, depth: 1, order: 1 },
+      { id: 3, tag: 'span', selector: 'button#a > span', outerHtml: '<span>A</span>', rect: { x: 30, y: 25, width: 40, height: 20 }, depth: 2, order: 2 },
+      { id: 4, tag: 'button', selector: 'button#b', outerHtml: '<button>B</button>', rect: { x: 120, y: 20, width: 80, height: 30 }, depth: 1, order: 3 },
+    ])
+    expect(resolveRegionElements(frozen, { x: 10, y: 10, width: 210, height: 60 }).map((n) => n.selector)).toEqual([
+      'button#a',
+      'button#b',
+    ])
+  })
+})
+
+describe('isSmallRegion and fallbackRegionAround', () => {
+  it('flags regions under 25% of the viewport area as small', () => {
+    const viewport = { width: 1000, height: 800 }
+    expect(isSmallRegion({ x: 0, y: 0, width: 400, height: 400 }, viewport)).toBe(true) // 20%
+    expect(isSmallRegion({ x: 0, y: 0, width: 500, height: 400 }, viewport)).toBe(false) // 25%
+    expect(isSmallRegion({ x: 0, y: 0, width: 0, height: 100 }, viewport)).toBe(false)
+  })
+
+  it('centers the fallback region and clamps it inside the viewport', () => {
+    expect(fallbackRegionAround({ x: 100, y: 100 }, { width: 500, height: 400 }, 48)).toEqual({
+      x: 76,
+      y: 76,
+      width: 48,
+      height: 48,
+    })
+    expect(fallbackRegionAround({ x: 495, y: 395 }, { width: 500, height: 400 }, 48)).toEqual({
+      x: 452,
+      y: 352,
+      width: 48,
+      height: 48,
+    })
+  })
+})
+
+describe('formatAnnotationsPrompt target kinds', () => {
+  it('includes React component path and computed styles for element annotations', () => {
+    const annotation: Annotation = {
+      id: 1,
+      panelId: 'panel-1',
+      kind: 'element',
+      selector: 'button#save',
+      outerHtml: '<button id="save">Save</button>',
+      rect: { x: 20, y: 40, width: 120, height: 40 },
+      url: 'http://127.0.0.1:4173/',
+      viewport: { width: 960, height: 720 },
+      timestamp: 1700000000000,
+      comment: 'Tighten padding',
+      snapshot: 'data:image/png;base64,AAAA',
+      reactPath: ['App', 'Card', 'SaveButton'],
+      computedStyles: { color: 'rgb(255, 255, 255)', padding: '10px 18px' },
+    }
+    const output = formatAnnotationsPrompt('', [annotation])
+    expect(output).toContain('- React: `App > Card > SaveButton`')
+    expect(output).toContain('- Styles: `color: rgb(255, 255, 255); padding: 10px 18px`')
+  })
+
+  it('formats region and point annotations with their metadata', () => {
+    const region: Annotation = {
+      id: 2,
+      panelId: 'panel-1',
+      kind: 'region',
+      selector: 'region (200×120 at 10,20)',
+      outerHtml: '',
+      rect: { x: 10, y: 20, width: 200, height: 120 },
+      url: 'http://127.0.0.1:4173/',
+      viewport: { width: 960, height: 720 },
+      timestamp: 1700000000000,
+      comment: 'Align these buttons',
+      snapshot: 'data:image/png;base64,AAAA',
+      elements: ['button#save', 'button#cancel'],
+    }
+    const point: Annotation = {
+      id: 3,
+      panelId: 'panel-1',
+      kind: 'point',
+      selector: 'point (70,120)',
+      outerHtml: '',
+      rect: { x: 70, y: 120, width: 0, height: 0 },
+      url: 'http://127.0.0.1:4173/',
+      viewport: { width: 960, height: 720 },
+      timestamp: 1700000000000,
+      comment: 'Add an icon here',
+      snapshot: 'data:image/png;base64,AAAA',
+      hintSelector: 'h1#heading',
+    }
+    const output = formatAnnotationsPrompt('', [region, point])
+    expect(output).toContain('#2 [region] `region (200×120 at 10,20)` — "Align these buttons"')
+    expect(output).toContain('- Elements: `button#save`, `button#cancel`')
+    expect(output).toContain('#3 [point] `point (70,120)` — "Add an icon here"')
+    expect(output).toContain('- Hint: `h1#heading`')
   })
 })

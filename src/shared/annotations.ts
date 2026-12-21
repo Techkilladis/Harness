@@ -1,5 +1,11 @@
-// Annotations: frozen DOM tree hit-testing and Markdown prompt formatting (P2.1).
-// Region/point/Alt+scroll come in P2.2; source locations in P2.3; delivery controls in P2.4; lifecycle in P2.5.
+// Annotations: frozen DOM tree hit-testing, target resolution, and Markdown prompt formatting (P2.1, P2.2).
+// Source locations come in P2.3; delivery controls in P2.4; lifecycle in P2.5.
+
+export type AnnotationKind = 'element' | 'region' | 'point'
+
+export const DEFAULT_FALLBACK_REGION_SIZE = 48
+export const SMALL_REGION_AREA_RATIO = 0.25
+export const MAX_ANNOTATION_IMAGES = 6
 
 export interface Rect {
   x: number
@@ -8,8 +14,14 @@ export interface Rect {
   height: number
 }
 
+export interface Point {
+  x: number
+  y: number
+}
+
 export interface TreeNode {
   id: number
+  parentId?: number | null
   tag: string
   selector: string
   outerHtml: string
@@ -30,10 +42,38 @@ export interface StageFreezeResult {
   tree: FrozenTree
 }
 
+export interface OverlayPin {
+  id: number
+  kind?: AnnotationKind
+  selector: string
+  rect: Rect
+  url: string
+  comment: string
+}
+
+export interface LiveAnnotateSubmission {
+  kind: AnnotationKind
+  selector: string
+  outerHtml: string
+  rect: Rect
+  url: string
+  viewport: { width: number; height: number }
+  comment: string
+  snapshot: string
+  computedStyles?: Record<string, string>
+  reactPath?: string[]
+  elements?: string[]
+  hintSelector?: string
+}
+
+export type LiveAnnotateEvent =
+  | { type: 'add'; annotation: LiveAnnotateSubmission }
+  | { type: 'exit' }
+
 export interface Annotation {
   id: number
   panelId: string
-  kind: 'element'
+  kind: AnnotationKind
   selector: string
   outerHtml: string
   rect: Rect
@@ -41,12 +81,30 @@ export interface Annotation {
   viewport: { width: number; height: number }
   timestamp: number
   comment: string
-  /** Data URL of the frozen Stage screenshot captured when Annotate mode started. */
+  /** Data URL of the Stage Snapshot captured for this Annotation. */
   snapshot: string
+  computedStyles?: Record<string, string>
+  reactPath?: string[]
+  elements?: string[]
+  hintSelector?: string
+}
+
+export type AnnotationGesture =
+  | { type: 'click'; point: Point; altScrollSteps?: number }
+  | { type: 'drag'; start: Point; end: Point }
+  | { type: 'point'; point: Point }
+
+export interface ResolvedTarget {
+  kind: AnnotationKind
+  selector: string
+  rect: Rect
+  node?: TreeNode
+  elements?: string[]
+  hintSelector?: string
 }
 
 /** Hit-tests a frozen tree snapshot at a viewport point; the deepest element wins (ties by later DOM order). */
-export function resolveTarget(tree: FrozenTree, point: { x: number; y: number }): TreeNode | null {
+export function resolveTarget(tree: FrozenTree, point: Point): TreeNode | null {
   let best: TreeNode | null = null
   for (const node of tree.nodes) {
     const { x, y, width, height } = node.rect
@@ -56,6 +114,97 @@ export function resolveTarget(tree: FrozenTree, point: { x: number; y: number })
     }
   }
   return best
+}
+
+function normalizeRect(start: Point, end: Point): Rect {
+  const x = Math.round(Math.min(start.x, end.x))
+  const y = Math.round(Math.min(start.y, end.y))
+  const width = Math.round(Math.abs(end.x - start.x))
+  const height = Math.round(Math.abs(end.y - start.y))
+  return { x, y, width, height }
+}
+
+function rectContains(outer: Rect, inner: Rect): boolean {
+  return (
+    inner.x >= outer.x &&
+    inner.y >= outer.y &&
+    inner.x + inner.width <= outer.x + outer.width &&
+    inner.y + inner.height <= outer.y + outer.height
+  )
+}
+
+/** Returns a centered square fallback region clamped to the viewport. */
+export function fallbackRegionAround(
+  point: Point,
+  viewport: { width: number; height: number },
+  size = DEFAULT_FALLBACK_REGION_SIZE,
+): Rect {
+  const width = Math.min(size, Math.max(0, viewport.width))
+  const height = Math.min(size, Math.max(0, viewport.height))
+  const x = Math.round(Math.min(Math.max(0, point.x - width / 2), Math.max(0, viewport.width - width)))
+  const y = Math.round(Math.min(Math.max(0, point.y - height / 2), Math.max(0, viewport.height - height)))
+  return { x, y, width, height }
+}
+
+/** True when a region covers less than ~25% of the Stage viewport. */
+export function isSmallRegion(rect: Rect, viewport: { width: number; height: number }): boolean {
+  const viewportArea = viewport.width * viewport.height
+  if (viewportArea <= 0 || rect.width <= 0 || rect.height <= 0) return false
+  return (rect.width * rect.height) / viewportArea < SMALL_REGION_AREA_RATIO
+}
+
+/** Returns the shallowest elements from the frozen tree fully contained inside `rect`. */
+export function resolveRegionElements(tree: FrozenTree, rect: Rect): TreeNode[] {
+  const contained = tree.nodes.filter((node) => rectContains(rect, node.rect))
+  return contained.filter((node) => !contained.some((other) => other.id !== node.id && other.depth < node.depth && rectContains(other.rect, node.rect)))
+}
+
+function walkUp(tree: FrozenTree, start: TreeNode, steps: number): TreeNode {
+  if (steps <= 0) return start
+  const byId = new Map(tree.nodes.map((node) => [node.id, node]))
+  let current = start
+  for (let i = 0; i < steps; i++) {
+    if (current.parentId == null) break
+    const parent = byId.get(current.parentId)
+    if (!parent) break
+    current = parent
+  }
+  return current
+}
+
+export function formatRegionLabel(rect: Rect): string {
+  return `region (${rect.width}×${rect.height} at ${rect.x},${rect.y})`
+}
+
+export function formatPointLabel(point: Point): string {
+  return `point (${Math.round(point.x)},${Math.round(point.y)})`
+}
+
+/** Resolves a click, drag, or point gesture against a frozen tree snapshot. */
+export function resolveGesture(tree: FrozenTree, gesture: AnnotationGesture): ResolvedTarget {
+  if (gesture.type === 'drag') {
+    const rect = normalizeRect(gesture.start, gesture.end)
+    const elements = resolveRegionElements(tree, rect).map((node) => node.selector)
+    return { kind: 'region', selector: formatRegionLabel(rect), rect, elements }
+  }
+  if (gesture.type === 'point') {
+    const hit = resolveTarget(tree, gesture.point)
+    const x = Math.round(gesture.point.x)
+    const y = Math.round(gesture.point.y)
+    return {
+      kind: 'point',
+      selector: formatPointLabel({ x, y }),
+      rect: { x, y, width: 0, height: 0 },
+      ...(hit ? { hintSelector: hit.selector } : {}),
+    }
+  }
+  const hit = resolveTarget(tree, gesture.point)
+  if (!hit) {
+    const rect = fallbackRegionAround(gesture.point, tree.viewport)
+    return { kind: 'region', selector: formatRegionLabel(rect), rect, elements: [] }
+  }
+  const target = walkUp(tree, hit, gesture.altScrollSteps ?? 0)
+  return { kind: 'element', selector: target.selector, rect: target.rect, node: target }
 }
 
 /** Collapses excess whitespace in an element's outerHTML and truncates long markup. */
@@ -72,7 +221,24 @@ export function formatAnnotationsPrompt(prompt: string, annotations: readonly An
   for (const annotation of annotations) {
     lines.push('')
     lines.push(`#${annotation.id} [${annotation.kind}] \`${annotation.selector}\` — "${annotation.comment}"`)
-    lines.push(`- HTML: \`${annotation.outerHtml}\``)
+    if (annotation.kind === 'element') {
+      if (annotation.reactPath && annotation.reactPath.length > 0) {
+        lines.push(`- React: \`${annotation.reactPath.join(' > ')}\``)
+      }
+      if (annotation.computedStyles) {
+        const pairs = Object.entries(annotation.computedStyles)
+          .filter(([, value]) => value !== '')
+          .map(([key, value]) => `${key}: ${value}`)
+        if (pairs.length > 0) lines.push(`- Styles: \`${pairs.join('; ')}\``)
+      }
+      if (annotation.outerHtml) lines.push(`- HTML: \`${annotation.outerHtml}\``)
+    } else if (annotation.kind === 'region') {
+      if (annotation.elements && annotation.elements.length > 0) {
+        lines.push(`- Elements: ${annotation.elements.map((selector) => `\`${selector}\``).join(', ')}`)
+      }
+    } else if (annotation.kind === 'point' && annotation.hintSelector) {
+      lines.push(`- Hint: \`${annotation.hintSelector}\``)
+    }
     lines.push(`- Page: ${annotation.url} (${annotation.viewport.width}×${annotation.viewport.height})`)
   }
   const block = lines.join('\n')

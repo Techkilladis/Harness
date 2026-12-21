@@ -3,7 +3,13 @@ import { useEffect, useRef, useState, type DragEvent, type KeyboardEvent } from 
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import type { ImageAttachment, PermissionMode } from '../../shared/agent'
-import { formatAnnotationsPrompt, parseAnnotationsPrompt, type Annotation } from '../../shared/annotations'
+import {
+  formatAnnotationsPrompt,
+  isSmallRegion,
+  MAX_ANNOTATION_IMAGES,
+  parseAnnotationsPrompt,
+  type Annotation,
+} from '../../shared/annotations'
 import { acceptImages, imageFromDataUrl, removeImage } from '../../shared/attachments'
 import {
   buildSlashMenuEntries,
@@ -18,7 +24,7 @@ import { isUntestedVersion, TESTED_VERSIONS, usageNotice } from '../../shared/ed
 import { AGENT_NAMES, formatResetTime } from '../agents'
 import type { PanelState } from '../chat'
 import { overlapSummary, useHarness } from '../store'
-import { markupSnapshot } from '../snapshot-markup'
+import { cropRegion, markupSnapshot } from '../snapshot-markup'
 import { Reconnect } from './AgentCard'
 import { AttachmentChips, imageSrc } from './AttachmentChips'
 import { DiffBlock } from './DiffBlock'
@@ -289,8 +295,20 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
       }
       const snapshots: ImageAttachment[] = []
       for (const [snapshotUrl, group] of bySnapshot) {
+        if (snapshots.length >= MAX_ANNOTATION_IMAGES) break
         const marked = await markupSnapshot(snapshotUrl, group)
         if (marked) snapshots.push(marked)
+      }
+      for (const annotation of panelAnnotations) {
+        if (snapshots.length >= MAX_ANNOTATION_IMAGES) break
+        if (annotation.kind !== 'region' || !isSmallRegion(annotation.rect, annotation.viewport)) continue
+        const crop = await cropRegion(
+          annotation.snapshot,
+          annotation.rect,
+          annotation.viewport,
+          `annotation-${annotation.id}-crop.png`,
+        )
+        if (crop) snapshots.push(crop)
       }
       sendPrompt(panel.id, formatAnnotationsPrompt(prompt, panelAnnotations), [...images, ...snapshots])
       clearPanelAnnotations(panel.id)

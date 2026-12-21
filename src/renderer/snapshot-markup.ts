@@ -1,5 +1,5 @@
 import type { ImageAttachment } from '../shared/agent'
-import type { Annotation } from '../shared/annotations'
+import type { Annotation, Rect } from '../shared/annotations'
 import { imageFromDataUrl } from '../shared/attachments'
 
 function loadImage(src: string): Promise<HTMLImageElement> {
@@ -60,5 +60,30 @@ export async function markupSnapshot(
     ctx.fillText(String(annotation.id), cx, cy + 0.5)
   }
 
+  return imageFromDataUrl(name, canvas.toDataURL('image/png'))
+}
+
+/** Crops a small region (with a slight padding margin) from a Stage Snapshot. */
+export async function cropRegion(
+  snapshotUrl: string,
+  rect: Rect,
+  viewport: { width: number; height: number },
+  name: string,
+): Promise<ImageAttachment | null> {
+  const img = await loadImage(snapshotUrl)
+  const scaleX = viewport.width > 0 ? img.naturalWidth / viewport.width : 1
+  const scaleY = viewport.height > 0 ? img.naturalHeight / viewport.height : 1
+  const pad = Math.round(8 * Math.max(scaleX, scaleY, 1))
+  const sx = Math.max(0, Math.floor(rect.x * scaleX) - pad)
+  const sy = Math.max(0, Math.floor(rect.y * scaleY) - pad)
+  const sw = Math.min(img.naturalWidth - sx, Math.ceil(rect.width * scaleX) + pad * 2)
+  const sh = Math.min(img.naturalHeight - sy, Math.ceil(rect.height * scaleY) + pad * 2)
+  if (sw <= 0 || sh <= 0) return null
+  const canvas = document.createElement('canvas')
+  canvas.width = sw
+  canvas.height = sh
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return null
+  ctx.drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh)
   return imageFromDataUrl(name, canvas.toDataURL('image/png'))
 }

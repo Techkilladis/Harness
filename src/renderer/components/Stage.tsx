@@ -1,6 +1,6 @@
 import { ChevronDown, Globe, MessageSquarePlus, PanelLeft, PanelRight, RotateCw } from 'lucide-react'
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type MouseEvent } from 'react'
-import { resolveTarget, type StageFreezeResult, type TreeNode } from '../../shared/annotations'
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
+import type { OverlayPin } from '../../shared/annotations'
 import type { StageUrlEntry } from '../../shared/stage-urls'
 import { AGENT_NAMES } from '../agents'
 import { useHarness } from '../store'
@@ -25,11 +25,16 @@ export function Stage() {
   const menuOpenRef = useRef(false)
   /** A still of the Target App, shown while the dropdown hides the native view. */
   const [still, setStill] = useState<string | null>(null)
-  const [frozen, setFrozen] = useState<StageFreezeResult | null>(null)
-  const [hovered, setHovered] = useState<TreeNode | null>(null)
-  const [selected, setSelected] = useState<TreeNode | null>(null)
-  const [comment, setComment] = useState('')
-  const commentInput = useRef<HTMLInputElement>(null)
+  const [annotating, setAnnotating] = useState(false)
+
+  const pins: OverlayPin[] = annotations.map(({ id, kind, selector, rect, url, comment }) => ({
+    id,
+    kind,
+    selector,
+    rect,
+    url,
+    comment,
+  }))
 
   useLayoutEffect(() => {
     const element = viewport.current
@@ -81,86 +86,53 @@ export function Stage() {
     setMenuOpen(false)
     setStill(null)
     useHarness.getState().markStageUrlsSeen()
-    if (!frozen) window.harness.stage.resume()
+    window.harness.stage.resume()
   }
 
   async function toggleAnnotate() {
-    if (frozen) {
-      setFrozen(null)
-      setHovered(null)
-      setSelected(null)
-      setComment('')
-      window.harness.stage.resume()
+    if (annotating) {
+      setAnnotating(false)
+      window.harness.stage.stopAnnotate()
       return
     }
     if (menuOpen) {
-      menuOpenRef.current = false
-      setMenuOpen(false)
-      setStill(null)
+      closeMenu()
     }
-    const result = await window.harness.stage.freeze()
-    if (!result) return
-    setFrozen(result)
-    setHovered(null)
-    setSelected(null)
-    setComment('')
-  }
-
-  function pointInViewport(event: MouseEvent<HTMLDivElement>): { x: number; y: number } {
-    const rect = event.currentTarget.getBoundingClientRect()
-    return { x: event.clientX - rect.left, y: event.clientY - rect.top }
-  }
-
-  function onOverlayMove(event: MouseEvent<HTMLDivElement>) {
-    if (!frozen || selected) return
-    setHovered(resolveTarget(frozen.tree, pointInViewport(event)))
-  }
-
-  function onOverlayClick(event: MouseEvent<HTMLDivElement>) {
-    if (!frozen || selected) return
-    const target = resolveTarget(frozen.tree, pointInViewport(event))
-    if (!target) return
-    setSelected(target)
-    setHovered(target)
-    setComment('')
-    requestAnimationFrame(() => commentInput.current?.focus())
-  }
-
-  function submitAnnotation(event: FormEvent) {
-    event.preventDefault()
-    if (!frozen || !selected) return
-    const text = comment.trim()
-    if (!text) return
-    addAnnotation({
-      kind: 'element',
-      selector: selected.selector,
-      outerHtml: selected.outerHtml,
-      rect: selected.rect,
-      url: frozen.tree.url,
-      viewport: frozen.tree.viewport,
-      comment: text,
-      snapshot: frozen.image,
-    })
-    setSelected(null)
-    setComment('')
+    const ok = await window.harness.stage.startAnnotate(pins)
+    if (ok) setAnnotating(true)
   }
 
   useEffect(() => {
-    if (!frozen) return
+    return window.harness.stage.onAnnotateEvent((event) => {
+      if (event.type === 'exit') {
+        setAnnotating(false)
+        return
+      }
+      addAnnotation(event.annotation)
+    })
+  }, [addAnnotation])
+
+  useEffect(() => {
+    if (!annotating) return
+    window.harness.stage.setAnnotatePins(pins)
+  }, [annotating, annotations])
+
+  useEffect(() => {
+    if (!annotating) return
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return
-      if (selected) {
-        setSelected(null)
-        setComment('')
-      } else {
-        setFrozen(null)
-        setHovered(null)
-        window.harness.stage.resume()
-      }
+      setAnnotating(false)
+      window.harness.stage.stopAnnotate()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [frozen, selected])
+  }, [annotating])
+
+  useEffect(() => {
+    return () => {
+      window.harness.stage.stopAnnotate()
+    }
+  }, [])
 
   async function pick(entry: StageUrlEntry) {
     closeMenu()
@@ -209,11 +181,11 @@ export function Stage() {
         {error && <span className="stage-error">{error}</span>}
         <button
           type="button"
-          className={`icon-button annotate-toggle${frozen ? ' active' : ''}`}
+          className={`icon-button annotate-toggle${annotating ? ' active' : ''}`}
           aria-label="Annotate"
-          aria-pressed={Boolean(frozen)}
+          aria-pressed={annotating}
           disabled={!stageUrls.current}
-          title={frozen ? 'Done annotating (Esc)' : 'Annotate an element'}
+          title={annotating ? 'Done annotating (Esc)' : 'Annotate an element'}
           onClick={() => void toggleAnnotate()}
         >
           <MessageSquarePlus aria-hidden="true" />
@@ -230,83 +202,7 @@ export function Stage() {
         </button>
       </form>
       <div ref={viewport} className="stage-viewport">
-        {(frozen?.image ?? still) && <img className="stage-still" src={frozen?.image ?? still!} alt="" />}
-        {frozen && (
-          <div
-            className="annotate-overlay"
-            aria-label="Annotate overlay"
-            onMouseMove={onOverlayMove}
-            onMouseLeave={() => !selected && setHovered(null)}
-            onClick={onOverlayClick}
-          >
-            {(selected ?? hovered) && (
-              <div
-                className="annotate-highlight"
-                data-selected={Boolean(selected)}
-                style={{
-                  left: (selected ?? hovered)!.rect.x,
-                  top: (selected ?? hovered)!.rect.y,
-                  width: (selected ?? hovered)!.rect.width,
-                  height: (selected ?? hovered)!.rect.height,
-                }}
-              />
-            )}
-            {annotations
-              .filter((annotation) => annotation.url === frozen.tree.url)
-              .map((annotation) => (
-                <span
-                  key={annotation.id}
-                  className="annotate-pin"
-                  style={{ left: annotation.rect.x, top: annotation.rect.y }}
-                  title={annotation.comment}
-                >
-                  {annotation.id}
-                </span>
-              ))}
-            {selected && (
-              <form
-                className="annotate-popover"
-                role="dialog"
-                aria-label="Add annotation"
-                style={{
-                  left: Math.min(Math.max(8, selected.rect.x), Math.max(8, frozen.tree.viewport.width - 280)),
-                  top:
-                    selected.rect.y + selected.rect.height + 120 < frozen.tree.viewport.height
-                      ? selected.rect.y + selected.rect.height + 8
-                      : Math.max(8, selected.rect.y - 108),
-                }}
-                onClick={(event) => event.stopPropagation()}
-                onSubmit={submitAnnotation}
-              >
-                <div className="annotate-target" title={selected.selector}>
-                  {selected.selector}
-                </div>
-                <input
-                  ref={commentInput}
-                  aria-label="Annotation comment"
-                  placeholder="Describe what should change…"
-                  value={comment}
-                  onChange={(event) => setComment(event.target.value)}
-                />
-                <div className="annotate-actions">
-                  <button
-                    type="button"
-                    className="ghost"
-                    onClick={() => {
-                      setSelected(null)
-                      setComment('')
-                    }}
-                  >
-                    Cancel
-                  </button>
-                  <button type="submit" className="pill primary" disabled={!comment.trim()}>
-                    Add
-                  </button>
-                </div>
-              </form>
-            )}
-          </div>
-        )}
+        {still && <img className="stage-still" src={still} alt="" />}
         {!stageUrls.current && (
           <p>
             Start your dev server and type its URL above,

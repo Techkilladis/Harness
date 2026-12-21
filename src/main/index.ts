@@ -1,12 +1,19 @@
 // Main owns windows and the Stage, and brokers MessagePorts between renderers and the Agent host.
 import { app, BrowserWindow, dialog, ipcMain, MessageChannelMain, shell, utilityProcess, WebContentsView } from 'electron'
 import updaterPkg from 'electron-updater'
+import { randomBytes } from 'node:crypto'
 import { join } from 'node:path'
 import type { AgentId, AgentSettings } from '../shared/agent'
-import type { FrozenTree } from '../shared/annotations'
+import type { FrozenTree, LiveAnnotateSubmission, OverlayPin } from '../shared/annotations'
 import type { DockLayout } from '../shared/dock-layout'
 import { AGENT_PORT_MESSAGE, IPC, type StageBounds } from '../shared/protocol'
 import type { StageUrlEntry } from '../shared/stage-urls'
+import {
+  buildAnnotateOverlayScript,
+  buildSetAnnotateVisibleScript,
+  buildUpdateAnnotatePinsScript,
+  REMOVE_ANNOTATE_OVERLAY_SCRIPT,
+} from './annotate-overlay'
 import { createProjectStore } from './project-store'
 import { listProjectFiles } from './project-files'
 import { isServing } from './server-probe'
@@ -44,11 +51,15 @@ function createWindow(agentHost: Electron.UtilityProcess): BrowserWindow {
   let stageLoaded = false
   let stagePaused = false
   let reloadPending = false
+  let annotateActive = false
+  let annotatePopoverOpen = false
+  let annotatePins: OverlayPin[] = []
+  const annotateToken = `__HARNESS_ANNOTATE_${randomBytes(8).toString('hex')}__:`
   stage.setBounds(hidden)
 
-  const reloadStage = () => {
+  const reloadStage = (force = false) => {
     if (!stageLoaded) return
-    if (stagePaused) {
+    if (stagePaused || (!force && annotateActive && annotatePopoverOpen)) {
       reloadPending = true
       return
     }
@@ -56,7 +67,68 @@ function createWindow(agentHost: Electron.UtilityProcess): BrowserWindow {
     stage.webContents.reloadIgnoringCache()
   }
 
-  const stageWatcher = createStageWatcher(reloadStage)
+  const injectAnnotateOverlay = () => {
+    if (!stageLoaded || !annotateActive) return
+    void stage.webContents.executeJavaScript(buildAnnotateOverlayScript(annotateToken, annotatePins)).catch(() => undefined)
+  }
+
+  const stopAnnotate = () => {
+    annotateActive = false
+    annotatePopoverOpen = false
+    if (stageLoaded) {
+      void stage.webContents.executeJavaScript(REMOVE_ANNOTATE_OVERLAY_SCRIPT).catch(() => undefined)
+    }
+    if (reloadPending && !stagePaused) reloadStage(false)
+  }
+
+  stage.webContents.on('did-finish-load', () => {
+    if (!annotateActive) return
+    annotatePopoverOpen = false
+    injectAnnotateOverlay()
+  })
+
+  stage.webContents.on('console-message', (details) => {
+    const message = details.message
+    if (typeof message !== 'string' || !message.startsWith(annotateToken)) return
+    let payload: { type: string; open?: boolean; annotation?: Omit<LiveAnnotateSubmission, 'snapshot'> }
+    try {
+      payload = JSON.parse(message.slice(annotateToken.length))
+    } catch {
+      return
+    }
+    if (payload.type === 'popover') {
+      annotatePopoverOpen = Boolean(payload.open)
+      if (!annotatePopoverOpen && reloadPending && !stagePaused) reloadStage(false)
+      return
+    }
+    if (payload.type === 'exit') {
+      stopAnnotate()
+      if (!window.isDestroyed()) window.webContents.send(IPC.stageAnnotateEvent, { type: 'exit' })
+      return
+    }
+    if (payload.type === 'submit' && payload.annotation) {
+      const annotation = payload.annotation
+      void (async () => {
+        try {
+          await stage.webContents.executeJavaScript(buildSetAnnotateVisibleScript(false))
+          await stage.webContents.executeJavaScript('new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))')
+          const still = await stage.webContents.capturePage()
+          if (!window.isDestroyed()) {
+            window.webContents.send(IPC.stageAnnotateEvent, {
+              type: 'add',
+              annotation: { ...annotation, snapshot: still.toDataURL() },
+            })
+          }
+        } finally {
+          if (annotateActive) {
+            await stage.webContents.executeJavaScript(buildSetAnnotateVisibleScript(true)).catch(() => undefined)
+          }
+        }
+      })()
+    }
+  })
+
+  const stageWatcher = createStageWatcher(() => reloadStage(false))
   window.on('closed', () => stageWatcher.close())
 
   ipcMain.handle(IPC.stageLoad, async (_event, url: string) => {
@@ -98,9 +170,24 @@ function createWindow(agentHost: Electron.UtilityProcess): BrowserWindow {
   ipcMain.on(IPC.stageResume, () => {
     stagePaused = false
     stage.setVisible(true)
-    if (reloadPending) reloadStage()
+    if (reloadPending) reloadStage(false)
   })
-  ipcMain.on(IPC.stageReload, () => reloadStage())
+  ipcMain.handle(IPC.stageAnnotateStart, (_event, pins: OverlayPin[]) => {
+    if (!stageLoaded) return false
+    annotatePins = Array.isArray(pins) ? pins : []
+    annotateActive = true
+    annotatePopoverOpen = false
+    injectAnnotateOverlay()
+    return true
+  })
+  ipcMain.on(IPC.stageAnnotateStop, () => stopAnnotate())
+  ipcMain.on(IPC.stageAnnotatePins, (_event, pins: OverlayPin[]) => {
+    annotatePins = Array.isArray(pins) ? pins : []
+    if (stageLoaded && annotateActive) {
+      void stage.webContents.executeJavaScript(buildUpdateAnnotatePinsScript(annotatePins)).catch(() => undefined)
+    }
+  })
+  ipcMain.on(IPC.stageReload, () => reloadStage(true))
   ipcMain.on(IPC.stageWatch, (_event, folder: string | null) => stageWatcher.watch(folder))
 
   // Links in Agent replies open in the browser; the Harness window never navigates away.

@@ -39,29 +39,39 @@ for (const { agent, fixture } of AGENTS) {
     const annotateButton = window.getByRole('button', { name: 'Annotate' })
     await expect(annotateButton).toBeEnabled()
     await annotateButton.click()
+    await expect(annotateButton).toHaveAttribute('aria-pressed', 'true')
 
-    const overlay = window.getByLabel('Annotate overlay')
-    await expect(overlay).toBeVisible()
+    // The live Stage WebContentsView is the second page in the Electron context.
+    const stagePage = harness.windows().find((page) => page.url() === fixtureUrl)
+    expect(stagePage).toBeDefined()
+    const shadowHost = stagePage!.locator('#__harness-annotate-host')
+    await expect(shadowHost).toBeAttached()
 
     // Click inside button#save-btn > span.label in test/fixtures/web/index.html (deepest wins).
-    await overlay.click({ position: { x: 115, y: 150 } })
-    const dialog = window.getByRole('dialog', { name: 'Add annotation' })
+    await stagePage!.locator('#save-btn .label').click()
+    const dialog = shadowHost.locator('form.popover')
     await expect(dialog).toBeVisible()
-    await expect(dialog.locator('.annotate-target')).toContainText('span.label')
+    await expect(dialog.locator('.target')).toContainText('span.label')
 
-    await dialog.getByRole('textbox', { name: 'Annotation comment' }).fill('Make this button label stand out')
-    await dialog.getByRole('button', { name: 'Add' }).click()
+    await dialog.locator('input').fill('Make this button label stand out')
+    await dialog.locator('button.add').click()
     await expect(dialog).toBeHidden()
-    await expect(overlay.locator('.annotate-pin')).toHaveText(['1'])
+    await expect(shadowHost.locator('.pin')).toHaveText(['1'])
 
     const chips = panel.getByRole('list', { name: 'Annotations', exact: true })
     await expect(chips.getByRole('listitem')).toHaveCount(1)
     await expect(chips.getByRole('listitem').first()).toContainText('#1')
     await expect(chips.getByRole('listitem').first()).toContainText('Make this button label stand out')
 
-    // Exit Annotate mode (Esc resumes live Stage).
+    // Manual reload works while staying in live Annotate mode and re-injects the overlay + pin.
+    await window.getByRole('button', { name: 'Reload Stage' }).click()
+    await expect(annotateButton).toHaveAttribute('aria-pressed', 'true')
+    await expect(shadowHost.locator('.pin')).toHaveText(['1'])
+
+    // Exit Annotate mode (Esc removes the live overlay).
     await window.keyboard.press('Escape')
-    await expect(overlay).toBeHidden()
+    await expect(annotateButton).toHaveAttribute('aria-pressed', 'false')
+    await expect(shadowHost).toHaveCount(0)
 
     await panel.getByRole('button', { name: 'Send' }).click()
     await expect(chips).toBeHidden()
@@ -82,3 +92,76 @@ for (const { agent, fixture } of AGENTS) {
     await harness.close()
   })
 }
+
+test('supports Alt+scroll parent walk, region drag with small-region crop, and Alt+click point', async () => {
+  const { harness, window, panel } = await openProject('test/fixtures/claude/image.jsonl', 'Claude')
+
+  const urlInput = window.getByRole('textbox', { name: 'Stage URL' })
+  await urlInput.fill(fixtureUrl)
+  await urlInput.press('Enter')
+
+  const annotateButton = window.getByRole('button', { name: 'Annotate' })
+  await expect(annotateButton).toBeEnabled()
+  await annotateButton.click()
+  await expect(annotateButton).toHaveAttribute('aria-pressed', 'true')
+
+  const stagePage = harness.windows().find((page) => page.url() === fixtureUrl)!
+  const shadowHost = stagePage.locator('#__harness-annotate-host')
+  const dialog = shadowHost.locator('form.popover')
+  await expect(shadowHost).toBeAttached()
+
+  // 1. Alt+scroll up from span.label selects parent button#save-btn.
+  const labelBox = (await stagePage.locator('#save-btn .label').boundingBox())!
+  await stagePage.mouse.move(labelBox.x + labelBox.width / 2, labelBox.y + labelBox.height / 2)
+  await stagePage.keyboard.down('Alt')
+  await stagePage.mouse.wheel(0, -100)
+  await stagePage.keyboard.up('Alt')
+  await stagePage.mouse.click(labelBox.x + labelBox.width / 2, labelBox.y + labelBox.height / 2)
+  await expect(dialog).toBeVisible()
+  await expect(dialog.locator('.target')).toContainText('button#save-btn')
+  await dialog.locator('input').fill('Make the whole button wider')
+  await dialog.locator('button.add').click()
+  await expect(dialog).toBeHidden()
+
+  // 2. Dragging creates a small region Annotation.
+  const headingBox = (await stagePage.locator('#heading').boundingBox())!
+  await stagePage.mouse.move(headingBox.x, headingBox.y)
+  await stagePage.mouse.down()
+  await stagePage.mouse.move(headingBox.x + 120, headingBox.y + 40, { steps: 5 })
+  await stagePage.mouse.up()
+  await expect(dialog).toBeVisible()
+  await expect(dialog.locator('.target')).toContainText('region (120×40')
+  await dialog.locator('input').fill('Tighten heading spacing')
+  await dialog.locator('button.add').click()
+  await expect(dialog).toBeHidden()
+
+  // 3. Alt+click creates a point Annotation.
+  await stagePage.keyboard.down('Alt')
+  await stagePage.mouse.click(headingBox.x + 10, headingBox.y + 10)
+  await stagePage.keyboard.up('Alt')
+  await expect(dialog).toBeVisible()
+  await expect(dialog.locator('.target')).toContainText('point (')
+  await dialog.locator('input').fill('Add an icon here')
+  await dialog.locator('button.add').click()
+  await expect(dialog).toBeHidden()
+
+  // 4. Clicking empty space (body/html) falls back to a 48×48 small region.
+  await stagePage.mouse.click(10, 10)
+  await expect(dialog).toBeVisible()
+  await expect(dialog.locator('.target')).toContainText('region (48×48')
+  await dialog.locator('input').fill('Check outer margin')
+  await dialog.locator('button.add').click()
+  await expect(dialog).toBeHidden()
+
+  await expect(shadowHost.locator('.pin')).toHaveText(['1', '2', '3', '4'])
+  await window.keyboard.press('Escape')
+  await expect(annotateButton).toHaveAttribute('aria-pressed', 'false')
+
+  await panel.getByRole('button', { name: 'Send' }).click()
+  const sent = panel.locator('.message.user').last()
+  await expect(sent.getByRole('img', { name: 'snapshot.png' })).toBeVisible()
+  await expect(sent.getByRole('img', { name: 'annotation-2-crop.png' })).toBeVisible()
+  await expect(sent.getByRole('list', { name: 'Sent annotations' }).locator('.message-annotation-pill')).toHaveCount(4)
+
+  await harness.close()
+})

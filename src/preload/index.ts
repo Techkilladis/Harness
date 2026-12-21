@@ -1,5 +1,6 @@
 /// <reference lib="dom" />
 import { contextBridge, ipcRenderer } from 'electron'
+import type { LiveAnnotateEvent } from '../shared/annotations'
 import { AGENT_PORT_MESSAGE, IPC, type HarnessApi } from '../shared/protocol'
 
 const api: HarnessApi = {
@@ -11,6 +12,16 @@ const api: HarnessApi = {
     pause: () => ipcRenderer.invoke(IPC.stagePause),
     freeze: () => ipcRenderer.invoke(IPC.stageFreeze),
     resume: () => ipcRenderer.send(IPC.stageResume),
+    startAnnotate: (pins) => ipcRenderer.invoke(IPC.stageAnnotateStart, pins),
+    stopAnnotate: () => ipcRenderer.send(IPC.stageAnnotateStop),
+    setAnnotatePins: (pins) => ipcRenderer.send(IPC.stageAnnotatePins, pins),
+    onAnnotateEvent: (listener) => {
+      const handler = (_event: Electron.IpcRendererEvent, payload: LiveAnnotateEvent) => listener(payload)
+      ipcRenderer.on(IPC.stageAnnotateEvent, handler)
+      return () => {
+        ipcRenderer.removeListener(IPC.stageAnnotateEvent, handler)
+      }
+    },
     reload: () => ipcRenderer.send(IPC.stageReload),
     watch: (folder) => ipcRenderer.send(IPC.stageWatch, folder),
   },

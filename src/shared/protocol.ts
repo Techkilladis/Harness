@@ -12,7 +12,7 @@ import type {
   SlashCommand,
 } from './agent'
 import type { AgentStatus, SetupAction } from './agent-setup'
-import type { StageFreezeResult } from './annotations'
+import type { LiveAnnotateEvent, OverlayPin, StageFreezeResult } from './annotations'
 import type { DockLayout } from './dock-layout'
 import type { LoggedEvent, TurnDiffEvent } from './event-log'
 import type { StageUrlEntry } from './stage-urls'
@@ -78,6 +78,10 @@ export const IPC = {
   stageResume: 'stage:resume',
   stageReload: 'stage:reload',
   stageWatch: 'stage:watch',
+  stageAnnotateStart: 'stage:annotate-start',
+  stageAnnotateStop: 'stage:annotate-stop',
+  stageAnnotatePins: 'stage:annotate-pins',
+  stageAnnotateEvent: 'stage:annotate-event',
   loadStageUrls: 'project:load-stage-urls',
   saveStageUrls: 'project:save-stage-urls',
   loadSessionNames: 'project:load-session-names',
@@ -116,7 +120,15 @@ export interface HarnessApi {
     /** Freezes the Stage for Annotate mode: captures a still and a snapshot of the visible DOM tree. */
     freeze(): Promise<StageFreezeResult | null>
     resume(): void
-    /** Reloads the loaded Stage Target App (bypassing cache); deferred while paused or annotating. */
+    /** Enables live Shadow DOM Annotate mode directly inside the Stage WebContentsView. */
+    startAnnotate(pins: OverlayPin[]): Promise<boolean>
+    /** Exits live Annotate mode and removes the injected overlay from the Stage. */
+    stopAnnotate(): void
+    /** Syncs unsent annotation pins into the active live Annotate overlay. */
+    setAnnotatePins(pins: OverlayPin[]): void
+    /** Subscribes to annotation submissions and Esc exits from the live Stage overlay. */
+    onAnnotateEvent(listener: (event: LiveAnnotateEvent) => void): () => void
+    /** Reloads the loaded Stage Target App (bypassing cache); deferred only while paused or typing an annotation. */
     reload(): void
     /** Watches the project folder for non-ignored file changes and auto-reloads the Stage. */
     watch(folder: string | null): void
