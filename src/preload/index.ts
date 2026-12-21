@@ -9,6 +9,7 @@ const api: HarnessApi = {
     setBounds: (bounds) => ipcRenderer.send(IPC.stageBounds, bounds),
     isServing: (urls) => ipcRenderer.invoke(IPC.stageIsServing, urls),
     pause: () => ipcRenderer.invoke(IPC.stagePause),
+    freeze: () => ipcRenderer.invoke(IPC.stageFreeze),
     resume: () => ipcRenderer.send(IPC.stageResume),
   },
   project: {

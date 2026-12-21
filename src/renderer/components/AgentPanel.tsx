@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type DragEvent, type KeyboardEvent } from 
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import type { ImageAttachment, PermissionMode } from '../../shared/agent'
+import { formatAnnotationsPrompt, type Annotation } from '../../shared/annotations'
 import { acceptImages, imageFromDataUrl, removeImage } from '../../shared/attachments'
 import {
   buildSlashMenuEntries,
@@ -17,6 +18,7 @@ import { isUntestedVersion, TESTED_VERSIONS, usageNotice } from '../../shared/ed
 import { AGENT_NAMES, formatResetTime } from '../agents'
 import type { PanelState } from '../chat'
 import { overlapSummary, useHarness } from '../store'
+import { markupSnapshot } from '../snapshot-markup'
 import { Reconnect } from './AgentCard'
 import { AttachmentChips, imageSrc } from './AttachmentChips'
 import { DiffBlock } from './DiffBlock'
@@ -75,6 +77,10 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
   const respondToPermission = useHarness((s) => s.respondToPermission)
   const reviewDiff = useHarness((s) => s.reviewDiff)
   const overlap = useHarness((s) => overlapSummary(s, panel.id))
+  const allAnnotations = useHarness((s) => s.annotations)
+  const removeAnnotation = useHarness((s) => s.removeAnnotation)
+  const clearPanelAnnotations = useHarness((s) => s.clearPanelAnnotations)
+  const panelAnnotations = allAnnotations.filter((annotation) => annotation.panelId === panel.id)
   const [draft, setDraft] = useState('')
   const [images, setImages] = useState<readonly ImageAttachment[]>([])
   const [attachError, setAttachError] = useState<string | null>(null)
@@ -263,10 +269,10 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
     })
   }
 
-  function send() {
+  async function send() {
     const prompt = draft.trim()
-    if (!prompt && images.length === 0) return
-    const bareCommand = images.length === 0 ? /^\/([^\s]+)$/.exec(prompt) : null
+    if (!prompt && images.length === 0 && panelAnnotations.length === 0) return
+    const bareCommand = images.length === 0 && panelAnnotations.length === 0 ? /^\/([^\s]+)$/.exec(prompt) : null
     if (bareCommand) {
       const entry = allCommands.find((c) => c.name === bareCommand[1])
       if (entry && (entry.action === 'map' || entry.action === 'hint')) {
@@ -274,7 +280,23 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
         return
       }
     }
-    sendPrompt(panel.id, prompt, images)
+    if (panelAnnotations.length > 0) {
+      const bySnapshot = new Map<string, Annotation[]>()
+      for (const annotation of panelAnnotations) {
+        const list = bySnapshot.get(annotation.snapshot)
+        if (list) list.push(annotation)
+        else bySnapshot.set(annotation.snapshot, [annotation])
+      }
+      const snapshots: ImageAttachment[] = []
+      for (const [snapshotUrl, group] of bySnapshot) {
+        const marked = await markupSnapshot(snapshotUrl, group)
+        if (marked) snapshots.push(marked)
+      }
+      sendPrompt(panel.id, formatAnnotationsPrompt(prompt, panelAnnotations), [...images, ...snapshots])
+      clearPanelAnnotations(panel.id)
+    } else {
+      sendPrompt(panel.id, prompt, images)
+    }
     setDraft('')
     setImages([])
     setAttachError(null)
@@ -644,6 +666,29 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
           </div>
         )}
         <AttachmentChips images={images} error={attachError} onRemove={(index) => setImages((current) => removeImage(current, index))} />
+        {panelAnnotations.length > 0 && (
+          <ul className="annotation-chips" aria-label="Annotations">
+            {panelAnnotations.map((annotation) => (
+              <li key={annotation.id} className="annotation-chip">
+                <span className="annotation-badge">#{annotation.id}</span>
+                <span className="annotation-selector" title={annotation.selector}>
+                  {annotation.selector}
+                </span>
+                <span className="annotation-comment" title={annotation.comment}>
+                  {annotation.comment}
+                </span>
+                <button
+                  type="button"
+                  className="ghost attachment-remove"
+                  aria-label={`Remove annotation ${annotation.id}`}
+                  onClick={() => removeAnnotation(annotation.id)}
+                >
+                  ×
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
         <textarea
           ref={textareaRef}
           aria-label="Prompt"
@@ -833,7 +878,7 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
               className="round-button send"
               aria-label="Send"
               onClick={send}
-              disabled={!draft.trim() && images.length === 0}
+              disabled={!draft.trim() && images.length === 0 && panelAnnotations.length === 0}
               title={panel.working ? 'Queues until the current turn ends' : 'Send (Enter)'}
             >
               <ArrowUp aria-hidden="true" />

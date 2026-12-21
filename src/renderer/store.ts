@@ -27,6 +27,7 @@ import {
 } from '../shared/dock-layout'
 import { cancelQueued, editQueued, enqueue, takeNext } from '../shared/prompt-queue'
 import { findLocalUrls, markAllSeen, recordDetectedUrl, selectStageUrl, shouldAutoSwitch, type StageUrls } from '../shared/stage-urls'
+import type { Annotation } from '../shared/annotations'
 import { onHostMessage, sendToHost } from './agent-port'
 import { AGENT_NAMES } from './agents'
 import { findOverlaps, type Overlap } from '../shared/edge-signals'
@@ -58,6 +59,8 @@ interface HarnessState {
   stageUrls: StageUrls
   /** Whether a server still answers at each detected URL; unknown until probed. */
   serving: Record<string, boolean>
+  /** Unsent Annotations queued as composer chips, across Agent Panels. */
+  annotations: Annotation[]
   loadRecentProjects(): Promise<void>
   openProject(folder: string, agent: AgentId): void
   addPanel(agent: AgentId, areaId?: string): void
@@ -100,6 +103,9 @@ interface HarnessState {
   loadStageUrl(url: string): Promise<void>
   markStageUrlsSeen(): void
   checkStageUrlsServing(): Promise<void>
+  addAnnotation(input: Omit<Annotation, 'id' | 'panelId' | 'timestamp'>): Annotation | null
+  removeAnnotation(id: number): void
+  clearPanelAnnotations(panelId: string): void
 }
 
 const DEFAULT_AGENT_SETTINGS: Record<AgentId, AgentSettings> = {
@@ -111,6 +117,7 @@ const DEFAULT_AGENT_SETTINGS: Record<AgentId, AgentSettings> = {
 let nextPanel = 1
 let nextListRequest = 1
 let nextQueuedId = 1
+let nextAnnotationId = 1
 const pendingListRequests = new Map<string, AgentId>()
 /** The project whose remembered Stage URLs have been read back; nothing is saved before then. */
 let restoredProject: string | null = null
@@ -165,6 +172,7 @@ export const useHarness = create<HarnessState>((set, get) => ({
   projectFiles: [],
   stageUrls: { current: null, entries: [] },
   serving: {},
+  annotations: [],
 
   async loadRecentProjects() {
     const recentProjects = await window.harness.project.loadRecent()
@@ -175,6 +183,7 @@ export const useHarness = create<HarnessState>((set, get) => ({
     for (const panel of get().panels) sendToHost({ type: 'close-panel', panelId: panel.id })
     restoredProject = null
     restoredLayoutProject = null
+    nextAnnotationId = 1
     set({
       project: folder,
       panels: [],
@@ -188,6 +197,7 @@ export const useHarness = create<HarnessState>((set, get) => ({
       projectFiles: [],
       stageUrls: { current: get().stageUrls.current, entries: [] },
       serving: {},
+      annotations: [],
     })
     void window.harness.project.addRecent(folder).then((recentProjects) => set({ recentProjects }))
     void window.harness.project.loadSessionNames(folder).then((sessionNames) => {
@@ -529,6 +539,23 @@ export const useHarness = create<HarnessState>((set, get) => ({
     const urls = get().stageUrls.entries.map((entry) => entry.url)
     const answers = await window.harness.stage.isServing(urls)
     set(({ serving }) => ({ serving: { ...serving, ...Object.fromEntries(urls.map((url, i) => [url, answers[i] ?? false])) } }))
+  },
+
+  addAnnotation(input) {
+    const { focusedPanelId, panels } = get()
+    const panelId = focusedPanelId ?? panels[0]?.id
+    if (!panelId) return null
+    const annotation: Annotation = { ...input, id: nextAnnotationId++, panelId, timestamp: Date.now() }
+    set(({ annotations }) => ({ annotations: [...annotations, annotation] }))
+    return annotation
+  },
+
+  removeAnnotation(id) {
+    set(({ annotations }) => ({ annotations: annotations.filter((a) => a.id !== id) }))
+  },
+
+  clearPanelAnnotations(panelId) {
+    set(({ annotations }) => ({ annotations: annotations.filter((a) => a.panelId !== panelId) }))
   },
 }))
 

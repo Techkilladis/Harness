@@ -12,6 +12,7 @@ import type {
   SlashCommand,
 } from './agent'
 import type { AgentStatus, SetupAction } from './agent-setup'
+import type { StageFreezeResult } from './annotations'
 import type { DockLayout } from './dock-layout'
 import type { LoggedEvent, TurnDiffEvent } from './event-log'
 import type { StageUrlEntry } from './stage-urls'
@@ -73,6 +74,7 @@ export const IPC = {
   stageBounds: 'stage:bounds',
   stageIsServing: 'stage:is-serving',
   stagePause: 'stage:pause',
+  stageFreeze: 'stage:freeze',
   stageResume: 'stage:resume',
   loadStageUrls: 'project:load-stage-urls',
   saveStageUrls: 'project:save-stage-urls',
@@ -109,6 +111,8 @@ export interface HarnessApi {
      * to show in its place, or null while the Stage is empty.
      */
     pause(): Promise<string | null>
+    /** Freezes the Stage for Annotate mode: captures a still and a snapshot of the visible DOM tree. */
+    freeze(): Promise<StageFreezeResult | null>
     resume(): void
   }
   project: {

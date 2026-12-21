@@ -3,12 +3,14 @@ import { app, BrowserWindow, dialog, ipcMain, MessageChannelMain, shell, utility
 import updaterPkg from 'electron-updater'
 import { join } from 'node:path'
 import type { AgentId, AgentSettings } from '../shared/agent'
+import type { FrozenTree } from '../shared/annotations'
 import type { DockLayout } from '../shared/dock-layout'
 import { AGENT_PORT_MESSAGE, IPC, type StageBounds } from '../shared/protocol'
 import type { StageUrlEntry } from '../shared/stage-urls'
 import { createProjectStore } from './project-store'
 import { listProjectFiles } from './project-files'
 import { isServing } from './server-probe'
+import { SNAPSHOT_TREE_SCRIPT } from './snapshot-tree'
 import { normalizeStageUrl } from './stage-url'
 import { setupUpdater } from './updater'
 
@@ -63,6 +65,16 @@ function createWindow(agentHost: Electron.UtilityProcess): BrowserWindow {
     const still = await stage.webContents.capturePage()
     stage.setVisible(false)
     return still.toDataURL()
+  })
+  // Annotate mode freezes the Stage and snapshots the visible DOM tree for deepest-wins hit-testing.
+  ipcMain.handle(IPC.stageFreeze, async () => {
+    if (!stageLoaded) return null
+    const [still, tree] = await Promise.all([
+      stage.webContents.capturePage(),
+      stage.webContents.executeJavaScript(SNAPSHOT_TREE_SCRIPT) as Promise<FrozenTree>,
+    ])
+    stage.setVisible(false)
+    return { image: still.toDataURL(), tree }
   })
   ipcMain.on(IPC.stageResume, () => stage.setVisible(true))
 
