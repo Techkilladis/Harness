@@ -79,3 +79,43 @@ export function formatAnnotationsPrompt(prompt: string, annotations: readonly An
   const trimmed = prompt.trim()
   return trimmed ? `${block}\n\n${trimmed}` : block
 }
+
+export interface ParsedAnnotation {
+  id: number
+  kind: string
+  selector: string
+  comment: string
+}
+
+const ANNOTATION_HEADER_RE = /^## Annotations \((\d+)\)$/
+const ANNOTATION_ITEM_RE = /^#(\d+) \[([^\]]+)\] `([^`]+)` — "([\s\S]*)"$/
+
+/** Parses a formatted `## Annotations (n)` block back into pill summaries + the user's prompt text. */
+export function parseAnnotationsPrompt(text: string): { annotations: ParsedAnnotation[]; prompt: string } {
+  const lines = text.split('\n')
+  if (!ANNOTATION_HEADER_RE.test(lines[0] ?? '')) return { annotations: [], prompt: text }
+
+  const annotations: ParsedAnnotation[] = []
+  let i = 1
+  while (i < lines.length) {
+    const line = lines[i]!
+    if (line === '') {
+      i++
+      continue
+    }
+    const match = ANNOTATION_ITEM_RE.exec(line)
+    if (!match) break
+    annotations.push({
+      id: Number(match[1]),
+      kind: match[2]!,
+      selector: match[3]!,
+      comment: match[4]!,
+    })
+    i++
+    // Skip metadata bullet lines (- HTML:, - Page:) belonging to this annotation.
+    while (i < lines.length && lines[i]!.startsWith('- ')) i++
+  }
+
+  if (annotations.length === 0) return { annotations: [], prompt: text }
+  return { annotations, prompt: lines.slice(i).join('\n').trim() }
+}

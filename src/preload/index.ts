@@ -11,6 +11,8 @@ const api: HarnessApi = {
     pause: () => ipcRenderer.invoke(IPC.stagePause),
     freeze: () => ipcRenderer.invoke(IPC.stageFreeze),
     resume: () => ipcRenderer.send(IPC.stageResume),
+    reload: () => ipcRenderer.send(IPC.stageReload),
+    watch: (folder) => ipcRenderer.send(IPC.stageWatch, folder),
   },
   project: {
     loadRecent: () => ipcRenderer.invoke(IPC.loadRecentProjects),

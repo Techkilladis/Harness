@@ -11,6 +11,7 @@ import { createProjectStore } from './project-store'
 import { listProjectFiles } from './project-files'
 import { isServing } from './server-probe'
 import { SNAPSHOT_TREE_SCRIPT } from './snapshot-tree'
+import { createStageWatcher } from './stage-watcher'
 import { normalizeStageUrl } from './stage-url'
 import { setupUpdater } from './updater'
 
@@ -41,11 +42,27 @@ function createWindow(agentHost: Electron.UtilityProcess): BrowserWindow {
   const hidden = { x: 0, y: 0, width: 0, height: 0 }
   let viewport = hidden
   let stageLoaded = false
+  let stagePaused = false
+  let reloadPending = false
   stage.setBounds(hidden)
+
+  const reloadStage = () => {
+    if (!stageLoaded) return
+    if (stagePaused) {
+      reloadPending = true
+      return
+    }
+    reloadPending = false
+    stage.webContents.reloadIgnoringCache()
+  }
+
+  const stageWatcher = createStageWatcher(reloadStage)
+  window.on('closed', () => stageWatcher.close())
 
   ipcMain.handle(IPC.stageLoad, async (_event, url: string) => {
     const target = normalizeStageUrl(url)
     stageLoaded = true
+    reloadPending = false
     stage.setBounds(viewport)
     await stage.webContents.loadURL(target).catch(() => undefined) // a failed load still shows Chromium's error page
     return target
@@ -62,6 +79,7 @@ function createWindow(agentHost: Electron.UtilityProcess): BrowserWindow {
   // The view paints above the page, so a dropdown over the Stage swaps it for a still while it is open.
   ipcMain.handle(IPC.stagePause, async () => {
     if (!stageLoaded) return null
+    stagePaused = true
     const still = await stage.webContents.capturePage()
     stage.setVisible(false)
     return still.toDataURL()
@@ -69,6 +87,7 @@ function createWindow(agentHost: Electron.UtilityProcess): BrowserWindow {
   // Annotate mode freezes the Stage and snapshots the visible DOM tree for deepest-wins hit-testing.
   ipcMain.handle(IPC.stageFreeze, async () => {
     if (!stageLoaded) return null
+    stagePaused = true
     const [still, tree] = await Promise.all([
       stage.webContents.capturePage(),
       stage.webContents.executeJavaScript(SNAPSHOT_TREE_SCRIPT) as Promise<FrozenTree>,
@@ -76,7 +95,13 @@ function createWindow(agentHost: Electron.UtilityProcess): BrowserWindow {
     stage.setVisible(false)
     return { image: still.toDataURL(), tree }
   })
-  ipcMain.on(IPC.stageResume, () => stage.setVisible(true))
+  ipcMain.on(IPC.stageResume, () => {
+    stagePaused = false
+    stage.setVisible(true)
+    if (reloadPending) reloadStage()
+  })
+  ipcMain.on(IPC.stageReload, () => reloadStage())
+  ipcMain.on(IPC.stageWatch, (_event, folder: string | null) => stageWatcher.watch(folder))
 
   // Links in Agent replies open in the browser; the Harness window never navigates away.
   window.webContents.setWindowOpenHandler(({ url }) => {

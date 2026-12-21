@@ -1023,6 +1023,78 @@ svg.lucide {
   text-overflow: ellipsis;
 }
 
+.message-annotations {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.message-annotations:not(:last-child) {
+  margin-bottom: 6px;
+}
+
+.message-annotation-pill {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  border-radius: var(--radius-pill);
+  cursor: default;
+  outline: none;
+}
+
+.message-annotation-pill:focus-visible .annotation-badge {
+  outline: 2px solid var(--fg-3);
+  outline-offset: 2px;
+}
+
+.message-annotation-popover {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 0;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  width: max-content;
+  min-width: 180px;
+  max-width: 280px;
+  padding: 8px 10px;
+  border-radius: var(--radius-track);
+  background: var(--bg);
+  color: var(--fg);
+  box-shadow: var(--shadow-menu);
+  font-size: 12.5px;
+  line-height: 1.4;
+  text-align: left;
+  white-space: normal;
+  pointer-events: none;
+  opacity: 0;
+  transform: translateY(4px);
+  transition:
+    opacity 120ms ease,
+    transform 120ms ease;
+}
+
+.message-annotation-pill:hover .message-annotation-popover,
+.message-annotation-pill:focus-visible .message-annotation-popover {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.message-annotation-selector {
+  color: var(--fg-2);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  word-break: break-word;
+}
+
+.message-annotation-comment {
+  color: var(--fg);
+}
+
 /* Tool calls: one collapsed line per group, rows on a thin rail. */
 .tool-group > summary,
 .tool-call > summary {

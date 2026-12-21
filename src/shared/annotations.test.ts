@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   formatAnnotationsPrompt,
+  parseAnnotationsPrompt,
   resolveTarget,
   trimOuterHtml,
   type Annotation,
@@ -100,5 +101,53 @@ describe('formatAnnotationsPrompt', () => {
 
   it('returns the prompt unchanged when there are no annotations', () => {
     expect(formatAnnotationsPrompt('Hello', [])).toBe('Hello')
+  })
+})
+
+describe('parseAnnotationsPrompt', () => {
+  it('extracts annotations and trailing user prompt from formatted markdown', () => {
+    const text = [
+      '## Annotations (2)',
+      '',
+      '#1 [element] `h1.gate-title > span` — "Change this text colour alone to yellow"',
+      '- HTML: `<span>Transmission</span>`',
+      '- Page: http://127.0.0.1:8000/ (1096×718)',
+      '',
+      '#2 [element] `div.gate-status > span` — "remove this"',
+      '- HTML: `<span>SOL-19 READY</span>`',
+      '- Page: http://127.0.0.1:8000/ (1096×718)',
+      '',
+      'do what i told',
+    ].join('\n')
+
+    expect(parseAnnotationsPrompt(text)).toEqual({
+      annotations: [
+        { id: 1, kind: 'element', selector: 'h1.gate-title > span', comment: 'Change this text colour alone to yellow' },
+        { id: 2, kind: 'element', selector: 'div.gate-status > span', comment: 'remove this' },
+      ],
+      prompt: 'do what i told',
+    })
+  })
+
+  it('handles annotations with no trailing prompt', () => {
+    const text = [
+      '## Annotations (1)',
+      '',
+      '#1 [element] `button#save` — "Make this blue"',
+      '- HTML: `<button id="save">Save</button>`',
+      '- Page: http://127.0.0.1:4173/ (960×720)',
+    ].join('\n')
+
+    expect(parseAnnotationsPrompt(text)).toEqual({
+      annotations: [{ id: 1, kind: 'element', selector: 'button#save', comment: 'Make this blue' }],
+      prompt: '',
+    })
+  })
+
+  it('returns plain prompts untouched', () => {
+    expect(parseAnnotationsPrompt('Just a regular message')).toEqual({
+      annotations: [],
+      prompt: 'Just a regular message',
+    })
   })
 })

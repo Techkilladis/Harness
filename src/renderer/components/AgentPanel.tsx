@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type DragEvent, type KeyboardEvent } from 
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import type { ImageAttachment, PermissionMode } from '../../shared/agent'
-import { formatAnnotationsPrompt, type Annotation } from '../../shared/annotations'
+import { formatAnnotationsPrompt, parseAnnotationsPrompt, type Annotation } from '../../shared/annotations'
 import { acceptImages, imageFromDataUrl, removeImage } from '../../shared/attachments'
 import {
   buildSlashMenuEntries,
@@ -513,7 +513,8 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
       <div className="messages" aria-live="polite">
         {panel.items.map((item) => {
           switch (item.kind) {
-            case 'user':
+            case 'user': {
+              const parsed = parseAnnotationsPrompt(item.text)
               return (
                 <div key={item.id} className="message user">
                   {item.images && (
@@ -523,9 +524,23 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
                       ))}
                     </div>
                   )}
-                  {item.text}
+                  {parsed.annotations.length > 0 && (
+                    <ul className="message-annotations" aria-label="Sent annotations">
+                      {parsed.annotations.map((annotation) => (
+                        <li key={annotation.id} className="message-annotation-pill" tabIndex={0}>
+                          <span className="annotation-badge">#{annotation.id}</span>
+                          <span className="message-annotation-popover" role="tooltip">
+                            <span className="message-annotation-selector">{annotation.selector}</span>
+                            <span className="message-annotation-comment">{annotation.comment}</span>
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  {parsed.prompt && <div className="message-user-text">{parsed.prompt}</div>}
                 </div>
               )
+            }
             case 'assistant':
               return (
                 <div key={item.id} className="message assistant" data-streaming={item.streaming}>

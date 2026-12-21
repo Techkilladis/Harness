@@ -76,6 +76,8 @@ export const IPC = {
   stagePause: 'stage:pause',
   stageFreeze: 'stage:freeze',
   stageResume: 'stage:resume',
+  stageReload: 'stage:reload',
+  stageWatch: 'stage:watch',
   loadStageUrls: 'project:load-stage-urls',
   saveStageUrls: 'project:save-stage-urls',
   loadSessionNames: 'project:load-session-names',
@@ -114,6 +116,10 @@ export interface HarnessApi {
     /** Freezes the Stage for Annotate mode: captures a still and a snapshot of the visible DOM tree. */
     freeze(): Promise<StageFreezeResult | null>
     resume(): void
+    /** Reloads the loaded Stage Target App (bypassing cache); deferred while paused or annotating. */
+    reload(): void
+    /** Watches the project folder for non-ignored file changes and auto-reloads the Stage. */
+    watch(folder: string | null): void
   }
   project: {
     /** Recently opened project folders, most recent first. */

@@ -200,6 +200,7 @@ export const useHarness = create<HarnessState>((set, get) => ({
       annotations: [],
     })
     void window.harness.project.addRecent(folder).then((recentProjects) => set({ recentProjects }))
+    window.harness.stage.watch(folder)
     void window.harness.project.loadSessionNames(folder).then((sessionNames) => {
       if (get().project === folder) set({ sessionNames })
     })
@@ -647,6 +648,9 @@ onHostMessage((message) => {
         panel.id === message.panelId ? applyLoggedEvent(panel, message.diff) : panel,
       ),
     }))
+    if (message.diff.files.length > 0 && useHarness.getState().stageUrls.current) {
+      window.harness.stage.reload()
+    }
     return
   }
 
