@@ -40,7 +40,8 @@ export type ChatItem =
   /** Consecutive tool calls, shown as one collapsed group. */
   | { kind: 'tools'; id: string; calls: ToolCall[] }
   | { kind: 'diff'; id: string; source: 'git' | 'tools'; files: FileDiff[] }
-  | { kind: 'error'; id: string; text: string }
+  /** `needsSignIn`: the turn failed because the Agent isn't signed in, so the panel offers Reconnect. */
+  | { kind: 'error'; id: string; text: string; needsSignIn?: true }
   /** Where the user stopped a turn. */
   | { kind: 'interrupted'; id: string }
 
@@ -210,7 +211,12 @@ export function applyAgentEvent(panel: PanelState, event: AgentEvent): PanelStat
         call.subagent?.status === 'running' ? { ...call, subagent: { ...call.subagent, status: 'stopped' as const } } : call
       const items = mapCalls(panel.items, stopRunning).map((item) => (item.kind === 'assistant' ? { ...item, streaming: false } : item))
       if (event.outcome === 'error') {
-        items.push({ kind: 'error', id: `error-${items.length}`, text: event.error ?? 'The turn failed.' })
+        items.push({
+          kind: 'error',
+          id: `error-${items.length}`,
+          text: event.error ?? 'The turn failed.',
+          ...(event.needsSignIn ? { needsSignIn: true as const } : {}),
+        })
       }
       if (event.outcome === 'interrupted') items.push({ kind: 'interrupted', id: `interrupted-${items.length}` })
       return { ...panel, items, permissions: [], working: false, interrupting: false, queueHeld: event.outcome === 'error' }

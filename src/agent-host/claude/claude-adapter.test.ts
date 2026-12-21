@@ -12,6 +12,7 @@ const writeTwice = loadTranscript('test/fixtures/claude/write-twice-approved-for
 const interrupted = loadTranscript('test/fixtures/claude/interrupted.jsonl')
 const image = loadTranscript('test/fixtures/claude/image.jsonl')
 const subagent = loadTranscript('test/fixtures/claude/subagent.jsonl')
+const signedOut = loadTranscript('test/fixtures/claude/signed-out.jsonl')
 
 function adapterFor(transcript: TranscriptLine[] = twoTurnText): AgentAdapter {
   return createClaudeAdapter({ query: replayTranscript(transcript), claudePath: 'claude.exe' })
@@ -30,6 +31,7 @@ adapterContract('Claude', {
   interrupted: { adapter: () => adapterFor(interrupted), nextReply: 'ok' },
   image: () => adapterFor(image),
   subagent: { adapter: () => adapterFor(subagent), name: 'Write note' },
+  signedOut: () => adapterFor(signedOut),
   listedSessions: {
     adapter: () =>
       createClaudeAdapter({
@@ -130,7 +132,8 @@ describe('Claude AgentAdapter (recorded transcripts)', () => {
     expect(events.at(-1)).toEqual({
       type: 'turn-ended',
       outcome: 'error',
-      error: 'Claude Code is not signed in. Run `claude auth login` in a terminal, then send your prompt again.',
+      error: 'Claude Code is not signed in.',
+      needsSignIn: true,
     })
   })
 

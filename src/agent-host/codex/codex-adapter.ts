@@ -53,7 +53,7 @@ const CODEX_PERMISSION_MODES: Record<PermissionMode, { approvalPolicy: string; s
   plan: { approvalPolicy: 'on-request', sandbox: 'read-only', sandboxPolicy: { type: 'readOnly' } },
   'full-auto': { approvalPolicy: 'never', sandbox: 'danger-full-access', sandboxPolicy: { type: 'dangerFullAccess' } },
 }
-const NOT_SIGNED_IN = 'Codex is not signed in. Run `codex login` in a terminal, then send your prompt again.'
+const NOT_SIGNED_IN = 'Codex is not signed in.'
 const STOPPED = 'Codex stopped before finishing the turn.'
 
 const DECISIONS: Record<PermissionOutcome, ApprovalDecision> = {
@@ -63,10 +63,19 @@ const DECISIONS: Record<PermissionOutcome, ApprovalDecision> = {
   cancelled: 'cancel',
 }
 
-function turnErrorText(error: TurnError | null): string | null {
+type TurnFailure = { error: string; needsSignIn?: true }
+
+/** Codex reports a missing sign-in as `unauthorized`, or as an HTTP 401 (`{ httpConnectionFailed: { httpStatusCode: 401 } }`). */
+const isUnauthorized = (info: unknown) =>
+  info === 'unauthorized' ||
+  (typeof info === 'object' &&
+    info !== null &&
+    Object.values(info).some((detail) => (detail as { httpStatusCode?: unknown } | null)?.httpStatusCode === 401))
+
+function turnFailure(error: TurnError | null): TurnFailure | null {
   if (!error) return null
-  if (error.codexErrorInfo === 'unauthorized') return NOT_SIGNED_IN
-  return error.additionalDetails ? `${error.message}\n${error.additionalDetails}` : error.message
+  if (isUnauthorized(error.codexErrorInfo)) return { error: NOT_SIGNED_IN, needsSignIn: true }
+  return { error: error.additionalDetails ? `${error.message}\n${error.additionalDetails}` : error.message }
 }
 
 /**
@@ -94,7 +103,7 @@ export function createCodexAdapter({ spawn, imageDir = join(tmpdir(), 'harness-i
   /** interruptTurn came before Codex reported the turn's id: interrupt as soon as it does. */
   let interruptPending = false
   /** The last error Codex reported without retrying, in case turn/completed carries none. */
-  let lastError: string | null = null
+  let lastError: TurnFailure | null = null
   /** Tool calls seen this Session, so an approval request (which names only the item) can show its detail. */
   const tools = new Map<string, CodexTool>()
   /** Open permission requests, by request id; settling one answers Codex and reports permission-resolved. */
@@ -248,14 +257,14 @@ export function createCodexAdapter({ spawn, imageDir = join(tmpdir(), 'harness-i
         waiting.get(String(params.requestId))?.('cancelled')
         return
       case 'error':
-        if (!params.willRetry) lastError = turnErrorText(params.error as TurnError)
+        if (!params.willRetry) lastError = turnFailure(params.error as TurnError)
         return
       case 'turn/completed': {
         cancelOpenRequests()
         const turn = params.turn as Turn
         if (turn.status === 'completed') return endTurn({ type: 'turn-ended', outcome: 'success' })
         if (turn.status === 'interrupted') return endTurn({ type: 'turn-ended', outcome: 'interrupted' })
-        return endTurn({ type: 'turn-ended', outcome: 'error', error: turnErrorText(turn.error) ?? lastError ?? 'The turn failed.' })
+        return endTurn({ type: 'turn-ended', outcome: 'error', ...(turnFailure(turn.error) ?? lastError ?? { error: 'The turn failed.' }) })
       }
     }
   }

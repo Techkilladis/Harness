@@ -2,7 +2,8 @@
 // protocol into AgentEvents. One adapter instance drives one Session.
 // So far: streaming text (P1.1), tool calls and permissions (P1.2), for Claude Code, Codex (P1.3) and
 // Antigravity (P1.4), whose capabilities come from its ACP handshake, Sessions (P1.7), and models,
-// effort and permission modes (P1.9), native interrupt (P1.13), image attachments (P1.14), and Subagents (P1.15).
+// effort and permission modes (P1.9), native interrupt (P1.13), image attachments (P1.14), Subagents (P1.15),
+// and turns that fail on sign-in (P1.16).
 
 export type AgentId = 'claude' | 'codex' | 'antigravity'
 
@@ -101,8 +102,11 @@ export type AgentEvent =
       subagentId?: string
     }
   | { type: 'permission-resolved'; requestId: string; decision: PermissionOutcome }
-  /** "interrupted": the user stopped the turn (`interruptTurn`), and the Agent stopped natively. */
-  | { type: 'turn-ended'; outcome: 'success' | 'error' | 'interrupted'; error?: string }
+  /**
+   * "interrupted": the user stopped the turn (`interruptTurn`), and the Agent stopped natively. `needsSignIn`: it
+   * failed because the CLI isn't signed in, so the Agent Panel offers Reconnect.
+   */
+  | { type: 'turn-ended'; outcome: 'success' | 'error' | 'interrupted'; error?: string; needsSignIn?: true }
 
 /** One Session reported by an Agent CLI's own store. */
 export interface SessionSummary {

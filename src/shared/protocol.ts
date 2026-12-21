@@ -11,6 +11,7 @@ import type {
   SessionSummary,
   SlashCommand,
 } from './agent'
+import type { AgentStatus, SetupAction } from './agent-setup'
 import type { DockLayout } from './dock-layout'
 import type { LoggedEvent, TurnDiffEvent } from './event-log'
 import type { StageUrlEntry } from './stage-urls'
@@ -37,6 +38,13 @@ export type RendererToHost =
   | { type: 'interrupt-turn'; panelId: string }
   | { type: 'respond-permission'; panelId: string; requestId: string; decision: PermissionDecision }
   | { type: 'close-panel'; panelId: string }
+  /** Set up your Agents: whether the first-run cards were finished. */
+  | { type: 'load-setup' }
+  | { type: 'finish-setup' }
+  /** Checks, installs, signs in, logs out or switches account; output streams back, then agent-setup-done. */
+  | { type: 'agent-setup'; agent: AgentId; action: SetupAction }
+  /** Overrides the Agent's binary (null clears it), then re-checks. */
+  | { type: 'set-agent-binary'; agent: AgentId; path: string | null }
 
 export type HostToRenderer =
   | { type: 'agent-event'; panelId: string; event: AgentEvent }
@@ -47,6 +55,11 @@ export type HostToRenderer =
   | { type: 'sessions-listed'; requestId: string; sessions: SessionSummary[]; error?: string }
   | { type: 'models-listed'; panelId: string; models: ModelOption[]; error?: string }
   | { type: 'commands-listed'; panelId: string; commands: SlashCommand[]; error?: string }
+  | { type: 'setup-loaded'; firstRunDone: boolean }
+  | { type: 'agent-setup-output'; agent: AgentId; text: string }
+  | { type: 'agent-setup-done'; agent: AgentId; action: SetupAction; ok: boolean; status: AgentStatus; error?: string }
+  /** A sign-in page for the user's browser (Codex's authUrl). */
+  | { type: 'open-url'; url: string }
 
 /** Posted to the renderer's main world with the Agent host port attached. */
 export const AGENT_PORT_MESSAGE = 'harness:agent-port'

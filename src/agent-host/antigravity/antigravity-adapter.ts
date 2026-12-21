@@ -29,7 +29,7 @@ export interface AntigravityAdapterDeps {
 const CLIENT_INFO = { name: 'harness', title: 'Harness', version: '0.1.0' }
 /** Harness doesn't serve files or terminals to the Agent: agy uses its own tools. */
 const CLIENT_CAPABILITIES = { fs: { readTextFile: false, writeTextFile: false }, terminal: false }
-const NOT_SIGNED_IN = 'Antigravity is not signed in. Run `agy login` in a terminal, then send your prompt again.'
+const NOT_SIGNED_IN = 'Antigravity is not signed in.'
 const STOPPED = 'Antigravity stopped before finishing the turn.'
 /** ACP's "authentication required" error code. */
 const AUTH_REQUIRED = -32000
@@ -134,12 +134,10 @@ class AcpError extends Error {
   }
 }
 
-const errorText = (error: unknown) =>
+const failure = (error: unknown): { error: string; needsSignIn?: true } =>
   error instanceof AcpError && error.code === AUTH_REQUIRED
-    ? NOT_SIGNED_IN
-    : error instanceof Error
-      ? error.message
-      : String(error)
+    ? { error: NOT_SIGNED_IN, needsSignIn: true }
+    : { error: error instanceof Error ? error.message : String(error) }
 
 /**
  * Drives one Antigravity Session over `agy acp` (Agent Client Protocol v1), in agy's default mode: it asks
@@ -551,7 +549,7 @@ export function createAntigravityAdapter({ spawn, settingsPath }: AntigravityAda
         ready ??= connect()
         await ready
       } catch (error) {
-        return endTurn({ type: 'turn-ended', outcome: 'error', error: errorText(error) })
+        return endTurn({ type: 'turn-ended', outcome: 'error', ...failure(error) })
       }
       // session/prompt answers only when the turn is over, so it isn't awaited: permission requests
       // arrive (and need answers) before it does.
@@ -570,7 +568,7 @@ export function createAntigravityAdapter({ spawn, settingsPath }: AntigravityAda
       ]
       request(connection!, 'session/prompt', { sessionId, prompt: blocks }).then(
         (result) => onPromptEnded((result as { stopReason: StopReason }).stopReason),
-        (error: unknown) => endTurn({ type: 'turn-ended', outcome: 'error', error: errorText(error) }),
+        (error: unknown) => endTurn({ type: 'turn-ended', outcome: 'error', ...failure(error) }),
       )
     },
     respondToPermission(requestId, decision: PermissionDecision) {

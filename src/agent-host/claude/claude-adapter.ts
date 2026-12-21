@@ -46,7 +46,7 @@ export interface ClaudeAdapterDeps {
   listSessions?: ClaudeListSessions
 }
 
-const NOT_SIGNED_IN = 'Claude Code is not signed in. Run `claude auth login` in a terminal, then send your prompt again.'
+const NOT_SIGNED_IN = 'Claude Code is not signed in.'
 const DENIED = 'The user denied this tool call.'
 const CANCELLED = 'The turn stopped before the user answered this permission request.'
 
@@ -248,7 +248,7 @@ export function createClaudeAdapter({ query, claudePath, listSessions }: ClaudeA
       }
       case 'result':
         if (authFailed) {
-          endTurn({ type: 'turn-ended', outcome: 'error', error: NOT_SIGNED_IN })
+          endTurn({ type: 'turn-ended', outcome: 'error', error: NOT_SIGNED_IN, needsSignIn: true })
         } else if (message.subtype === 'success' && !message.is_error) {
           endTurn({ type: 'turn-ended', outcome: 'success' })
         } else {

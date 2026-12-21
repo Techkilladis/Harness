@@ -36,6 +36,11 @@ export interface ContractRecordings {
    * and then the Agent replies.
    */
   subagent: { adapter(): AgentAdapter; name: string }
+  /**
+   * A prompt sent while the CLI is signed out (recorded on an empty config folder). Optional: Antigravity's
+   * sign-in can't be separated from the recording machine's.
+   */
+  signedOut?: () => AgentAdapter
   /** Adapter wired to recorded session list entries, out of order, to verify newest-first sorting and auto names. */
   listedSessions: { adapter(): AgentAdapter; expected: SessionSummary[] }
   /** Adapter wired to recorded model entries (and their effort levels). */
@@ -226,6 +231,18 @@ export function adapterContract(agent: string, recordings: ContractRecordings): 
       expect(reply.length, 'the Agent itself replies').toBeGreaterThan(0)
       expect(events.filter((e) => e.type === 'turn-ended')).toEqual([{ type: 'turn-ended', outcome: 'success' }])
       expect(events.at(-1)).toEqual({ type: 'turn-ended', outcome: 'success' })
+      adapter.close()
+    })
+
+    it.runIf(recordings.signedOut)('ends a turn sent while signed out as needing sign-in', async () => {
+      const adapter = recordings.signedOut!()
+      await adapter.startSession({ cwd })
+      await adapter.startTurn('Say hello')
+      const events = await untilTurnEnds(adapter)
+
+      expect(events.filter((e) => e.type === 'turn-ended')).toHaveLength(1)
+      expect(events.at(-1)).toMatchObject({ type: 'turn-ended', outcome: 'error', needsSignIn: true })
+      expect(events.some((e) => e.type === 'message-completed'), 'the CLI’s own "please log in" text isn’t shown as a reply').toBe(false)
       adapter.close()
     })
 

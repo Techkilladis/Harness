@@ -51,6 +51,21 @@ describe('a failed turn', () => {
     const recovered = applyAgentEvent(applyAgentEvent(failed, { type: 'turn-started' }), { type: 'turn-ended', outcome: 'success' })
     expect(recovered.queueHeld).toBe(false)
   })
+
+  it('offers Reconnect when it failed because the Agent is not signed in', () => {
+    const failed = applyAgentEvent(streamingPanel(), {
+      type: 'turn-ended',
+      outcome: 'error',
+      error: 'Claude Code is not signed in.',
+      needsSignIn: true,
+    })
+    expect(failed.items.at(-1)).toEqual({ kind: 'error', id: 'error-1', text: 'Claude Code is not signed in.', needsSignIn: true })
+  })
+
+  it('shows any other failure without Reconnect', () => {
+    const failed = applyAgentEvent(streamingPanel(), { type: 'turn-ended', outcome: 'error', error: 'Claude Code stopped.' })
+    expect(failed.items.at(-1)).toEqual({ kind: 'error', id: 'error-1', text: 'Claude Code stopped.' })
+  })
 })
 
 describe('a Subagent', () => {

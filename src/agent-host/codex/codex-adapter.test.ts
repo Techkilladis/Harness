@@ -18,6 +18,7 @@ const modelNotSupported = recording('model-not-supported')
 const interrupted = recording('interrupted')
 const image = recording('image')
 const subagent = recording('subagent')
+const signedOut = recording('signed-out')
 
 const adapterFor = (transcript: TranscriptLine[]): AgentAdapter => createCodexAdapter({ spawn: replayTranscript(transcript) })
 const cwd = 'C:\\project'
@@ -35,6 +36,7 @@ adapterContract('Codex', {
   interrupted: { adapter: () => adapterFor(interrupted), nextReply: 'ok' },
   image: () => adapterFor(image),
   subagent: { adapter: () => adapterFor(subagent), name: 'create_note' },
+  signedOut: () => adapterFor(signedOut),
   listedSessions: {
     adapter: () =>
       createCodexAdapter({
@@ -267,7 +269,8 @@ describe('Codex AgentAdapter (hand-driven app-server)', () => {
     expect((await untilTurnEnds(adapter)).at(-1)).toEqual({
       type: 'turn-ended',
       outcome: 'error',
-      error: 'Codex is not signed in. Run `codex login` in a terminal, then send your prompt again.',
+      error: 'Codex is not signed in.',
+      needsSignIn: true,
     })
   })
 

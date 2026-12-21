@@ -15,6 +15,7 @@ import {
 import { AGENT_NAMES } from '../agents'
 import type { PanelState } from '../chat'
 import { useHarness } from '../store'
+import { Reconnect } from './AgentCard'
 import { AttachmentChips, imageSrc } from './AttachmentChips'
 import { DiffBlock } from './DiffBlock'
 import { PermissionCard } from './PermissionCard'
@@ -445,6 +446,7 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
               return (
                 <div key={item.id} className="message error" role="alert">
                   {item.text}
+                  {item.needsSignIn && <Reconnect agent={panel.agent} />}
                 </div>
               )
             case 'interrupted':

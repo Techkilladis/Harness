@@ -293,7 +293,8 @@ describe('Antigravity AgentAdapter (hand-driven agy acp)', () => {
     expect((await untilTurnEnds(adapter)).at(-1)).toEqual({
       type: 'turn-ended',
       outcome: 'error',
-      error: 'Antigravity is not signed in. Run `agy login` in a terminal, then send your prompt again.',
+      error: 'Antigravity is not signed in.',
+      needsSignIn: true,
     })
     adapter.close()
   })

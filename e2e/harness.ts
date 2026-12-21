@@ -1,5 +1,5 @@
 import { _electron as electron, type ElectronApplication, type Locator, type Page } from '@playwright/test'
-import { mkdtempSync } from 'node:fs'
+import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
@@ -23,16 +23,32 @@ export interface LaunchOptions {
   testModels?: string
   /** Optional path to a JSON file mapping AgentId -> SlashCommand[] for the `/` command menu. */
   testCommands?: string
+  /** Optional fake machine for Set up your Agents (a FakeMachineFixture JSON file). */
+  testSetup?: string
 }
 
 export const tempDir = (): string => mkdtempSync(join(tmpdir(), 'harness-e2e-'))
+
+/** Launches Harness on a fresh app data folder, so it opens on the first-run Set up your Agents screen. */
+export async function launchFirstRun(testSetup: string, userData = tempDir()): Promise<{ harness: ElectronApplication; window: Page }> {
+  const env = { ...process.env, HARNESS_USER_DATA: userData, HARNESS_TEST_SETUP: resolve(testSetup) } as Record<string, string>
+  const harness = await electron.launch({ args: ['.'], env })
+  return { harness, window: await harness.firstWindow() }
+}
+
+/** App data where the first-run cards were already finished. */
+export function finishedSetup(userData: string): string {
+  writeFileSync(join(userData, 'agent-setup.json'), JSON.stringify({ binaries: {}, firstRunDone: true }))
+  return userData
+}
 
 /**
  * Launches Harness, opens a project folder with the given Agent (stubbing the folder dialog) and returns
  * its Agent Panel. With a transcript, the Agent host replays it instead of running the CLI.
  */
 export async function openProject(transcript?: string, agent: Agent = 'Claude', options: LaunchOptions = {}): Promise<OpenProject> {
-  const env = { ...process.env, HARNESS_USER_DATA: options.userData ?? tempDir() } as Record<string, string>
+  const env = { ...process.env, HARNESS_USER_DATA: finishedSetup(options.userData ?? tempDir()) } as Record<string, string>
+  if (options.testSetup) env.HARNESS_TEST_SETUP = resolve(options.testSetup)
   if (transcript) env[`HARNESS_${agent.toUpperCase()}_TRANSCRIPT`] = resolve(transcript)
   if (options.testSessions) env.HARNESS_TEST_SESSIONS = resolve(options.testSessions)
   if (options.testModels) env.HARNESS_TEST_MODELS = resolve(options.testModels)

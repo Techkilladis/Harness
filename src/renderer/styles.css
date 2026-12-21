@@ -1628,3 +1628,230 @@ input {
   margin-left: 6px;
   color: var(--fg-3);
 }
+
+/* Set up your Agents: first-run cards and Settings → Agents. */
+.setup-screen {
+  min-height: 100%;
+  box-sizing: border-box;
+  padding: 48px 24px;
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 12px;
+}
+
+.setup-screen h1 {
+  margin: 0;
+  font-size: 28px;
+}
+
+.setup-screen > p {
+  margin: 0 0 8px;
+  color: var(--fg-2);
+  text-align: center;
+}
+
+.agent-cards {
+  width: min(560px, 100%);
+  display: grid;
+  gap: 12px;
+}
+
+.agent-card {
+  display: grid;
+  gap: 10px;
+  padding: 16px;
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.agent-card.skipped {
+  opacity: 0.6;
+}
+
+.agent-card-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.agent-card-header h3 {
+  margin: 0;
+  font-size: 15px;
+  flex: 1;
+}
+
+.agent-card-status {
+  color: var(--fg-2);
+  font-size: 13px;
+}
+
+.agent-card-facts {
+  margin: 0;
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 2px 12px;
+  font-size: 13px;
+}
+
+.agent-card-facts dt {
+  color: var(--fg-3);
+}
+
+.agent-card-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.setup-binary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  min-width: 0;
+}
+
+.setup-label {
+  color: var(--fg-3);
+}
+
+.setup-path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: ui-monospace, 'Cascadia Mono', monospace;
+  font-size: 12px;
+}
+
+.setup-binary input {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--surface-2);
+  font-family: ui-monospace, 'Cascadia Mono', monospace;
+  font-size: 12px;
+}
+
+.setup-tag {
+  padding: 0 8px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--fg-2);
+  font-size: 12px;
+}
+
+.setup-confirm,
+.setup-failure {
+  display: grid;
+  gap: 8px;
+}
+
+.setup-confirm p,
+.setup-failure p {
+  margin: 0;
+}
+
+.agent-card code,
+.reconnect code {
+  display: block;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--surface-2);
+  font-family: ui-monospace, 'Cascadia Mono', monospace;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.setup-command {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.setup-command code {
+  flex: 1;
+}
+
+.setup-output {
+  margin: 0;
+  max-height: 160px;
+  overflow: auto;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--surface-2);
+  color: var(--fg-2);
+  font: 12px/18px ui-monospace, 'Cascadia Mono', monospace;
+  white-space: pre-wrap;
+}
+
+.setup-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.setup-note {
+  margin: 0;
+  color: var(--fg-3);
+  font-size: 13px;
+}
+
+.setup-error,
+.setup-failure {
+  color: var(--del);
+  font-size: 13px;
+  margin: 0;
+}
+
+.settings-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: color-mix(in srgb, var(--bg) 70%, transparent);
+}
+
+.settings-dialog {
+  width: min(600px, 100%);
+  max-height: 100%;
+  overflow: auto;
+  box-sizing: border-box;
+  padding: 20px;
+  border-radius: 16px;
+  background: var(--bg);
+  box-shadow: 0 12px 40px rgb(0 0 0 / 0.2);
+}
+
+.settings-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+
+.settings-header h2 {
+  margin: 0;
+  font-size: 18px;
+}
+
+.reconnect {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  margin-top: 8px;
+  color: var(--fg);
+  white-space: normal;
+}
+
+.reconnect-result {
+  margin: 8px 0 0;
+  color: var(--fg-2);
+  white-space: normal;
+}

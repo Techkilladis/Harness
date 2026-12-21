@@ -2,10 +2,11 @@
 // Main hands it one MessagePort per renderer; each Agent Panel gets its own adapter.
 import { listSessions as sdkListSessions, query } from '@anthropic-ai/claude-agent-sdk'
 import type { MessagePortMain } from 'electron'
-import { readFileSync } from 'node:fs'
+import { readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { AgentAdapter, AgentId, ModelOption, SessionSummary, SlashCommand } from '../shared/agent'
+import type { SetupAction } from '../shared/agent-setup'
 import type { LoggedEvent } from '../shared/event-log'
 import type { HostToRenderer, RendererToHost } from '../shared/protocol'
 import type { SpawnAcp } from './antigravity/acp'
@@ -20,6 +21,11 @@ import * as codexReplay from './codex/replay'
 import { stdioCodex } from './codex/stdio'
 import { createTurnDiffTracker, type TurnDiffTracker } from './diff-tracker'
 import { openEventLog, type EventLog } from './event-log'
+import { createAgentSetup, type SetupResult, type SignInIO } from './setup/agent-setup'
+import { codexAccount } from './setup/codex-account'
+import { fakeMachine } from './setup/fake-machine'
+import { runCommand } from './setup/run-command'
+import { createSetupStore } from './setup/setup-store'
 
 // HARNESS_<AGENT>_TRANSCRIPT replays a recorded transcript instead of running the CLI (end-to-end tests).
 const {
@@ -29,8 +35,8 @@ const {
   HARNESS_TEST_SESSIONS,
   HARNESS_TEST_MODELS,
   HARNESS_TEST_COMMANDS,
+  HARNESS_TEST_SETUP,
   HARNESS_USER_DATA,
-  LOCALAPPDATA = '',
 } = process.env
 const testSessions = HARNESS_TEST_SESSIONS
   ? (JSON.parse(readFileSync(HARNESS_TEST_SESSIONS, 'utf8')) as Partial<Record<AgentId, SessionSummary[]>>)
@@ -44,21 +50,42 @@ const testCommands = HARNESS_TEST_COMMANDS
 const claudeQuery: ClaudeQuery = HARNESS_CLAUDE_TRANSCRIPT
   ? claudeReplay.replayTranscript(claudeReplay.loadTranscript(HARNESS_CLAUDE_TRANSCRIPT))
   : query
-const claudePath = process.env.HARNESS_CLAUDE_PATH ?? join(homedir(), '.local', 'bin', 'claude.exe')
-const codexPath = process.env.HARNESS_CODEX_PATH ?? join(LOCALAPPDATA, 'Programs', 'OpenAI', 'Codex', 'bin', 'codex.exe')
+
+// Set up your Agents: finds, installs and signs in each CLI. HARNESS_TEST_SETUP stands in a fake machine (end-to-end tests).
+const setupStore = createSetupStore(HARNESS_USER_DATA ?? null)
+const fake = HARNESS_TEST_SETUP ? fakeMachine(HARNESS_TEST_SETUP) : null
+const setup = createAgentSetup({
+  run: fake?.run ?? runCommand,
+  isFile:
+    fake?.isFile ??
+    ((path) => {
+      try {
+        return statSync(path).isFile()
+      } catch {
+        return false
+      }
+    }),
+  env: fake?.env ?? process.env,
+  overrides: {
+    load: () => setupStore.load().binaries,
+    save: (binaries) => setupStore.save({ ...setupStore.load(), binaries }),
+  },
+  codexAccount: fake?.codexAccount ?? ((path) => codexAccount(stdioCodex(path), homedir())),
+})
+
+// Each adapter runs the binary Setup resolves when it starts, so a new override or install applies to new panels.
 const spawnCodex: SpawnCodex = HARNESS_CODEX_TRANSCRIPT
   ? codexReplay.replayTranscript(codexReplay.loadTranscript(HARNESS_CODEX_TRANSCRIPT))
-  : stdioCodex(codexPath)
-const agyPath = process.env.HARNESS_AGY_PATH ?? join(LOCALAPPDATA, 'agy', 'bin', 'agy.exe')
+  : (options) => stdioCodex(setup.binaryPath('codex'))(options)
 const agySettingsPath = HARNESS_ANTIGRAVITY_TRANSCRIPT
   ? undefined
   : join(homedir(), '.gemini', 'antigravity-cli', 'settings.json')
 const spawnAgy: SpawnAcp = HARNESS_ANTIGRAVITY_TRANSCRIPT
   ? antigravityReplay.replayTranscript(antigravityReplay.loadTranscript(HARNESS_ANTIGRAVITY_TRANSCRIPT))
-  : stdioAgy(agyPath)
+  : (options) => stdioAgy(setup.binaryPath('antigravity'))(options)
 
 const ADAPTERS: Record<AgentId, () => AgentAdapter> = {
-  claude: () => createClaudeAdapter({ query: claudeQuery, claudePath, listSessions: sdkListSessions }),
+  claude: () => createClaudeAdapter({ query: claudeQuery, claudePath: setup.binaryPath('claude'), listSessions: sdkListSessions }),
   codex: () => createCodexAdapter({ spawn: spawnCodex }),
   antigravity: () => createAntigravityAdapter({ spawn: spawnAgy, ...(agySettingsPath ? { settingsPath: agySettingsPath } : {}) }),
 }
@@ -88,6 +115,23 @@ interface PanelEntry {
   settled: Promise<void>
   /** The turn being started; an interrupt waits for it, or the adapter would see no open turn. */
   starting: Promise<void>
+}
+
+async function runSetupAction(agent: AgentId, action: SetupAction, io: SignInIO): Promise<SetupResult> {
+  switch (action) {
+    case 'status':
+      return { ok: true, status: await setup.status(agent) }
+    case 'install':
+      return setup.install(agent, io.onOutput)
+    case 'connect':
+      return setup.connect(agent, io)
+    case 'sign-in':
+      return setup.signIn(agent, io)
+    case 'log-out':
+      return setup.logOut(agent)
+    case 'switch-account':
+      return setup.switchAccount(agent, io)
+  }
 }
 
 function serve(port: MessagePortMain): void {
@@ -261,6 +305,27 @@ function serve(port: MessagePortMain): void {
       case 'close-panel':
         closePanel(message.panelId)
         return
+      case 'load-setup':
+        send({ type: 'setup-loaded', firstRunDone: setupStore.load().firstRunDone })
+        return
+      case 'finish-setup':
+        setupStore.save({ ...setupStore.load(), firstRunDone: true })
+        return
+      case 'agent-setup': {
+        const { agent, action } = message
+        // Output and the sign-in page go only to the window that asked.
+        const result = await runSetupAction(agent, action, {
+          onOutput: (text) => send({ type: 'agent-setup-output', agent, text }),
+          openUrl: (url) => send({ type: 'open-url', url }),
+        })
+        send({ type: 'agent-setup-done', agent, action, ...result })
+        return
+      }
+      case 'set-agent-binary': {
+        const status = await setup.setBinary(message.agent, message.path)
+        send({ type: 'agent-setup-done', agent: message.agent, action: 'status', ok: true, status })
+        return
+      }
     }
   })
   port.on('close', () => {

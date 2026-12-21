@@ -2,6 +2,7 @@ import { useRef, useState, type DragEvent, type PointerEvent as ReactPointerEven
 import type { AgentId } from '../../shared/agent'
 import { AGENT_NAMES } from '../agents'
 import type { PanelState } from '../chat'
+import { useSetup } from '../setup'
 import { useHarness } from '../store'
 import { AgentPanel } from './AgentPanel'
 
@@ -19,6 +20,7 @@ export function Dock() {
   const setDockWidth = useHarness((s) => s.setDockWidth)
   const toggleDockSide = useHarness((s) => s.toggleDockSide)
   const setDockHidden = useHarness((s) => s.setDockHidden)
+  const openSettings = useSetup((s) => s.openSettings)
   const setSplitRatio = useHarness((s) => s.setSplitRatio)
   const reopenSession = useHarness((s) => s.reopenSession)
 
@@ -256,6 +258,15 @@ export function Dock() {
                     </div>
                     {index === 0 && (
                       <>
+                        <button
+                          type="button"
+                          className="quiet dock-action-button"
+                          aria-label="Settings"
+                          title="Settings → Agents"
+                          onClick={openSettings}
+                        >
+                          ⚙
+                        </button>
                         <button
                           type="button"
                           className="quiet dock-action-button"

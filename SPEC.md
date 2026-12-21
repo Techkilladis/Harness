@@ -82,7 +82,7 @@ From [What can each Agent CLI expose when driven headlessly on Windows?](https:/
 | Images | inline base64 `image` blocks | `-i` / `localImage` | inline ACP `image` blocks or `@paths` |
 
 - Switching account is logout then login. Harness never sees or stores tokens. `ANTHROPIC_API_KEY` / `CLAUDE_CODE_OAUTH_TOKEN` override subscription login; Harness doesn't set them.
-- The shell login commands' completion behaviour is undocumented: the Setup slice must verify "wait for exit, then re-check status".
+- The shell login commands' completion behaviour is undocumented, so Harness doesn't rely on it: it waits for `claude auth login` / `agy login` to exit **or** for status to report signed in (re-checked every 2 s), whichever comes first, then stops the command and re-checks; a sign-in that hasn't finished after 5 minutes is given up on. Recorded for P1.16: `claude auth status --json` exits 1 when signed out; `codex login status` prints to stderr and exits 1 when signed out; `agy login --status` exits 0/1. A signed-out Claude turn ends with an `authentication_failed` assistant message; a signed-out Codex turn fails with an HTTP 401 in `codexErrorInfo` (`httpConnectionFailed`), not `unauthorized`. Whether the two shell logins exit on their own after a browser sign-in still needs a live check by hand.
 - Antigravity samples video at about 1 FPS, and ACP doesn't advertise video, so Harness sends keyframes, never raw video.
 - Each image costs about 1.2K tokens on Claude and Codex and is re-sent on every later turn, so image counts are capped (6 per Annotation batch, 20 per Context Pack).
 
@@ -125,8 +125,8 @@ From [What should the Agent Panel and Stage look and feel like?](https://github.
 - **Install:** if a CLI is missing, Harness offers the vendor's official installer: it shows the exact command, asks you to confirm, streams the output and re-checks. Missing prerequisites are installed the same way. If an install fails, Harness shows the command to run yourself. Harness doesn't manage updates.
 - **Binary:** the first one on `PATH`; Settings → Agents shows the path and version and lets you override it.
 - **Connect:** check status; if signed in, connect at once; otherwise run the CLI's own browser sign-in and re-check.
-- **Settings → Agents** reuses the cards, with Reconnect / Switch account / Log out. A turn that fails on auth shows an inline **Reconnect**.
-- Until the Setup slice lands, earlier slices assume the CLIs are installed and signed in, and show a plain "not signed in, run X" error.
+- **Settings → Agents** (from the launch screen, or ⚙ in the Dock) reuses the cards, with Reconnect / Switch account / Log out. A turn that fails on auth shows an inline **Reconnect**: it checks status, signs in only if needed, then says to send the prompt again.
+- The Agent host runs every step; installers run as `powershell.exe -NoProfile -ExecutionPolicy Bypass -Command <the vendor's command>`. A new binary (install or override) applies to Agent Panels opened afterwards.
 
 ## Stage
 
@@ -224,6 +224,7 @@ Project state lives in app data, never in the repo, except the Canvas files.
 
 - `%APPDATA%\Harness\`
   - recent projects; app settings (theme, Agent binary overrides, mic device)
+  - `agent-setup.json` holds the Agent binary overrides and whether the first-run cards were finished
   - `models\` (whisper model)
   - `projects\<id>\`, keyed by the folder path (if the folder moves, its history is left behind; acceptable for one user):
     - Dock layout: side, width, hidden or not, tabs, stacked areas, which panels are minimized, and each panel's Session

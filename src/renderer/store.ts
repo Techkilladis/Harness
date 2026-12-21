@@ -576,6 +576,8 @@ onHostMessage((message) => {
     return
   }
 
+  if (message.type !== 'agent-event') return // Set up your Agents' messages go to setup.ts.
+
   useHarness.setState(({ panels, dock }) => {
     const nextPanels = panels.map((panel) => (panel.id === message.panelId ? applyAgentEvent(panel, message.event) : panel))
     const nextDock =

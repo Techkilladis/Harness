@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react'
 import type { AgentId } from '../shared/agent'
 import { AGENT_NAMES } from './agents'
+import { AgentSettings, SetupScreen } from './components/AgentSetup'
 import { Dock } from './components/Dock'
 import { Stage } from './components/Stage'
+import { useSetup } from './setup'
 import { useHarness } from './store'
 
 function folderName(folder: string): string {
@@ -18,8 +20,12 @@ export function App() {
   const toggleDockHidden = useHarness((s) => s.toggleDockHidden)
   const [agent, setAgent] = useState<AgentId>('claude')
   const [updateVersion, setUpdateVersion] = useState<string | null>(null)
+  const firstRunDone = useSetup((s) => s.firstRunDone)
+  const settingsOpen = useSetup((s) => s.settingsOpen)
+  const openSettings = useSetup((s) => s.openSettings)
 
   useEffect(() => window.harness.update.onReady(setUpdateVersion), [])
+  useEffect(() => useSetup.getState().load(), [])
 
   useEffect(() => {
     if (!project) void loadRecentProjects()
@@ -51,9 +57,22 @@ export function App() {
     if (folder) openProject(folder, agent)
   }
 
+  const settings = settingsOpen ? <AgentSettings /> : null
+
+  if (!project && firstRunDone === null) return <main className="launch" aria-busy="true" />
+  if (!project && !firstRunDone) {
+    return (
+      <>
+        {updateBanner}
+        <SetupScreen />
+      </>
+    )
+  }
+
   if (!project) {
     return (
       <main className="launch">
+        {settings}
         {updateBanner}
         <h1>Harness</h1>
         <p>Open a project folder to start working with an Agent.</p>
@@ -73,6 +92,9 @@ export function App() {
         </div>
         <button className="pill primary" onClick={pickFolder}>
           Open folder…
+        </button>
+        <button className="quiet" onClick={openSettings}>
+          Settings → Agents
         </button>
         {recentProjects.length > 0 && (
           <section className="recent-projects" aria-label="Recent projects">
@@ -102,6 +124,7 @@ export function App() {
   return (
     <div className="workspace" data-dock-side={dock.side} data-dock-hidden={dock.hidden} style={{ gridTemplateColumns }}>
       {updateBanner}
+      {settings}
       {dock.side === 'left' && !dock.hidden && <Dock />}
       <Stage />
       {dock.side === 'right' && !dock.hidden && <Dock />}
