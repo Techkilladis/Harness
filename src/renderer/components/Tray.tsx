@@ -22,6 +22,7 @@ export function Tray() {
   const focusPanel = useHarness((s) => s.focusPanel)
   const respondToPermission = useHarness((s) => s.respondToPermission)
   const dismissUsage = useHarness((s) => s.dismissUsage)
+  const annotations = useHarness((s) => s.annotations)
   const project = useHarness((s) => s.project)
   const labels = { project, panels, sessionNames, sessions }
 
@@ -42,6 +43,7 @@ export function Tray() {
         const { level, resetsAt } = panel.usage
         const usageText = level !== 'ok' && !panel.usageDismissed ? usageNotice(AGENT_NAMES[panel.agent], level, resetsAt, formatResetTime) : null
         const overlap = overlapSummary(labels, panel.id)
+        const waitingAnnotations = annotations.filter((a) => a.panelId === panel.id).length
         return (
           <div
             key={panel.id}
@@ -67,6 +69,14 @@ export function Tray() {
                 {overlap && (
                   <span className="panel-badge overlap" title={overlap}>
                     Overlap
+                  </span>
+                )}
+                {waitingAnnotations > 0 && (
+                  <span
+                    className="panel-badge tray-card-annotations"
+                    title={`${waitingAnnotations} waiting annotation${waitingAnnotations === 1 ? '' : 's'}`}
+                  >
+                    {waitingAnnotations} {waitingAnnotations === 1 ? 'annotation' : 'annotations'}
                   </span>
                 )}
                 <span className={`tray-card-status${status === 'working' ? ' shimmer' : ''}`}>

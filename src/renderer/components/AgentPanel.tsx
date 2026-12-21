@@ -2,13 +2,12 @@ import { ArrowUp, AtSign, ChevronDown, ChevronRight, Ellipsis, Minus, Pencil, Sh
 import { useEffect, useRef, useState, type DragEvent, type KeyboardEvent } from 'react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import type { ImageAttachment, PermissionMode } from '../../shared/agent'
+import type { AgentId, ImageAttachment, PermissionMode } from '../../shared/agent'
 import {
   formatAnnotationsPrompt,
-  isSmallRegion,
   MAX_ANNOTATION_IMAGES,
   parseAnnotationsPrompt,
-  type Annotation,
+  planAnnotationImages,
 } from '../../shared/annotations'
 import { acceptImages, imageFromDataUrl, removeImage } from '../../shared/attachments'
 import {
@@ -23,7 +22,7 @@ import {
 import { isUntestedVersion, TESTED_VERSIONS, usageNotice } from '../../shared/edge-signals'
 import { AGENT_NAMES, formatResetTime } from '../agents'
 import type { PanelState } from '../chat'
-import { overlapSummary, useHarness } from '../store'
+import { overlapSummary, panelOptionLabel, useHarness } from '../store'
 import { cropRegion, markupSnapshot } from '../snapshot-markup'
 import { Reconnect } from './AgentCard'
 import { AttachmentChips, imageSrc } from './AttachmentChips'
@@ -84,9 +83,18 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
   const reviewDiff = useHarness((s) => s.reviewDiff)
   const overlap = useHarness((s) => overlapSummary(s, panel.id))
   const allAnnotations = useHarness((s) => s.annotations)
+  const allPanels = useHarness((s) => s.panels)
+  const allSessions = useHarness((s) => s.sessions)
+  const dockHidden = useHarness((s) => s.dock.hidden)
+  const minimizedPanelIds = useHarness((s) => s.dock.minimizedPanelIds)
   const removeAnnotation = useHarness((s) => s.removeAnnotation)
   const clearPanelAnnotations = useHarness((s) => s.clearPanelAnnotations)
+  const moveAnnotation = useHarness((s) => s.moveAnnotation)
+  const moveAllAnnotations = useHarness((s) => s.moveAllAnnotations)
+  const sendAnnotationsToNewSession = useHarness((s) => s.sendAnnotationsToNewSession)
   const panelAnnotations = allAnnotations.filter((annotation) => annotation.panelId === panel.id)
+  const otherPanels = allPanels.filter((other) => other.id !== panel.id)
+  const labelState = { sessionNames, sessions: allSessions }
   const [draft, setDraft] = useState('')
   const [images, setImages] = useState<readonly ImageAttachment[]>([])
   const [attachError, setAttachError] = useState<string | null>(null)
@@ -287,21 +295,14 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
       }
     }
     if (panelAnnotations.length > 0) {
-      const bySnapshot = new Map<string, Annotation[]>()
-      for (const annotation of panelAnnotations) {
-        const list = bySnapshot.get(annotation.snapshot)
-        if (list) list.push(annotation)
-        else bySnapshot.set(annotation.snapshot, [annotation])
-      }
+      const budget = Math.max(0, MAX_ANNOTATION_IMAGES - images.length)
+      const { snapshotGroups, cropAnnotations } = planAnnotationImages(panelAnnotations, budget)
       const snapshots: ImageAttachment[] = []
-      for (const [snapshotUrl, group] of bySnapshot) {
-        if (snapshots.length >= MAX_ANNOTATION_IMAGES) break
-        const marked = await markupSnapshot(snapshotUrl, group)
+      for (const group of snapshotGroups) {
+        const marked = await markupSnapshot(group.snapshot, group.annotations)
         if (marked) snapshots.push(marked)
       }
-      for (const annotation of panelAnnotations) {
-        if (snapshots.length >= MAX_ANNOTATION_IMAGES) break
-        if (annotation.kind !== 'region' || !isSmallRegion(annotation.rect, annotation.viewport)) continue
+      for (const annotation of cropAnnotations) {
         const crop = await cropRegion(
           annotation.snapshot,
           annotation.rect,
@@ -701,30 +702,84 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
         )}
         <AttachmentChips images={images} error={attachError} onRemove={(index) => setImages((current) => removeImage(current, index))} />
         {panelAnnotations.length > 0 && (
-          <ul className="annotation-chips" aria-label="Annotations">
-            {panelAnnotations.map((annotation) => (
-              <li key={annotation.id} className="annotation-chip">
-                <span className="annotation-badge">#{annotation.id}</span>
-                <span
-                  className="annotation-selector"
-                  title={annotation.kind === 'element' && annotation.source ? `${annotation.selector} (${annotation.source})` : annotation.selector}
+          <div className="annotation-chips-wrap">
+            <ul className="annotation-chips" aria-label="Annotations">
+              {panelAnnotations.map((annotation) => (
+                <li key={annotation.id} className="annotation-chip">
+                  <span className="annotation-badge">#{annotation.id}</span>
+                  <span
+                    className="annotation-selector"
+                    title={annotation.kind === 'element' && annotation.source ? `${annotation.selector} (${annotation.source})` : annotation.selector}
+                  >
+                    {annotation.selector}
+                  </span>
+                  <span className="annotation-comment" title={annotation.comment}>
+                    {annotation.comment}
+                  </span>
+                  {otherPanels.length > 0 && (
+                    <select
+                      className="annotation-chip-move"
+                      aria-label={`Move annotation ${annotation.id} to`}
+                      value=""
+                      onChange={(event) => {
+                        if (event.target.value) moveAnnotation(annotation.id, event.target.value)
+                      }}
+                    >
+                      <option value="">Move…</option>
+                      {otherPanels.map((other) => (
+                        <option key={other.id} value={other.id}>
+                          {panelOptionLabel(labelState, other, dockHidden || minimizedPanelIds.includes(other.id))}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                  <button
+                    type="button"
+                    className="ghost attachment-remove"
+                    aria-label={`Remove annotation ${annotation.id}`}
+                    onClick={() => removeAnnotation(annotation.id)}
+                  >
+                    ×
+                  </button>
+                </li>
+              ))}
+            </ul>
+            <div className="annotation-delivery-actions">
+              {otherPanels.length > 0 && panelAnnotations.length > 1 && (
+                <select
+                  className="annotation-delivery-select"
+                  aria-label="Move all annotations to"
+                  value=""
+                  onChange={(event) => {
+                    if (event.target.value) moveAllAnnotations(panel.id, event.target.value)
+                  }}
                 >
-                  {annotation.selector}
-                </span>
-                <span className="annotation-comment" title={annotation.comment}>
-                  {annotation.comment}
-                </span>
-                <button
-                  type="button"
-                  className="ghost attachment-remove"
-                  aria-label={`Remove annotation ${annotation.id}`}
-                  onClick={() => removeAnnotation(annotation.id)}
-                >
-                  ×
-                </button>
-              </li>
-            ))}
-          </ul>
+                  <option value="">Move all to…</option>
+                  {otherPanels.map((other) => (
+                    <option key={other.id} value={other.id}>
+                      {panelOptionLabel(labelState, other, dockHidden || minimizedPanelIds.includes(other.id))}
+                    </option>
+                  ))}
+                </select>
+              )}
+              <select
+                className="annotation-delivery-select"
+                aria-label="Send to new Session"
+                value=""
+                onChange={(event) => {
+                  const agent = event.target.value as AgentId | ''
+                  if (agent) sendAnnotationsToNewSession(panel.id, agent)
+                }}
+              >
+                <option value="">Send to new Session…</option>
+                {(Object.keys(AGENT_NAMES) as AgentId[]).map((id) => (
+                  <option key={id} value={id}>
+                    {AGENT_NAMES[id]}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
         )}
         <textarea
           ref={textareaRef}

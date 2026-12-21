@@ -1,9 +1,9 @@
 import { ChevronDown, Globe, MessageSquarePlus, PanelLeft, PanelRight, RotateCw } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
-import type { OverlayPin } from '../../shared/annotations'
+import { resolveAnnotationTarget, type OverlayPin } from '../../shared/annotations'
 import type { StageUrlEntry } from '../../shared/stage-urls'
 import { AGENT_NAMES } from '../agents'
-import { useHarness } from '../store'
+import { panelOptionLabel, useHarness } from '../store'
 import { Tray } from './Tray'
 
 /** How often an open dropdown re-checks which servers still answer. */
@@ -16,9 +16,16 @@ export function Stage() {
   const loadStageUrl = useHarness((s) => s.loadStageUrl)
   const dockHidden = useHarness((s) => s.dock.hidden)
   const dockSide = useHarness((s) => s.dock.side)
+  const minimizedPanelIds = useHarness((s) => s.dock.minimizedPanelIds)
   const toggleDockHidden = useHarness((s) => s.toggleDockHidden)
+  const panels = useHarness((s) => s.panels)
+  const focusedPanelId = useHarness((s) => s.focusedPanelId)
+  const sessionNames = useHarness((s) => s.sessionNames)
+  const sessions = useHarness((s) => s.sessions)
   const annotations = useHarness((s) => s.annotations)
+  const annotationTargetPanelId = useHarness((s) => s.annotationTargetPanelId)
   const addAnnotation = useHarness((s) => s.addAnnotation)
+  const setAnnotationTarget = useHarness((s) => s.setAnnotationTarget)
   const [url, setUrl] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [menuOpen, setMenuOpen] = useState(false)
@@ -141,6 +148,13 @@ export function Stage() {
   }
 
   const hasNew = stageUrls.entries.some((entry) => entry.isNew)
+  const resolvedTarget =
+    resolveAnnotationTarget(
+      annotationTargetPanelId,
+      focusedPanelId,
+      panels.map((p) => p.id),
+    ) ?? ''
+  const labelState = { sessionNames, sessions }
 
   return (
     <section className="stage" aria-label="Stage">
@@ -190,6 +204,21 @@ export function Stage() {
         >
           <MessageSquarePlus aria-hidden="true" />
         </button>
+        {panels.length > 0 && (
+          <select
+            className="annotation-target-picker"
+            aria-label="Annotation target"
+            title="Send new annotations to"
+            value={resolvedTarget}
+            onChange={(event) => setAnnotationTarget(event.target.value || null)}
+          >
+            {panels.map((panel) => (
+              <option key={panel.id} value={panel.id}>
+                {panelOptionLabel(labelState, panel, dockHidden || minimizedPanelIds.includes(panel.id))}
+              </option>
+            ))}
+          </select>
+        )}
         <button
           type="button"
           className="icon-button dock-toggle"

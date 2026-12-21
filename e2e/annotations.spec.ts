@@ -344,3 +344,63 @@ test('resolves React 19 source location on a real Vite dev server', async () => 
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('routes annotations via target picker, moves chips, shows Tray badge, and sends to new Session without auto-sending', async () => {
+  const { harness, window } = await openProject('test/fixtures/claude/image.jsonl', 'Claude')
+
+  // Open a second panel (Codex) so we can test targeting and moving chips.
+  await window.getByRole('button', { name: 'New Agent Panel' }).click()
+  await window.getByRole('menu', { name: 'Choose Agent' }).getByRole('menuitem', { name: 'Codex' }).click()
+  const codexPanel = window.getByRole('region', { name: 'Codex Agent Panel' })
+  await expect(codexPanel).toBeVisible()
+
+  // The target picker defaults to the last-focused panel (panel-2, Codex).
+  const targetPicker = window.getByRole('combobox', { name: 'Annotation target' })
+  await expect(targetPicker).toHaveValue('panel-2')
+
+  const urlInput = window.getByRole('textbox', { name: 'Stage URL' })
+  await urlInput.fill(fixtureUrl)
+  await urlInput.press('Enter')
+
+  const annotateButton = window.getByRole('button', { name: 'Annotate' })
+  await expect(annotateButton).toBeEnabled()
+  await annotateButton.click()
+
+  const stagePage = harness.windows().find((page) => page.url() === fixtureUrl)!
+  const shadowHost = stagePage.locator('#__harness-annotate-host')
+  const dialog = shadowHost.locator('form.popover')
+  await expect(shadowHost).toBeAttached()
+
+  // Annotate with target picker pointing at panel-2 (Codex).
+  await stagePage.locator('#save-btn .label').click()
+  await expect(dialog).toBeVisible()
+  await dialog.locator('input').fill('Route to Codex')
+  await dialog.locator('button.add').click()
+  await expect(dialog).toBeHidden()
+  await expect(codexPanel.getByRole('list', { name: 'Annotations', exact: true }).getByRole('listitem')).toHaveCount(1)
+
+  // Move the chip from Codex (panel-2) to Claude (panel-1).
+  await codexPanel.getByRole('combobox', { name: 'Move annotation 1 to' }).selectOption('panel-1')
+  await expect(codexPanel.getByRole('list', { name: 'Annotations', exact: true })).toHaveCount(0)
+
+  // Minimize panel-1 (Claude) so its waiting annotation shows on its Tray card.
+  await window.getByRole('tab', { name: /Claude:/ }).click()
+  const claudePanel = window.getByRole('region', { name: 'Claude Agent Panel' })
+  await expect(claudePanel.getByRole('list', { name: 'Annotations', exact: true }).getByRole('listitem')).toHaveCount(1)
+  await claudePanel.getByRole('button', { name: 'Minimize panel' }).click()
+
+  const tray = window.getByRole('region', { name: 'Tray' })
+  await expect(tray.locator('.tray-card-annotations')).toHaveText('1 annotation')
+
+  // Restore panel-1 and Send to new Session (Antigravity) — opens a new panel with the chip prefilled and never auto-sends.
+  await tray.getByRole('button', { name: /Restore Claude:/ }).click()
+  await expect(claudePanel).toBeVisible()
+  await claudePanel.getByRole('combobox', { name: 'Send to new Session' }).selectOption('antigravity')
+
+  const agyPanel = window.getByRole('region', { name: 'Antigravity Agent Panel' })
+  await expect(agyPanel).toBeVisible()
+  await expect(agyPanel.getByRole('list', { name: 'Annotations', exact: true }).getByRole('listitem')).toHaveCount(1)
+  await expect(agyPanel.locator('.message.user')).toHaveCount(0)
+
+  await harness.close()
+})

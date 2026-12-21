@@ -27,7 +27,7 @@ import {
 } from '../shared/dock-layout'
 import { cancelQueued, editQueued, enqueue, takeNext } from '../shared/prompt-queue'
 import { findLocalUrls, markAllSeen, recordDetectedUrl, selectStageUrl, shouldAutoSwitch, type StageUrls } from '../shared/stage-urls'
-import type { Annotation, LiveAnnotateSubmission } from '../shared/annotations'
+import { resolveAnnotationTarget, type Annotation, type LiveAnnotateSubmission } from '../shared/annotations'
 import { onHostMessage, sendToHost } from './agent-port'
 import { AGENT_NAMES } from './agents'
 import { findOverlaps, type Overlap } from '../shared/edge-signals'
@@ -61,6 +61,8 @@ interface HarnessState {
   serving: Record<string, boolean>
   /** Unsent Annotations queued as composer chips, across Agent Panels. */
   annotations: Annotation[]
+  /** Explicit Stage-toolbar target override; null follows the last-focused Agent Panel. */
+  annotationTargetPanelId: string | null
   loadRecentProjects(): Promise<void>
   openProject(folder: string, agent: AgentId): void
   addPanel(agent: AgentId, areaId?: string): void
@@ -106,6 +108,10 @@ interface HarnessState {
   addAnnotation(input: LiveAnnotateSubmission): Annotation | null
   removeAnnotation(id: number): void
   clearPanelAnnotations(panelId: string): void
+  setAnnotationTarget(panelId: string | null): void
+  moveAnnotation(id: number, targetPanelId: string): void
+  moveAllAnnotations(fromPanelId: string, targetPanelId: string): void
+  sendAnnotationsToNewSession(fromPanelId: string, agent: AgentId): void
 }
 
 const DEFAULT_AGENT_SETTINGS: Record<AgentId, AgentSettings> = {
@@ -174,6 +180,7 @@ export const useHarness = create<HarnessState>((set, get) => ({
   stageUrls: { current: null, entries: [] },
   serving: {},
   annotations: [],
+  annotationTargetPanelId: null,
 
   async loadRecentProjects() {
     const recentProjects = await window.harness.project.loadRecent()
@@ -199,6 +206,7 @@ export const useHarness = create<HarnessState>((set, get) => ({
       stageUrls: { current: get().stageUrls.current, entries: [] },
       serving: {},
       annotations: [],
+      annotationTargetPanelId: null,
     })
     void window.harness.project.addRecent(folder).then((recentProjects) => set({ recentProjects }))
     window.harness.stage.watch(folder)
@@ -296,7 +304,7 @@ export const useHarness = create<HarnessState>((set, get) => ({
     const target = get().panels.find((p) => p.id === panelId)
     if (!target) return
     sendToHost({ type: 'close-panel', panelId })
-    set(({ panels, dock, closedSession, focusedPanelId }) => {
+    set(({ panels, dock, closedSession, focusedPanelId, annotations, annotationTargetPanelId }) => {
       const remaining = panels.filter((p) => p.id !== panelId)
       const nextDock = removePanelFromLayout(dock, panelId)
       const nextFocused =
@@ -305,6 +313,8 @@ export const useHarness = create<HarnessState>((set, get) => ({
         panels: remaining,
         dock: nextDock,
         focusedPanelId: nextFocused,
+        annotations: annotations.filter((a) => a.panelId !== panelId),
+        annotationTargetPanelId: annotationTargetPanelId === panelId ? null : annotationTargetPanelId,
         closedSession: target.sessionId ? { agent: target.agent, sessionId: target.sessionId } : closedSession,
       }
     })
@@ -544,8 +554,12 @@ export const useHarness = create<HarnessState>((set, get) => ({
   },
 
   addAnnotation(input) {
-    const { focusedPanelId, panels } = get()
-    const panelId = focusedPanelId ?? panels[0]?.id
+    const { annotationTargetPanelId, focusedPanelId, panels } = get()
+    const panelId = resolveAnnotationTarget(
+      annotationTargetPanelId,
+      focusedPanelId,
+      panels.map((p) => p.id),
+    )
     if (!panelId) return null
     const annotation: Annotation = { ...input, id: nextAnnotationId++, panelId, timestamp: Date.now() }
     set(({ annotations }) => ({ annotations: [...annotations, annotation] }))
@@ -559,6 +573,42 @@ export const useHarness = create<HarnessState>((set, get) => ({
   clearPanelAnnotations(panelId) {
     set(({ annotations }) => ({ annotations: annotations.filter((a) => a.panelId !== panelId) }))
   },
+
+  setAnnotationTarget(panelId) {
+    set({ annotationTargetPanelId: panelId })
+  },
+
+  moveAnnotation(id, targetPanelId) {
+    if (!get().panels.some((p) => p.id === targetPanelId)) return
+    set(({ annotations }) => ({
+      annotations: annotations.map((a) => (a.id === id ? { ...a, panelId: targetPanelId } : a)),
+    }))
+  },
+
+  moveAllAnnotations(fromPanelId, targetPanelId) {
+    if (fromPanelId === targetPanelId || !get().panels.some((p) => p.id === targetPanelId)) return
+    set(({ annotations }) => ({
+      annotations: annotations.map((a) => (a.panelId === fromPanelId ? { ...a, panelId: targetPanelId } : a)),
+    }))
+  },
+
+  sendAnnotationsToNewSession(fromPanelId, agent) {
+    const { project, agentSettings, annotations } = get()
+    if (!project) return
+    if (!annotations.some((a) => a.panelId === fromPanelId)) return
+    const panel = newPanel(`panel-${nextPanel++}`, agent)
+    const ref = { id: panel.id, agent: panel.agent, sessionId: null }
+    set(({ panels, dock, annotations: current }) => ({
+      panels: [...panels, panel],
+      dock: { ...addPanelToLayout(dock, ref), hidden: false },
+      focusedPanelId: panel.id,
+      closedSession: null,
+      annotations: current.map((a) => (a.panelId === fromPanelId ? { ...a, panelId: panel.id } : a)),
+    }))
+    sendToHost({ type: 'open-panel', panelId: panel.id, agent: panel.agent, cwd: project, ...agentSettings[agent] })
+    sendToHost({ type: 'list-models', panelId: panel.id })
+    sendToHost({ type: 'list-commands', panelId: panel.id })
+  },
 }))
 
 /** A panel's display name: its Session's custom or auto name, or "New session". */
@@ -566,6 +616,15 @@ export function panelLabel(state: Pick<HarnessState, 'sessionNames' | 'sessions'
   if (!panel.sessionId) return 'New session'
   const autoName = state.sessions[panel.agent].find((s) => s.sessionId === panel.sessionId)?.name
   return state.sessionNames[panel.sessionId] ?? autoName ?? 'New session'
+}
+
+/** Label for a panel option in annotation target/move pickers, marking minimized panels in the Tray. */
+export function panelOptionLabel(
+  state: Pick<HarnessState, 'sessionNames' | 'sessions'>,
+  panel: PanelState,
+  minimized: boolean,
+): string {
+  return `${AGENT_NAMES[panel.agent]} · ${panelLabel(state, panel)}${minimized ? ' (Tray)' : ''}`
 }
 
 /** Each panel's overlaps: other panels whose unreviewed changes share files with its own. */

@@ -974,6 +974,12 @@ svg.lucide {
   gap: 6px;
 }
 
+.annotation-chips-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
 .annotation-chips {
   display: flex;
   flex-wrap: wrap;
@@ -981,6 +987,38 @@ svg.lucide {
   margin: 0;
   padding: 0;
   list-style: none;
+}
+
+.annotation-delivery-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.annotation-target-picker,
+.annotation-chip-move,
+.annotation-delivery-select {
+  max-width: 190px;
+  padding: 3px 8px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
+  color: var(--fg-2);
+  font-family: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.annotation-chip-move {
+  max-width: 72px;
+  padding: 1px 4px;
+  background: transparent;
+  font-size: 11px;
+}
+
+.tray-card-annotations {
+  background: var(--fg);
+  color: var(--bg);
 }
 
 .annotation-chip {

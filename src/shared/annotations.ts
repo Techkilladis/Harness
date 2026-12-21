@@ -302,3 +302,48 @@ export function parseAnnotationsPrompt(text: string): { annotations: ParsedAnnot
   if (annotations.length === 0) return { annotations: [], prompt: text }
   return { annotations, prompt: lines.slice(i).join('\n').trim() }
 }
+
+/** Resolves which Agent Panel receives a new Annotation: explicit picker target, else last-focused, else first open. */
+export function resolveAnnotationTarget(
+  targetPanelId: string | null,
+  focusedPanelId: string | null,
+  panelIds: readonly string[],
+): string | null {
+  if (targetPanelId && panelIds.includes(targetPanelId)) return targetPanelId
+  if (focusedPanelId && panelIds.includes(focusedPanelId)) return focusedPanelId
+  return panelIds[0] ?? null
+}
+
+export interface SnapshotGroup {
+  snapshot: string
+  annotations: Annotation[]
+}
+
+/** Plans one marked-up Snapshot per distinct screen plus small-region crops, capped at `maxImages`. */
+export function planAnnotationImages(
+  annotations: readonly Annotation[],
+  maxImages = MAX_ANNOTATION_IMAGES,
+): { snapshotGroups: SnapshotGroup[]; cropAnnotations: Annotation[] } {
+  const bySnapshot = new Map<string, Annotation[]>()
+  for (const annotation of annotations) {
+    const group = bySnapshot.get(annotation.snapshot)
+    if (group) group.push(annotation)
+    else bySnapshot.set(annotation.snapshot, [annotation])
+  }
+  const snapshotGroups: SnapshotGroup[] = []
+  for (const [snapshot, group] of bySnapshot) {
+    if (snapshotGroups.length >= maxImages) break
+    snapshotGroups.push({ snapshot, annotations: group })
+  }
+  const cropAnnotations: Annotation[] = []
+  const remaining = maxImages - snapshotGroups.length
+  if (remaining > 0) {
+    for (const annotation of annotations) {
+      if (cropAnnotations.length >= remaining) break
+      if (annotation.kind === 'region' && isSmallRegion(annotation.rect, annotation.viewport)) {
+        cropAnnotations.push(annotation)
+      }
+    }
+  }
+  return { snapshotGroups, cropAnnotations }
+}

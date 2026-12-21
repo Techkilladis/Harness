@@ -4,6 +4,8 @@ import {
   formatAnnotationsPrompt,
   isSmallRegion,
   parseAnnotationsPrompt,
+  planAnnotationImages,
+  resolveAnnotationTarget,
   resolveGesture,
   resolveRegionElements,
   resolveTarget,
@@ -345,5 +347,78 @@ describe('formatAnnotationsPrompt target kinds', () => {
       annotations: [{ id: 1, kind: 'element', selector: 'button#save', comment: 'Match the label — "Save" exactly' }],
       prompt: '',
     })
+  })
+})
+
+describe('resolveAnnotationTarget', () => {
+  it('prefers explicit target when still open, else focused, else first panel', () => {
+    expect(resolveAnnotationTarget('panel-2', 'panel-1', ['panel-1', 'panel-2'])).toBe('panel-2')
+    expect(resolveAnnotationTarget(null, 'panel-2', ['panel-1', 'panel-2'])).toBe('panel-2')
+    expect(resolveAnnotationTarget('panel-closed', 'panel-2', ['panel-1', 'panel-2'])).toBe('panel-2')
+    expect(resolveAnnotationTarget('panel-closed', 'panel-gone', ['panel-1', 'panel-2'])).toBe('panel-1')
+    expect(resolveAnnotationTarget(null, null, [])).toBeNull()
+  })
+})
+
+describe('planAnnotationImages', () => {
+  function makeAnnotation(overrides: Partial<Annotation> & { id: number; snapshot: string }): Annotation {
+    const { id, snapshot, ...rest } = overrides
+    return {
+      id,
+      panelId: 'panel-1',
+      kind: 'element',
+      selector: `button#b${id}`,
+      outerHtml: `<button id="b${id}"></button>`,
+      rect: { x: 10, y: 10, width: 80, height: 32 },
+      url: 'http://127.0.0.1:4173/',
+      viewport: { width: 1000, height: 800 },
+      timestamp: 1700000000000,
+      comment: `note ${id}`,
+      snapshot,
+      ...rest,
+    } as Annotation
+  }
+
+  it('deduplicates snapshots to one per distinct screen and includes small-region crops', () => {
+    const plan = planAnnotationImages([
+      makeAnnotation({ id: 1, snapshot: 'snap-a' }),
+      makeAnnotation({
+        id: 2,
+        snapshot: 'snap-a',
+        kind: 'region',
+        rect: { x: 20, y: 20, width: 120, height: 80 },
+      }),
+      makeAnnotation({ id: 3, snapshot: 'snap-b' }),
+    ])
+    expect(plan.snapshotGroups.map((g) => g.snapshot)).toEqual(['snap-a', 'snap-b'])
+    expect(plan.snapshotGroups[0]!.annotations.map((a) => a.id)).toEqual([1, 2])
+    expect(plan.cropAnnotations.map((a) => a.id)).toEqual([2])
+  })
+
+  it('never exceeds 6 total images even with many distinct screens and small regions', () => {
+    const manyScreens = Array.from({ length: 8 }, (_, i) =>
+      makeAnnotation({
+        id: i + 1,
+        snapshot: `snap-${i + 1}`,
+        kind: 'region',
+        rect: { x: 0, y: 0, width: 100, height: 100 },
+      }),
+    )
+    const screenPlan = planAnnotationImages(manyScreens)
+    expect(screenPlan.snapshotGroups).toHaveLength(6)
+    expect(screenPlan.cropAnnotations).toHaveLength(0)
+
+    const manyCrops = Array.from({ length: 8 }, (_, i) =>
+      makeAnnotation({
+        id: i + 1,
+        snapshot: 'snap-1',
+        kind: 'region',
+        rect: { x: 0, y: 0, width: 100, height: 100 },
+      }),
+    )
+    const cropPlan = planAnnotationImages(manyCrops)
+    expect(cropPlan.snapshotGroups).toHaveLength(1)
+    expect(cropPlan.cropAnnotations).toHaveLength(5)
+    expect(cropPlan.snapshotGroups.length + cropPlan.cropAnnotations.length).toBe(6)
   })
 })
