@@ -23,8 +23,24 @@ const signedOut = recording('signed-out')
 const adapterFor = (transcript: TranscriptLine[]): AgentAdapter => createCodexAdapter({ spawn: replayTranscript(transcript) })
 const cwd = 'C:\\project'
 
+/** A recording with every account/rateLimits/updated report's primary window `usedPercent` used up. */
+const withPrimaryUsed = (transcript: TranscriptLine[], usedPercent: number): TranscriptLine[] =>
+  transcript.map((line) => {
+    const { message } = line
+    if (!('method' in message) || message.method !== 'account/rateLimits/updated') return line
+    const { rateLimits } = message.params as { rateLimits: { primary: object } }
+    const params = { rateLimits: { ...rateLimits, primary: { ...rateLimits.primary, usedPercent } } }
+    return { ...line, message: { ...message, params } }
+  })
+
 adapterContract('Codex', {
   cwd,
+  version: '0.172.0',
+  usageLimit: {
+    near: () => adapterFor(withPrimaryUsed(twoTurnText, 92)),
+    hit: () => adapterFor(withPrimaryUsed(twoTurnText, 100)),
+    resetsAt: 1800356752_000,
+  },
   twoTurnText: {
     adapter: () => adapterFor(twoTurnText),
     sessionId: '01a29321-4ea1-7680-bc34-21d1451a1df6',
@@ -304,8 +320,8 @@ describe('Codex AgentAdapter (hand-driven app-server)', () => {
     await adapter.startTurn('run the tests')
     const first = await untilTurnEnds(adapter)
 
-    expect(first.map((e) => e.type)).toEqual(['session-started', 'turn-started', 'permission-requested', 'permission-resolved', 'turn-ended'])
-    expect(first[3]).toEqual({ type: 'permission-resolved', requestId: '7', decision: 'cancelled' })
+    expect(first.map((e) => e.type)).toEqual(['capabilities', 'session-started', 'turn-started', 'permission-requested', 'permission-resolved', 'turn-ended'])
+    expect(first[4]).toEqual({ type: 'permission-resolved', requestId: '7', decision: 'cancelled' })
     expect(first.at(-1)).toMatchObject({ outcome: 'error', error: 'Codex stopped before finishing the turn.' })
 
     await adapter.startTurn('try again')

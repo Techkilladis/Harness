@@ -116,8 +116,9 @@ From [What should the Agent Panel and Stage look and feel like?](https://github.
 - **Attachments:** images only in Phase 1, by paste or drag. Later phases add Annotation, Recording, log, Frame and manual-edit chips.
 - **Interrupt and queue:** Stop or `Esc` interrupts the turn natively. Prompts sent during a turn wait in a pending queue you can edit or cancel.
 - **Subagents:** a nested, collapsible block inside the parent's tool call, collapsed by default, with a live status line.
-- **Concurrent edits:** no locks or worktrees. When a turn's changed files overlap another panel's unreviewed changes, both panels get an **overlap badge**.
-- **Usage limits:** an inline notice plus a Tray card when an Agent nears or hits its limit, with the reset time if known.
+- **Concurrent edits:** no locks or worktrees. When a turn's changed files overlap another panel's unreviewed changes, both panels get an **overlap badge** (in the header, and on a Tray card); its tooltip names the other panel and the files. A turn's changes count as unreviewed until you open its "Changed files" block. A resumed Session's earlier diffs count as reviewed.
+- **Usage limits:** an inline notice plus a Tray card when an Agent nears or hits its limit, with the reset time if known. The card shows even while the panel is docked, until dismissed or the level changes. Claude reports it in `rate_limit_event` (`allowed_warning` is near, `rejected` is hit). Codex reports it in `account/rateLimits/updated`: a window 90% used is near, 100% or `rateLimitReachedType` is hit. Antigravity's ACP reports no usage (polling `agy usage --json` would be a later addition). No recording has reached a limit yet, so the contract tests edit the usage lines of real recordings.
+- **Untested version:** each adapter reports the CLI's version once per Session (Claude from `system/init`, Codex from the `initialize` user agent, Antigravity from ACP `agentInfo`). A version missing from `TESTED_VERSIONS` (`src/shared/edge-signals.ts`), the versions the recordings were made with, shows an "Untested version" badge in the panel header.
 
 ### Set up your Agents
 

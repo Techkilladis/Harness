@@ -7,13 +7,16 @@ function lineClass(line: string): string {
   return 'diff-line'
 }
 
-/** Read-only collapsible "Changed files (n)" block showing per-file unified diffs for a turn. */
-export function DiffBlock({ files }: { files: FileDiff[] }) {
+/**
+ * Read-only collapsible "Changed files (n)" block showing per-file unified diffs for a turn. Opening it counts as
+ * reviewing the turn's changes (`onReview`).
+ */
+export function DiffBlock({ files, onReview }: { files: FileDiff[]; onReview?: () => void }) {
   const totalAdded = files.reduce((sum, file) => sum + file.added, 0)
   const totalDeleted = files.reduce((sum, file) => sum + file.deleted, 0)
 
   return (
-    <details className="diff-block">
+    <details className="diff-block" onToggle={(event) => event.currentTarget.open && onReview?.()}>
       <summary>
         <span>Changed files ({files.length})</span>
         <span className="diff-stats">

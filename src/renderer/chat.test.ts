@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { applyAgentEvent, applyLoggedEvent, newPanel, subagentStatusLine, type PanelState } from './chat'
+import { applyAgentEvent, applyLoggedEvent, markDiffReviewed, newPanel, replaySession, subagentStatusLine, type PanelState } from './chat'
 
 function streamingPanel(): PanelState {
   let panel = newPanel('panel-1', 'claude')
@@ -132,5 +132,58 @@ describe('a Subagent', () => {
 
     const nextTurn = applyAgentEvent(panel, { type: 'turn-started' })
     expect(subagentStatusLine(parentCall(nextTurn)!.subagent!, nextTurn), 'and stays stopped in later turns').toBe('Stopped')
+  })
+})
+
+describe('usage limits', () => {
+  it('shows an inline notice when the Agent nears, then hits, its limit, and keeps the latest level', () => {
+    let panel = applyAgentEvent(newPanel('panel-1', 'claude'), { type: 'usage-limit', level: 'near', resetsAt: 5000 })
+    expect(panel.usage).toEqual({ level: 'near', resetsAt: 5000 })
+    panel = applyAgentEvent(panel, { type: 'usage-limit', level: 'hit', resetsAt: 5000 })
+    expect(panel.items).toEqual([
+      { kind: 'usage', id: 'usage-0', level: 'near', resetsAt: 5000 },
+      { kind: 'usage', id: 'usage-1', level: 'hit', resetsAt: 5000 },
+    ])
+    expect(panel.usage).toEqual({ level: 'hit', resetsAt: 5000 })
+  })
+
+  it('clears once the limit resets, without a notice', () => {
+    let panel = applyAgentEvent(newPanel('panel-1', 'codex'), { type: 'usage-limit', level: 'hit' })
+    panel = applyAgentEvent({ ...panel, usageDismissed: true }, { type: 'usage-limit', level: 'ok' })
+    expect(panel.usage).toEqual({ level: 'ok' })
+    expect(panel.items).toHaveLength(1)
+  })
+
+  it('brings a dismissed Tray card back when the level changes', () => {
+    let panel = applyAgentEvent(newPanel('panel-1', 'claude'), { type: 'usage-limit', level: 'near' })
+    panel = applyAgentEvent({ ...panel, usageDismissed: true }, { type: 'usage-limit', level: 'hit' })
+    expect(panel.usageDismissed).toBe(false)
+  })
+})
+
+describe('turn diffs', () => {
+  const diff = { type: 'turn-diff' as const, id: 'diff-turn-1', source: 'tools' as const, files: [] }
+
+  it('arrive unreviewed', () => {
+    expect(applyLoggedEvent(newPanel('panel-1', 'claude'), diff).items).toEqual([
+      { kind: 'diff', id: 'diff-turn-1', source: 'tools', files: [], reviewed: false },
+    ])
+  })
+
+  it('count as reviewed once opened', () => {
+    const panel = markDiffReviewed(applyLoggedEvent(newPanel('panel-1', 'claude'), diff), 'diff-turn-1')
+    expect(panel.items[0]).toMatchObject({ kind: 'diff', reviewed: true })
+  })
+})
+
+describe('a replayed Session', () => {
+  it('shows its history, but its old diffs and usage reports raise no badges or Tray cards', () => {
+    const panel = replaySession(newPanel('panel-1', 'claude'), [
+      { type: 'usage-limit', level: 'hit', resetsAt: 5000 },
+      { type: 'turn-diff', id: 'diff-turn-1', source: 'tools', files: [] },
+    ])
+    expect(panel.items.map((item) => item.kind)).toEqual(['usage', 'diff'])
+    expect(panel.items[1]).toMatchObject({ reviewed: true })
+    expect(panel.usage).toEqual({ level: 'ok' })
   })
 })

@@ -18,8 +18,20 @@ function adapterFor(transcript: TranscriptLine[] = twoTurnText): AgentAdapter {
   return createClaudeAdapter({ query: replayTranscript(transcript), claudePath: 'claude.exe' })
 }
 
+/** A recording with every rate_limit_event's status replaced, as if the account were nearing or at its limit. */
+const withRateLimitStatus = (transcript: TranscriptLine[], status: 'allowed_warning' | 'rejected'): TranscriptLine[] =>
+  transcript.map((line) =>
+    line.type === 'rate_limit_event' ? { ...line, rate_limit_info: { ...line.rate_limit_info, status } } : line,
+  )
+
 adapterContract('Claude', {
   cwd: 'C:\\project',
+  version: '2.1.300',
+  usageLimit: {
+    near: () => adapterFor(withRateLimitStatus(twoTurnText, 'allowed_warning')),
+    hit: () => adapterFor(withRateLimitStatus(twoTurnText, 'rejected')),
+    resetsAt: 1797773400_000,
+  },
   twoTurnText: {
     adapter: () => adapterFor(twoTurnText),
     sessionId: '50ab0c8d-e551-4f0c-ae9d-8d6552026dff',
@@ -78,6 +90,28 @@ adapterContract('Claude', {
 })
 
 describe('Claude AgentAdapter (recorded transcripts)', () => {
+  it('reports the most limited usage window: a window that is fine does not clear a warning on another', async () => {
+    let seen = 0
+    const windows = [
+      { status: 'allowed_warning', rateLimitType: 'five_hour' },
+      { status: 'allowed', rateLimitType: 'seven_day' },
+    ] as const
+    const transcript = twoTurnText.map((line) =>
+      line.type === 'rate_limit_event' ? { ...line, rate_limit_info: { ...line.rate_limit_info, ...windows[seen++ % 2] } } : line,
+    )
+    const adapter = adapterFor(transcript)
+    await adapter.startSession({ cwd: 'C:\\project' })
+    await adapter.startTurn('first')
+    const first = await untilTurnEnds(adapter)
+    await adapter.startTurn('second')
+    const second = await untilTurnEnds(adapter)
+
+    expect([...first, ...second].filter((e) => e.type === 'usage-limit')).toEqual([
+      { type: 'usage-limit', level: 'near', resetsAt: 1797773400_000 },
+    ])
+    adapter.close()
+  })
+
   it('restarts the CLI on the next turn after it exits, resuming the same Session', async () => {
     const resumed: (string | undefined)[] = []
     let runs = 0

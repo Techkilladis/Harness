@@ -12,9 +12,10 @@ import {
   type ComposerTrigger,
   type SlashMenuEntry,
 } from '../../shared/composer'
-import { AGENT_NAMES } from '../agents'
+import { isUntestedVersion, TESTED_VERSIONS, usageNotice } from '../../shared/edge-signals'
+import { AGENT_NAMES, formatResetTime } from '../agents'
 import type { PanelState } from '../chat'
-import { useHarness } from '../store'
+import { overlapSummary, useHarness } from '../store'
 import { Reconnect } from './AgentCard'
 import { AttachmentChips, imageSrc } from './AttachmentChips'
 import { DiffBlock } from './DiffBlock'
@@ -71,6 +72,8 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
   const setEffort = useHarness((s) => s.setEffort)
   const setPermissionMode = useHarness((s) => s.setPermissionMode)
   const respondToPermission = useHarness((s) => s.respondToPermission)
+  const reviewDiff = useHarness((s) => s.reviewDiff)
+  const overlap = useHarness((s) => overlapSummary(s, panel.id))
   const [draft, setDraft] = useState('')
   const [images, setImages] = useState<readonly ImageAttachment[]>([])
   const [attachError, setAttachError] = useState<string | null>(null)
@@ -329,6 +332,22 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
         >
           {headerTitle}
         </button>
+        <div className="panel-badges">
+          {overlap && (
+            <span className="panel-badge overlap" role="status" aria-label={`Overlap: ${overlap}`} title={overlap}>
+              Overlap
+            </span>
+          )}
+          {panel.capabilities && isUntestedVersion(panel.agent, panel.capabilities.version) && (
+            <span
+              className="panel-badge"
+              role="status"
+              title={`${panel.capabilities.agentName} ${panel.capabilities.version ?? '(no version reported)'} hasn't been tested with Harness. Tested: ${TESTED_VERSIONS[panel.agent].join(', ')}.`}
+            >
+              Untested version
+            </span>
+          )}
+        </div>
         <div className="panel-header-actions">
           <button
             type="button"
@@ -441,7 +460,13 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
             case 'tools':
               return <ToolGroup key={item.id} calls={item.calls} live={panel} />
             case 'diff':
-              return <DiffBlock key={item.id} files={item.files} />
+              return <DiffBlock key={item.id} files={item.files} onReview={() => !item.reviewed && reviewDiff(panel.id, item.id)} />
+            case 'usage':
+              return (
+                <div key={item.id} className="message usage" role="status" data-level={item.level}>
+                  {usageNotice(AGENT_NAMES[panel.agent], item.level, item.resetsAt, formatResetTime)}
+                </div>
+              )
             case 'error':
               return (
                 <div key={item.id} className="message error" role="alert">

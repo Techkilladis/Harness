@@ -1,9 +1,9 @@
 // The AgentAdapter contract (ADR 0002): one native adapter per Agent, normalizing each CLI's
 // protocol into AgentEvents. One adapter instance drives one Session.
 // So far: streaming text (P1.1), tool calls and permissions (P1.2), for Claude Code, Codex (P1.3) and
-// Antigravity (P1.4), whose capabilities come from its ACP handshake, Sessions (P1.7), and models,
-// effort and permission modes (P1.9), native interrupt (P1.13), image attachments (P1.14), Subagents (P1.15),
-// and turns that fail on sign-in (P1.16).
+// Antigravity (P1.4), Sessions (P1.7), and models, effort and permission modes (P1.9), native interrupt
+// (P1.13), image attachments (P1.14), Subagents (P1.15), turns that fail on sign-in (P1.16), and each CLI's
+// version and usage limits (P1.17).
 
 export type AgentId = 'claude' | 'codex' | 'antigravity'
 
@@ -57,9 +57,20 @@ export interface AgentCapabilities {
   resumeSessions: boolean
 }
 
+/**
+ * How close the Agent is to its plan's usage limit: "near" once the CLI warns (Claude) or a window is 90% used
+ * (Codex), "hit" once it refuses more turns.
+ */
+export type UsageLevel = 'ok' | 'near' | 'hit'
+
 export type AgentEvent =
-  /** The CLI finished its startup handshake (so far only Antigravity reports one). */
+  /** The CLI finished its startup handshake; reported once per Session. */
   | { type: 'capabilities'; capabilities: AgentCapabilities }
+  /**
+   * The Agent's usage level changed (an Agent starts out "ok", which isn't reported). `resetsAt` is when the
+   * limiting window resets, in ms since epoch, if the CLI says.
+   */
+  | { type: 'usage-limit'; level: UsageLevel; resetsAt?: number }
   /** The CLI reported its Session id (Claude: system/init; Codex: the thread id). */
   | { type: 'session-started'; sessionId: string }
   | { type: 'turn-started' }

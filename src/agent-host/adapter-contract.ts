@@ -11,6 +11,8 @@ import { openEventLog } from './event-log'
 
 export interface ContractRecordings {
   cwd: string
+  /** The CLI version every recording was made with, as its handshake reports it. */
+  version: string
   /** Two prompts, each answered with plain text and no tool calls. */
   twoTurnText: { adapter(): AgentAdapter; sessionId: string; replies: [string, string] }
   /** One tool call that asks for permission, approved. */
@@ -41,6 +43,11 @@ export interface ContractRecordings {
    * sign-in can't be separated from the recording machine's.
    */
   signedOut?: () => AgentAdapter
+  /**
+   * The two-turn text recording with its usage reports edited to say the Agent is nearing (`near`) or has hit
+   * (`hit`) its limit, which resets at `resetsAt` (ms since epoch). Optional: Antigravity's ACP reports no usage.
+   */
+  usageLimit?: { near(): AgentAdapter; hit(): AgentAdapter; resetsAt: number }
   /** Adapter wired to recorded session list entries, out of order, to verify newest-first sorting and auto names. */
   listedSessions: { adapter(): AgentAdapter; expected: SessionSummary[] }
   /** Adapter wired to recorded model entries (and their effort levels). */
@@ -94,7 +101,7 @@ export function adapterContract(agent: string, recordings: ContractRecordings): 
       const events = await untilTurnEnds(adapter)
 
       const [reply] = recordings.twoTurnText.replies
-      const kinds = events.map((e) => e.type).filter((t) => t !== 'session-started' && t !== 'capabilities')
+      const kinds = events.map((e) => e.type).filter((t) => t !== 'session-started' && t !== 'capabilities' && t !== 'usage-limit')
       expect(kinds[0]).toBe('turn-started')
       expect(kinds.at(-2)).toBe('message-completed')
       expect(kinds.slice(1, -2).every((kind) => kind === 'message-delta')).toBe(true)
@@ -243,6 +250,55 @@ export function adapterContract(agent: string, recordings: ContractRecordings): 
       expect(events.filter((e) => e.type === 'turn-ended')).toHaveLength(1)
       expect(events.at(-1)).toMatchObject({ type: 'turn-ended', outcome: 'error', needsSignIn: true })
       expect(events.some((e) => e.type === 'message-completed'), 'the CLI’s own "please log in" text isn’t shown as a reply').toBe(false)
+      adapter.close()
+    })
+
+    it("reports the CLI's version from its handshake, once per Session", async () => {
+      const adapter = recordings.twoTurnText.adapter()
+      await adapter.startSession({ cwd })
+      await adapter.startTurn('first')
+      const first = await untilTurnEnds(adapter)
+      await adapter.startTurn('second')
+      const second = await untilTurnEnds(adapter)
+
+      const reported = [...first, ...second].filter((e) => e.type === 'capabilities')
+      expect(reported).toHaveLength(1)
+      expect(reported[0]!.capabilities.version).toBe(recordings.version)
+      expect(reported[0]!.capabilities.agentName).not.toBe('')
+      adapter.close()
+    })
+
+    it('says nothing about usage while the Agent is far from its limit', async () => {
+      const adapter = recordings.twoTurnText.adapter()
+      await adapter.startSession({ cwd })
+      await adapter.startTurn('first')
+      const events = await untilTurnEnds(adapter)
+      expect(events.some((e) => e.type === 'usage-limit')).toBe(false)
+      adapter.close()
+    })
+
+    it.runIf(recordings.usageLimit)('reports nearing its usage limit once, with the reset time', async () => {
+      const adapter = recordings.usageLimit!.near()
+      await adapter.startSession({ cwd })
+      await adapter.startTurn('first')
+      const first = await untilTurnEnds(adapter)
+      await adapter.startTurn('second')
+      const second = await untilTurnEnds(adapter)
+
+      const reported = [...first, ...second].filter((e) => e.type === 'usage-limit')
+      expect(reported).toEqual([{ type: 'usage-limit', level: 'near', resetsAt: recordings.usageLimit!.resetsAt }])
+      expect(second.at(-1)).toEqual({ type: 'turn-ended', outcome: 'success' })
+      adapter.close()
+    })
+
+    it.runIf(recordings.usageLimit)('reports hitting its usage limit, with the reset time', async () => {
+      const adapter = recordings.usageLimit!.hit()
+      await adapter.startSession({ cwd })
+      await adapter.startTurn('first')
+      const events = await untilTurnEnds(adapter)
+
+      const reported = events.filter((e) => e.type === 'usage-limit')
+      expect(reported).toEqual([{ type: 'usage-limit', level: 'hit', resetsAt: recordings.usageLimit!.resetsAt }])
       adapter.close()
     })
 

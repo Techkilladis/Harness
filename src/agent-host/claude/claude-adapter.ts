@@ -6,6 +6,7 @@ import type {
   PermissionMode as SDKPermissionMode,
   PermissionResult,
   SDKMessage,
+  SDKRateLimitInfo,
   SDKSessionInfo,
   SDKUserMessage,
 } from '@anthropic-ai/claude-agent-sdk'
@@ -18,8 +19,10 @@ import type {
   PermissionOutcome,
   SessionSummary,
   SlashCommand,
+  UsageLevel,
 } from '../../shared/agent'
 import { EventQueue } from '../event-queue'
+import { usageReporter } from '../usage-limit'
 import { describeClaudeTool, sessionApprovalKey } from './tool-display'
 
 /** One running claude.exe process: its messages, and a way to stop and configure it. */
@@ -49,6 +52,14 @@ export interface ClaudeAdapterDeps {
 const NOT_SIGNED_IN = 'Claude Code is not signed in.'
 const DENIED = 'The user denied this tool call.'
 const CANCELLED = 'The turn stopped before the user answered this permission request.'
+
+/** Claude Code warns as the account nears a limit ("allowed_warning") and refuses once it hits one. */
+const USAGE_LEVELS: Record<SDKRateLimitInfo['status'], UsageLevel> = {
+  allowed: 'ok',
+  allowed_warning: 'near',
+  rejected: 'hit',
+}
+const USAGE_RANK: Record<UsageLevel, number> = { ok: 0, near: 1, hit: 2 }
 
 const CLAUDE_PERMISSION_MODES: Record<PermissionMode, SDKPermissionMode> = {
   ask: 'default',
@@ -105,6 +116,10 @@ export function createClaudeAdapter({ query, claudePath, listSessions }: ClaudeA
   /** Set by interruptTurn until the turn ends: Claude Code then reports it as error_during_execution. */
   let interrupting = false
   let authFailed = false
+  let capabilitiesReported = false
+  const reportUsage = usageReporter((event) => events.push(event))
+  /** The last report for each usage window. */
+  const usageWindows = new Map<string, { level: UsageLevel; resetsAt?: number }>()
   let streamingMessageId = ''
   /** Open permission requests, by request id; settling one reports permission-resolved straight away. */
   const waiting = new Map<string, (outcome: PermissionOutcome) => void>()
@@ -185,6 +200,13 @@ export function createClaudeAdapter({ query, claudePath, listSessions }: ClaudeA
           events.push({ type: 'subagent-ended', subagentId: message.task_id, outcome: message.status === 'completed' ? 'success' : 'error' })
         }
         if (message.subtype === 'init') {
+          if (!capabilitiesReported) {
+            capabilitiesReported = true
+            events.push({
+              type: 'capabilities',
+              capabilities: { agentName: 'Claude Code', version: message.claude_code_version || null, images: true, resumeSessions: true },
+            })
+          }
           if (message.session_id !== sessionId) {
             sessionId = message.session_id
             events.push({ type: 'session-started', sessionId })
@@ -201,6 +223,14 @@ export function createClaudeAdapter({ query, claudePath, listSessions }: ClaudeA
           if (merged.length > 0) cachedCommands = merged
         }
         return
+      case 'rate_limit_event': {
+        // Each event speaks for one window (five-hour, weekly…); the most limited one sets the level.
+        const { status, resetsAt, rateLimitType = 'unknown' } = message.rate_limit_info
+        usageWindows.set(rateLimitType, { level: USAGE_LEVELS[status], ...(resetsAt ? { resetsAt: resetsAt * 1000 } : {}) })
+        const worst = [...usageWindows.values()].reduce((a, b) => (USAGE_RANK[b.level] > USAGE_RANK[a.level] ? b : a))
+        reportUsage(worst.level, worst.resetsAt)
+        return
+      }
       case 'stream_event': {
         const event = message.event
         if (event.type === 'message_start') streamingMessageId = event.message.id

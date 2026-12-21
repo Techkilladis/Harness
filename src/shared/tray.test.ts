@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { getTrayStatus, sortTrayPanels, type TrayPanelLike } from './tray'
+import { getTrayStatus, showsInTray, sortTrayPanels, type TrayPanelLike } from './tray'
 
 function panel(id: string, overrides: Partial<TrayPanelLike> = {}): TrayPanelLike {
   return { id, working: false, permissions: [], items: [], ...overrides }
@@ -26,5 +26,20 @@ describe('tray status and sorting', () => {
       panel('approve-2', { working: true, permissions: [{ requestId: 'r2' }] }),
     ])
     expect(ordered.map((p) => p.id)).toEqual(['approve-1', 'approve-2', 'work-1', 'done-1', 'done-2', 'idle-1'])
+  })
+})
+
+describe('showsInTray', () => {
+  const panel = (usage: 'ok' | 'near' | 'hit', usageDismissed = false) => ({ usage: { level: usage }, usageDismissed })
+
+  it('shows minimized panels', () => {
+    expect(showsInTray(panel('ok'), true)).toBe(true)
+    expect(showsInTray(panel('ok'), false)).toBe(false)
+  })
+
+  it('shows a docked panel while its Agent nears or hits its usage limit, until dismissed', () => {
+    expect(showsInTray(panel('near'), false)).toBe(true)
+    expect(showsInTray(panel('hit'), false)).toBe(true)
+    expect(showsInTray(panel('hit', true), false)).toBe(false)
   })
 })

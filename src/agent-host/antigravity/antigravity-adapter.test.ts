@@ -23,6 +23,7 @@ const cwd = 'C:\\project'
 
 adapterContract('Antigravity', {
   cwd,
+  version: '1.6.1',
   twoTurnText: {
     adapter: () => adapterFor(twoTurnText),
     sessionId: '7bb67349-39d8-4499-8689-774c946e535c',

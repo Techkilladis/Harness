@@ -12,14 +12,18 @@ import type {
   PermissionOutcome,
   SessionSummary,
   SlashCommand,
+  UsageLevel,
 } from '../../shared/agent'
 import { imageExtension } from '../../shared/attachments'
 import { CODEX_BUILTIN_COMMANDS, extractFileMentions } from '../../shared/composer'
 import { EventQueue } from '../event-queue'
+import { usageReporter } from '../usage-limit'
 import {
   subagentName,
   type ApprovalDecision,
   type CodexConnection,
+  type CodexRateLimits,
+  type RateLimitWindow,
   type CommandApprovalParams,
   type FileChangeApprovalParams,
   type JsonRpcMessage,
@@ -72,6 +76,22 @@ const isUnauthorized = (info: unknown) =>
     info !== null &&
     Object.values(info).some((detail) => (detail as { httpStatusCode?: unknown } | null)?.httpStatusCode === 401))
 
+/** The Codex version in the app-server's user agent ("harness/0.172.0 (Windows …) …"). */
+const codexVersion = (userAgent: string | undefined): string | null => /^[^/\s]+\/(\d[^\s]*)/.exec(userAgent ?? '')?.[1] ?? null
+
+/** A window at least this full counts as nearing the limit. */
+const NEAR_PERCENT = 90
+
+/** The usage level of the fullest window, and when that window resets. */
+function codexUsage(limits: CodexRateLimits): [UsageLevel, number?] {
+  const windows = [limits.primary, limits.secondary].filter((w): w is RateLimitWindow => w != null)
+  const fullest = windows.reduce<RateLimitWindow | undefined>((a, b) => (a && a.usedPercent >= b.usedPercent ? a : b), undefined)
+  const resetsAt = fullest?.resetsAt ? fullest.resetsAt * 1000 : undefined
+  const used = fullest?.usedPercent ?? 0
+  if (limits.rateLimitReachedType != null || used >= 100) return ['hit', resetsAt]
+  return used >= NEAR_PERCENT ? ['near', resetsAt] : ['ok']
+}
+
 function turnFailure(error: TurnError | null): TurnFailure | null {
   if (!error) return null
   if (isUnauthorized(error.codexErrorInfo)) return { error: NOT_SIGNED_IN, needsSignIn: true }
@@ -114,6 +134,8 @@ export function createCodexAdapter({ spawn, imageDir = join(tmpdir(), 'harness-i
   const subagentThreads = new Set<string>()
   /** The Subagents that haven't ended yet, so each ends once. */
   const runningSubagents = new Set<string>()
+  let capabilitiesReported = false
+  const reportUsage = usageReporter((event) => events.push(event))
 
   function endTurn(event: Extract<AgentEvent, { type: 'turn-ended' }>): void {
     if (!turnOpen) return
@@ -259,6 +281,8 @@ export function createCodexAdapter({ spawn, imageDir = join(tmpdir(), 'harness-i
       case 'error':
         if (!params.willRetry) lastError = turnFailure(params.error as TurnError)
         return
+      case 'account/rateLimits/updated':
+        return reportUsage(...codexUsage(params.rateLimits as CodexRateLimits))
       case 'turn/completed': {
         cancelOpenRequests()
         const turn = params.turn as Turn
@@ -304,8 +328,15 @@ export function createCodexAdapter({ spawn, imageDir = join(tmpdir(), 'harness-i
   }
 
   async function handshake(running: CodexConnection): Promise<void> {
-    await request(running, 'initialize', { clientInfo: CLIENT_INFO, capabilities: null })
+    const init = (await request(running, 'initialize', { clientInfo: CLIENT_INFO, capabilities: null })) as { userAgent?: string }
     running.send({ method: 'initialized' })
+    if (!capabilitiesReported) {
+      capabilitiesReported = true
+      events.push({
+        type: 'capabilities',
+        capabilities: { agentName: 'Codex', version: codexVersion(init.userAgent), images: true, resumeSessions: true },
+      })
+    }
     const { approvalPolicy, sandbox } = CODEX_PERMISSION_MODES[permissionMode]
     const extra = model ? { model } : {}
     if (threadId) {

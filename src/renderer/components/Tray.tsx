@@ -1,8 +1,8 @@
 import type { CSSProperties } from 'react'
-import { getTrayStatus, sortTrayPanels, type TrayStatus } from '../../shared/tray'
-import { AGENT_NAMES } from '../agents'
-import type { PanelState } from '../chat'
-import { useHarness } from '../store'
+import { usageNotice } from '../../shared/edge-signals'
+import { getTrayStatus, showsInTray, sortTrayPanels, type TrayStatus } from '../../shared/tray'
+import { AGENT_NAMES, formatResetTime } from '../agents'
+import { overlapSummary, panelLabel, useHarness } from '../store'
 
 const STATUS_LABELS: Record<TrayStatus, string> = {
   'needs-approval': 'Needs approval',
@@ -18,25 +18,29 @@ export function Tray() {
   const sessionNames = useHarness((s) => s.sessionNames)
   const sessions = useHarness((s) => s.sessions)
   const restorePanel = useHarness((s) => s.restorePanel)
+  const focusPanel = useHarness((s) => s.focusPanel)
   const respondToPermission = useHarness((s) => s.respondToPermission)
+  const dismissUsage = useHarness((s) => s.dismissUsage)
+  const project = useHarness((s) => s.project)
+  const labels = { project, panels, sessionNames, sessions }
 
-  const visible = dock.hidden ? panels : panels.filter((p) => dock.minimizedPanelIds.includes(p.id))
+  // A docked panel shows here only for its usage limit; the Dock hidden puts every panel here.
+  const visible = panels.filter((p) => showsInTray(p, dock.hidden || dock.minimizedPanelIds.includes(p.id)))
   if (visible.length === 0) return null
 
   const sorted = sortTrayPanels(visible)
   const corner = dock.side
-
-  function labelFor(panel: PanelState): string {
-    const autoName = panel.sessionId ? sessions[panel.agent].find((s) => s.sessionId === panel.sessionId)?.name : undefined
-    return (panel.sessionId && (sessionNames[panel.sessionId] ?? autoName)) || 'New session'
-  }
 
   return (
     <div className={`tray tray-${corner}`} role="region" aria-label="Tray" data-count={sorted.length}>
       {sorted.map((panel, index) => {
         const status = getTrayStatus(panel)
         const request = panel.permissions[0]
-        const name = labelFor(panel)
+        const name = panelLabel(labels, panel)
+        const minimized = dock.minimizedPanelIds.includes(panel.id)
+        const { level, resetsAt } = panel.usage
+        const usageText = level !== 'ok' && !panel.usageDismissed ? usageNotice(AGENT_NAMES[panel.agent], level, resetsAt, formatResetTime) : null
+        const overlap = overlapSummary(labels, panel.id)
         return (
           <div
             key={panel.id}
@@ -45,17 +49,23 @@ export function Tray() {
             aria-label={`${AGENT_NAMES[panel.agent]}: ${name}`}
             data-panel-id={panel.id}
             data-status={status}
+            {...(usageText ? { 'data-usage': level } : {})}
             style={{ '--tray-index': index } as CSSProperties}
           >
             <button
               type="button"
               className="tray-card-body"
-              aria-label={`Restore ${AGENT_NAMES[panel.agent]}: ${name}`}
-              onClick={() => restorePanel(panel.id)}
+              aria-label={`${minimized || dock.hidden ? 'Restore' : 'Show'} ${AGENT_NAMES[panel.agent]}: ${name}`}
+              onClick={() => (minimized || dock.hidden ? restorePanel(panel.id) : focusPanel(panel.id))}
             >
               <span className="tray-card-header">
                 <span className={`agent-dot ${panel.agent}`} />
                 <span className="tray-card-title">{name}</span>
+                {overlap && (
+                  <span className="panel-badge overlap" title={overlap}>
+                    Overlap
+                  </span>
+                )}
                 <span className="tray-card-status">{STATUS_LABELS[status]}</span>
               </span>
               {request && (
@@ -64,6 +74,7 @@ export function Tray() {
                   {request.toolName}: {request.detail}
                 </span>
               )}
+              {usageText && <span className="tray-card-usage">{usageText}</span>}
             </button>
             {request && (
               <div className="tray-card-actions">
@@ -80,6 +91,13 @@ export function Tray() {
                   onClick={() => respondToPermission(panel.id, request.requestId, 'deny')}
                 >
                   Deny
+                </button>
+              </div>
+            )}
+            {usageText && !request && (
+              <div className="tray-card-actions">
+                <button type="button" className="pill" onClick={() => dismissUsage(panel.id)}>
+                  Dismiss
                 </button>
               </div>
             )}

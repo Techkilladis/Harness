@@ -54,7 +54,7 @@ Lucide, 16px, 1.5 stroke, round caps and joins, `currentColor`.
 ### Components
 
 - **Agent tabs:** a segmented pill track at the top of each Dock area: identity dot + Agent name, the active tab raised onto `bg`.
-- **Agent Panel header:** the Session name only (click to switch Sessions), plus `⋯` and minimize. Nothing else.
+- **Agent Panel header:** the Session name only (click to switch Sessions), plus `⋯` and minimize. Nothing else, except the small edge-signal pills when they apply ("Overlap", inverted; "Untested version", `surface-2`).
 - **Composer:** a floating rounded card. Bottom row: `@` on the left; on the right, model + effort as one quiet text button (`Opus 5.5 · High`), permission mode as a shield icon (mode in its tooltip), and a round Send. Controls sit at `fg-3` until hovered. `/` commands are typed, not buttoned.
 - **Stage toolbar:** Target App | Canvas switch, reload / Restart, URL pill (detected-URL dropdown) or device/window picker, Target App switcher, **Annotate**, **Record**, Console toggle, Dock toggle. Annotate and Record live only here; there is no standalone Snapshot button. Annotations and Recordings attach as chips to the target Agent Panel's composer.
 - **User message:** `surface-2` block, radius 14, indented 36px from the left. File refs are mono chips; Annotations are numbered round badges.

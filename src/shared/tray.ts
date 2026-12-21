@@ -1,4 +1,5 @@
-// Pure Tray status and ordering helpers (P1.11).
+// Pure Tray status, ordering and visibility helpers (P1.11, P1.17).
+import type { UsageLevel } from './agent'
 
 export type TrayStatus = 'needs-approval' | 'working' | 'done' | 'idle'
 
@@ -26,3 +27,12 @@ export function getTrayStatus(panel: TrayPanelLike): TrayStatus {
 export function sortTrayPanels<T extends TrayPanelLike>(panels: readonly T[]): T[] {
   return [...panels].sort((a, b) => STATUS_PRIORITY[getTrayStatus(a)] - STATUS_PRIORITY[getTrayStatus(b)])
 }
+
+export interface UsageLike {
+  usage: { level: UsageLevel }
+  usageDismissed: boolean
+}
+
+/** A minimized panel has a Tray card; so does any panel whose Agent nears or hits its usage limit, until dismissed. */
+export const showsInTray = (panel: UsageLike, minimized: boolean): boolean =>
+  minimized || (panel.usage.level !== 'ok' && !panel.usageDismissed)

@@ -1,4 +1,13 @@
-import type { AgentCapabilities, AgentEvent, AgentId, ImageAttachment, ModelOption, SlashCommand, ToolKind } from '../shared/agent'
+import type {
+  AgentCapabilities,
+  AgentEvent,
+  AgentId,
+  ImageAttachment,
+  ModelOption,
+  SlashCommand,
+  ToolKind,
+  UsageLevel,
+} from '../shared/agent'
 import type { FileDiff, LoggedEvent } from '../shared/event-log'
 import type { QueuedPrompt } from '../shared/prompt-queue'
 
@@ -39,7 +48,10 @@ export type ChatItem =
   | { kind: 'assistant'; id: string; text: string; streaming: boolean }
   /** Consecutive tool calls, shown as one collapsed group. */
   | { kind: 'tools'; id: string; calls: ToolCall[] }
-  | { kind: 'diff'; id: string; source: 'git' | 'tools'; files: FileDiff[] }
+  /** `reviewed` once the user opens it; until then its files count toward overlap badges. */
+  | { kind: 'diff'; id: string; source: 'git' | 'tools'; files: FileDiff[]; reviewed: boolean }
+  /** The Agent neared or hit its usage limit. */
+  | { kind: 'usage'; id: string; level: Exclude<UsageLevel, 'ok'>; resetsAt?: number }
   /** `needsSignIn`: the turn failed because the Agent isn't signed in, so the panel offers Reconnect. */
   | { kind: 'error'; id: string; text: string; needsSignIn?: true }
   /** Where the user stopped a turn. */
@@ -49,8 +61,12 @@ export interface PanelState {
   id: string
   agent: AgentId
   sessionId: string | null
-  /** From the Agent's handshake, once it reports one; the "untested version" badge (P1.17) reads it. */
+  /** From the Agent's handshake, once it reports one; the "untested version" badge reads it. */
   capabilities: AgentCapabilities | null
+  /** How close the Agent is to its usage limit; near or hit shows a Tray card. */
+  usage: { level: UsageLevel; resetsAt?: number }
+  /** The usage Tray card was dismissed; it comes back when the level changes. */
+  usageDismissed: boolean
   /** Models (and effort levels) reported by the Agent for this Session. */
   models: ModelOption[]
   /** Slash commands and skills reported by the Agent for this Session. */
@@ -73,6 +89,8 @@ export function newPanel(id: string, agent: AgentId): PanelState {
     agent,
     sessionId: null,
     capabilities: null,
+    usage: { level: 'ok' },
+    usageDismissed: false,
     models: [],
     commands: [],
     items: [],
@@ -93,10 +111,26 @@ export function applyLoggedEvent(panel: PanelState, event: LoggedEvent): PanelSt
   if (event.type === 'turn-diff') {
     return {
       ...panel,
-      items: [...panel.items, { kind: 'diff', id: event.id, source: event.source, files: event.files }],
+      items: [...panel.items, { kind: 'diff', id: event.id, source: event.source, files: event.files, reviewed: false }],
     }
   }
   return applyAgentEvent(panel, event)
+}
+
+/**
+ * Folds a resumed Session's Event Log into its panel. It is history: its diffs count as reviewed and its usage
+ * reports and CLI version as stale, so they raise no overlap badges, Tray cards or version badge.
+ */
+export function replaySession(panel: PanelState, events: readonly LoggedEvent[]): PanelState {
+  const replayed = events.reduce(applyLoggedEvent, panel)
+  const items = replayed.items.map((item) => (item.kind === 'diff' ? { ...item, reviewed: true } : item))
+  return { ...replayed, items, usage: panel.usage, capabilities: panel.capabilities }
+}
+
+/** The user opened a turn's diff, so its files no longer count toward overlap badges. */
+export function markDiffReviewed(panel: PanelState, diffId: string): PanelState {
+  const items = panel.items.map((item) => (item.kind === 'diff' && item.id === diffId ? { ...item, reviewed: true } : item))
+  return { ...panel, items }
 }
 
 /** Adds a tool call to the group at the end of `items`, or starts a group. */
@@ -149,6 +183,13 @@ export function applyAgentEvent(panel: PanelState, event: AgentEvent): PanelStat
   switch (event.type) {
     case 'capabilities':
       return { ...panel, capabilities: event.capabilities }
+    case 'usage-limit': {
+      const { level, resetsAt } = event
+      const usage = { level, ...(resetsAt ? { resetsAt } : {}) }
+      if (level === 'ok') return { ...panel, usage, usageDismissed: false }
+      const notice: ChatItem = { kind: 'usage', id: `usage-${panel.items.length}`, level, ...(resetsAt ? { resetsAt } : {}) }
+      return { ...panel, usage, usageDismissed: false, items: [...panel.items, notice] }
+    }
     case 'session-started':
       return { ...panel, sessionId: event.sessionId }
     case 'turn-started':

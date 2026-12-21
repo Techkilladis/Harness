@@ -55,6 +55,21 @@ export interface TurnError {
   additionalDetails: string | null
 }
 
+/** One usage window in account/rateLimits/updated; `resetsAt` is in seconds since epoch. */
+export interface RateLimitWindow {
+  usedPercent: number
+  windowDurationMins: number | null
+  resetsAt: number | null
+}
+
+/** The slice of account/rateLimits/updated's `rateLimits` Harness reads. */
+export interface CodexRateLimits {
+  primary: RateLimitWindow | null
+  secondary: RateLimitWindow | null
+  /** Set once a limit is reached; recordings so far only show null. */
+  rateLimitReachedType: string | null
+}
+
 export interface Turn {
   id: string
   status: 'completed' | 'interrupted' | 'failed' | 'inProgress'

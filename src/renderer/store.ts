@@ -28,7 +28,9 @@ import {
 import { cancelQueued, editQueued, enqueue, takeNext } from '../shared/prompt-queue'
 import { findLocalUrls, markAllSeen, recordDetectedUrl, selectStageUrl, shouldAutoSwitch, type StageUrls } from '../shared/stage-urls'
 import { onHostMessage, sendToHost } from './agent-port'
-import { applyAgentEvent, applyLoggedEvent, newPanel, type PanelState } from './chat'
+import { AGENT_NAMES } from './agents'
+import { findOverlaps, type Overlap } from '../shared/edge-signals'
+import { applyAgentEvent, applyLoggedEvent, markDiffReviewed, newPanel, replaySession, type PanelState } from './chat'
 
 interface ClosedSession {
   agent: AgentId
@@ -90,6 +92,10 @@ interface HarnessState {
   editQueuedPrompt(panelId: string, queuedId: string, text: string): void
   cancelQueuedPrompt(panelId: string, queuedId: string): void
   respondToPermission(panelId: string, requestId: string, decision: PermissionDecision): void
+  /** The user opened a turn's diff: its files stop counting toward overlap badges. */
+  reviewDiff(panelId: string, diffId: string): void
+  /** Hides the panel's usage-limit Tray card until its usage level changes. */
+  dismissUsage(panelId: string): void
   /** Puts a typed or picked URL on the Stage; rejects text that isn't a URL. */
   loadStageUrl(url: string): Promise<void>
   markStageUrlsSeen(): void
@@ -502,6 +508,14 @@ export const useHarness = create<HarnessState>((set, get) => ({
     sendToHost({ type: 'respond-permission', panelId, requestId, decision })
   },
 
+  reviewDiff(panelId, diffId) {
+    updatePanel(panelId, (p) => markDiffReviewed(p, diffId))
+  },
+
+  dismissUsage(panelId) {
+    updatePanel(panelId, (p) => ({ ...p, usageDismissed: true }))
+  },
+
   async loadStageUrl(url) {
     const loaded = await window.harness.stage.load(url)
     set(({ stageUrls }) => ({ stageUrls: selectStageUrl(stageUrls, loaded) }))
@@ -517,6 +531,44 @@ export const useHarness = create<HarnessState>((set, get) => ({
     set(({ serving }) => ({ serving: { ...serving, ...Object.fromEntries(urls.map((url, i) => [url, answers[i] ?? false])) } }))
   },
 }))
+
+/** A panel's display name: its Session's custom or auto name, or "New session". */
+export function panelLabel(state: Pick<HarnessState, 'sessionNames' | 'sessions'>, panel: PanelState): string {
+  if (!panel.sessionId) return 'New session'
+  const autoName = state.sessions[panel.agent].find((s) => s.sessionId === panel.sessionId)?.name
+  return state.sessionNames[panel.sessionId] ?? autoName ?? 'New session'
+}
+
+/** Each panel's overlaps: other panels whose unreviewed changes share files with its own. */
+export function panelOverlaps(panels: readonly PanelState[], project: string | null): Record<string, Overlap[]> {
+  return findOverlaps(
+    panels.map((panel) => ({
+      id: panel.id,
+      diffs: panel.items.flatMap((item) =>
+        item.kind === 'diff' ? [{ files: item.files.map((file) => file.path), reviewed: item.reviewed }] : [],
+      ),
+    })),
+    project ?? '',
+  )
+}
+
+/**
+ * What the panel's overlap badge says ("Codex · Fix login also changed src/app.ts"), one line per other panel,
+ * or null with no overlap. A string, so a selector on it re-renders only when it changes.
+ */
+export function overlapSummary(
+  state: Pick<HarnessState, 'project' | 'panels' | 'sessionNames' | 'sessions'>,
+  panelId: string,
+): string | null {
+  const overlaps = panelOverlaps(state.panels, state.project)[panelId]
+  if (!overlaps) return null
+  return overlaps
+    .map(({ panelId: otherId, files }) => {
+      const other = state.panels.find((p) => p.id === otherId)!
+      return `${AGENT_NAMES[other.agent]} · ${panelLabel(state, other)} also changed ${files.join(', ')}`
+    })
+    .join('\n')
+}
 
 /** The Agent output a localhost URL can turn up in: replies and tool results (a dev server's log). */
 function agentOutput(event: AgentEvent): string {
@@ -556,7 +608,7 @@ onHostMessage((message) => {
   if (message.type === 'session-replay') {
     useHarness.setState(({ panels }) => ({
       panels: panels.map((panel) =>
-        panel.id === message.panelId ? message.events.reduce(applyLoggedEvent, panel) : panel,
+        panel.id === message.panelId ? replaySession(panel, message.events) : panel,
       ),
     }))
     return
