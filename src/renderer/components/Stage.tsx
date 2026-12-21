@@ -1,4 +1,4 @@
-import { ChevronDown, Globe, MessageSquarePlus, PanelLeft, PanelRight } from 'lucide-react'
+import { ChevronDown, Globe, MessageSquarePlus, PanelLeft, PanelRight, RotateCw } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type MouseEvent } from 'react'
 import { resolveTarget, type StageFreezeResult, type TreeNode } from '../../shared/annotations'
 import type { StageUrlEntry } from '../../shared/stage-urls'
@@ -196,6 +196,16 @@ export function Stage() {
           )}
           {menuOpen && <DetectedUrls entries={stageUrls.entries} current={stageUrls.current} onPick={pick} onClose={closeMenu} />}
         </div>
+        <button
+          type="button"
+          className="icon-button stage-reload"
+          aria-label="Reload Stage"
+          disabled={!stageUrls.current}
+          title="Reload"
+          onClick={() => window.harness.stage.reload()}
+        >
+          <RotateCw aria-hidden="true" />
+        </button>
         {error && <span className="stage-error">{error}</span>}
         <button
           type="button"
