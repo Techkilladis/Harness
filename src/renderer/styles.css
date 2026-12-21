@@ -734,6 +734,15 @@ input {
   content: '⌃';
 }
 
+.subagent-tag {
+  flex: none;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--fg-2);
+  font-size: 11.5px;
+}
+
 .subagent-name {
   flex: none;
   font-weight: 600;

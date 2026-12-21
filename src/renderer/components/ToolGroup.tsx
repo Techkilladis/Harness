@@ -51,6 +51,7 @@ function SubagentBlock({ subagent, live }: { subagent: Subagent; live: Live }) {
   return (
     <details className="subagent" aria-label={`Subagent ${subagent.name}`} data-status={subagent.status}>
       <summary>
+        <span className="subagent-tag">Subagent</span>
         <span className="subagent-name">{subagent.name}</span>
         <span className="subagent-status" aria-live="polite">
           {subagentStatusLine(subagent, live)}
