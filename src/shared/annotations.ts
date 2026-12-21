@@ -64,12 +64,19 @@ interface AnnotationBase {
   comment: string
 }
 
+export interface RawReactSource {
+  debugStack?: string
+  debugSource?: { fileName: string; lineNumber: number }
+}
+
 export type OverlayAnnotationPayload =
   | (AnnotationBase & {
       kind: 'element'
       outerHtml: string
       computedStyles?: Record<string, string>
       reactPath?: string[]
+      /** Resolved source location as `file:line`. */
+      source?: string
     })
   | (AnnotationBase & {
       kind: 'region'
@@ -226,7 +233,8 @@ export function formatAnnotationsPrompt(prompt: string, annotations: readonly An
   const lines = [`## Annotations (${annotations.length})`]
   for (const annotation of annotations) {
     lines.push('')
-    lines.push(`#${annotation.id} [${annotation.kind}] \`${annotation.selector}\` — "${annotation.comment}"`)
+    const sourcePart = annotation.kind === 'element' && annotation.source ? ` — ${annotation.source}` : ''
+    lines.push(`#${annotation.id} [${annotation.kind}] \`${annotation.selector}\`${sourcePart} — "${annotation.comment}"`)
     if (annotation.kind === 'element') {
       if (annotation.reactPath && annotation.reactPath.length > 0) {
         lines.push(`- React: \`${annotation.reactPath.join(' > ')}\``)
@@ -256,11 +264,12 @@ export interface ParsedAnnotation {
   id: number
   kind: string
   selector: string
+  source?: string
   comment: string
 }
 
 const ANNOTATION_HEADER_RE = /^## Annotations \((\d+)\)$/
-const ANNOTATION_ITEM_RE = /^#(\d+) \[([^\]]+)\] `([^`]+)` — "([\s\S]*)"$/
+const ANNOTATION_ITEM_RE = /^#(\d+) \[([^\]]+)\] `([^`]+)`(?: — ([^"\s]+:\d+))? — "([\s\S]*)"$/
 
 /** Parses a formatted `## Annotations (n)` block back into pill summaries + the user's prompt text. */
 export function parseAnnotationsPrompt(text: string): { annotations: ParsedAnnotation[]; prompt: string } {
@@ -277,12 +286,14 @@ export function parseAnnotationsPrompt(text: string): { annotations: ParsedAnnot
     }
     const match = ANNOTATION_ITEM_RE.exec(line)
     if (!match) break
-    annotations.push({
+    const parsed: ParsedAnnotation = {
       id: Number(match[1]),
       kind: match[2]!,
       selector: match[3]!,
-      comment: match[4]!,
-    })
+      comment: match[5]!,
+    }
+    if (match[4]) parsed.source = match[4]
+    annotations.push(parsed)
     i++
     // Skip metadata bullet lines (- HTML:, - Page:) belonging to this annotation.
     while (i < lines.length && lines[i]!.startsWith('- ')) i++

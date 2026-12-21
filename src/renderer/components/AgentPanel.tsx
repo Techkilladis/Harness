@@ -549,6 +549,7 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
                           <span className="annotation-badge">#{annotation.id}</span>
                           <span className="message-annotation-popover" role="tooltip">
                             <span className="message-annotation-selector">{annotation.selector}</span>
+                            {annotation.source && <span className="message-annotation-source">{annotation.source}</span>}
                             <span className="message-annotation-comment">{annotation.comment}</span>
                           </span>
                         </li>
@@ -704,7 +705,10 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
             {panelAnnotations.map((annotation) => (
               <li key={annotation.id} className="annotation-chip">
                 <span className="annotation-badge">#{annotation.id}</span>
-                <span className="annotation-selector" title={annotation.selector}>
+                <span
+                  className="annotation-selector"
+                  title={annotation.kind === 'element' && annotation.source ? `${annotation.selector} (${annotation.source})` : annotation.selector}
+                >
                   {annotation.selector}
                 </span>
                 <span className="annotation-comment" title={annotation.comment}>

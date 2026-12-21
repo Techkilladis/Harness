@@ -308,4 +308,42 @@ describe('formatAnnotationsPrompt target kinds', () => {
     expect(output).toContain('#3 [point] `point (70,120)` — "Add an icon here"')
     expect(output).toContain('- Hint: `h1#heading`')
   })
+
+  it('includes source file:line in the annotation header and parses it back', () => {
+    const annotation: Annotation = {
+      id: 4,
+      panelId: 'panel-1',
+      kind: 'element',
+      selector: 'button#save',
+      outerHtml: '<button id="save">Save</button>',
+      rect: { x: 20, y: 40, width: 120, height: 40 },
+      url: 'http://127.0.0.1:4173/',
+      viewport: { width: 960, height: 720 },
+      timestamp: 1700000000000,
+      comment: 'Fix hover contrast',
+      snapshot: 'data:image/png;base64,AAAA',
+      source: 'src/App.tsx:42',
+    }
+    const output = formatAnnotationsPrompt('Please fix it.', [annotation])
+    expect(output).toContain('#4 [element] `button#save` — src/App.tsx:42 — "Fix hover contrast"')
+    expect(parseAnnotationsPrompt(output)).toEqual({
+      annotations: [
+        { id: 4, kind: 'element', selector: 'button#save', source: 'src/App.tsx:42', comment: 'Fix hover contrast' },
+      ],
+      prompt: 'Please fix it.',
+    })
+  })
+
+  it('does not mis-parse a comment containing em-dash and quote when source is absent', () => {
+    const text = [
+      '## Annotations (1)',
+      '',
+      '#1 [element] `button#save` — "Match the label — "Save" exactly"',
+      '- Page: http://127.0.0.1:4173/ (960×720)',
+    ].join('\n')
+    expect(parseAnnotationsPrompt(text)).toEqual({
+      annotations: [{ id: 1, kind: 'element', selector: 'button#save', comment: 'Match the label — "Save" exactly' }],
+      prompt: '',
+    })
+  })
 })

@@ -99,14 +99,18 @@ export function buildAnnotateOverlayScript(token: string, initialPins: readonly 
     return out;
   }
 
-  function getReactComponentPath(el) {
+  function findReactFiber(el) {
     let cursor = el;
-    let fiber = null;
-    while (cursor && !fiber) {
+    while (cursor) {
       const key = Object.keys(cursor).find((k) => k.startsWith('__reactFiber$') || k.startsWith('__reactInternalInstance$'));
-      if (key) fiber = cursor[key];
-      else cursor = cursor.parentElement;
+      if (key) return cursor[key];
+      cursor = cursor.parentElement;
     }
+    return null;
+  }
+
+  function getReactComponentPath(el) {
+    let fiber = findReactFiber(el);
     const names = [];
     while (fiber) {
       const type = fiber.type;
@@ -120,6 +124,30 @@ export function buildAnnotateOverlayScript(token: string, initialPins: readonly 
     }
     names.reverse();
     return names;
+  }
+
+  function getReactSource(el) {
+    let fiber = findReactFiber(el);
+    const stacks = [];
+    let stackChars = 0;
+    while (fiber) {
+      const src = fiber._debugSource;
+      if (src && typeof src.fileName === 'string' && typeof src.lineNumber === 'number' && src.lineNumber > 0) {
+        return {
+          debugSource: {
+            fileName: src.fileName,
+            lineNumber: src.lineNumber,
+          },
+        };
+      }
+      const stack = fiber._debugStack && typeof fiber._debugStack.stack === 'string' ? fiber._debugStack.stack : null;
+      if (stack && stackChars < 4000) {
+        stacks.push(stack);
+        stackChars += stack.length;
+      }
+      fiber = fiber.return;
+    }
+    return stacks.length > 0 ? { debugStack: stacks.join('\\n').slice(0, 4000) } : null;
   }
 
   function elementInfo(el) {
@@ -603,9 +631,10 @@ export function buildAnnotateOverlayScript(token: string, initialPins: readonly 
     e.stopPropagation();
     const comment = input.value.trim();
     if (!selectedInfo || !comment) return;
+    const rawSource = selectedEl ? getReactSource(selectedEl) : null;
     const payload = { ...selectedInfo, comment };
     closePopover();
-    emit({ type: 'submit', annotation: payload });
+    emit(rawSource ? { type: 'submit', annotation: payload, rawSource } : { type: 'submit', annotation: payload });
   });
 
   document.addEventListener('pointerdown', onPointerDown, true);

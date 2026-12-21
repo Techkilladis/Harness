@@ -337,6 +337,30 @@ describe('Antigravity AgentAdapter (hand-driven agy acp)', () => {
     adapter.close()
   })
 
+  it('uses distinct message IDs across adapter instances so resumed turns do not overwrite history', async () => {
+    const replyOnce = () =>
+      fakeAgy((message, server) => {
+        if (!isPrompt(message)) return
+        server.push(update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Reply.' } }))
+        server.endTurn()
+      })
+    const first = createAntigravityAdapter({ spawn: replyOnce().spawn })
+    await first.startSession({ cwd })
+    await first.startTurn('one')
+    const firstId = (await untilTurnEnds(first)).find((e) => e.type === 'message-completed')?.messageId
+    first.close()
+
+    const second = createAntigravityAdapter({ spawn: replyOnce().spawn })
+    await second.startSession({ cwd })
+    await second.startTurn('two')
+    const secondId = (await untilTurnEnds(second)).find((e) => e.type === 'message-completed')?.messageId
+    second.close()
+
+    expect(firstId).toBeTruthy()
+    expect(secondId).toBeTruthy()
+    expect(firstId).not.toBe(secondId)
+  })
+
   it('approves a shell command for the Session by its exact command, not every command', async () => {
     const { spawn, spawned } = fakeAgy((message, server) => {
       if (isPrompt(message)) server.push(askPermission('1', shell('exec-1', 'npm test')))

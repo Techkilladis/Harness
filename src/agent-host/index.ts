@@ -202,10 +202,21 @@ function serve(port: MessagePortMain): void {
       case 'open-panel': {
         const adapter = ADAPTERS[message.agent]()
         let log: EventLog | null = null
+        let nextPrompt = 0
+        let nextTurn = 1
         if (message.sessionId && HARNESS_USER_DATA) {
           log = openEventLog(HARNESS_USER_DATA, message.cwd, message.sessionId)
           const replayed = log.readAll()
           if (replayed.length > 0) send({ type: 'session-replay', panelId: message.panelId, events: replayed })
+          for (const event of replayed) {
+            if (event.type === 'user-prompt') {
+              const match = /^user-(\d+)$/.exec(event.id)
+              if (match) nextPrompt = Math.max(nextPrompt, Number(match[1]) + 1)
+            } else if (event.type === 'turn-diff') {
+              const match = /^diff-turn-(\d+)$/.exec(event.id)
+              if (match) nextTurn = Math.max(nextTurn, Number(match[1]) + 1)
+            }
+          }
         }
         const panel: PanelEntry = {
           agent: message.agent,
@@ -213,9 +224,9 @@ function serve(port: MessagePortMain): void {
           cwd: message.cwd,
           log,
           pending: [],
-          nextPrompt: 0,
+          nextPrompt,
           diffTracker: createTurnDiffTracker(message.cwd, message.panelId),
-          nextTurn: 1,
+          nextTurn,
           settled: Promise.resolve(),
           starting: Promise.resolve(),
         }

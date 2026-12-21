@@ -4,7 +4,7 @@ import updaterPkg from 'electron-updater'
 import { randomBytes } from 'node:crypto'
 import { join } from 'node:path'
 import type { AgentId, AgentSettings } from '../shared/agent'
-import type { FrozenTree, OverlayAnnotationPayload, OverlayPin } from '../shared/annotations'
+import type { FrozenTree, OverlayAnnotationPayload, OverlayPin, RawReactSource } from '../shared/annotations'
 import type { DockLayout } from '../shared/dock-layout'
 import { AGENT_PORT_MESSAGE, IPC, type StageBounds } from '../shared/protocol'
 import type { StageUrlEntry } from '../shared/stage-urls'
@@ -18,6 +18,7 @@ import { createProjectStore } from './project-store'
 import { listProjectFiles } from './project-files'
 import { isServing } from './server-probe'
 import { SNAPSHOT_TREE_SCRIPT } from './snapshot-tree'
+import { createDebuggerSourceMapReader } from './source-location'
 import { createStageWatcher } from './stage-watcher'
 import { normalizeStageUrl } from './stage-url'
 import { setupUpdater } from './updater'
@@ -55,6 +56,7 @@ function createWindow(agentHost: Electron.UtilityProcess): BrowserWindow {
   let annotatePopoverOpen = false
   let annotatePins: OverlayPin[] = []
   const annotateToken = `__HARNESS_ANNOTATE_${randomBytes(8).toString('hex')}__:`
+  const sourceMapReader = createDebuggerSourceMapReader(stage.webContents)
   stage.setBounds(hidden)
 
   const reloadStage = (force = false) => {
@@ -75,6 +77,7 @@ function createWindow(agentHost: Electron.UtilityProcess): BrowserWindow {
   const stopAnnotate = () => {
     annotateActive = false
     annotatePopoverOpen = false
+    sourceMapReader.stop()
     if (stageLoaded) {
       void stage.webContents.executeJavaScript(REMOVE_ANNOTATE_OVERLAY_SCRIPT).catch(() => undefined)
     }
@@ -90,7 +93,7 @@ function createWindow(agentHost: Electron.UtilityProcess): BrowserWindow {
   stage.webContents.on('console-message', (details) => {
     const message = details.message
     if (typeof message !== 'string' || !message.startsWith(annotateToken)) return
-    let payload: { type: string; open?: boolean; annotation?: OverlayAnnotationPayload }
+    let payload: { type: string; open?: boolean; annotation?: OverlayAnnotationPayload; rawSource?: RawReactSource }
     try {
       payload = JSON.parse(message.slice(annotateToken.length))
     } catch {
@@ -108,15 +111,22 @@ function createWindow(agentHost: Electron.UtilityProcess): BrowserWindow {
     }
     if (payload.type === 'submit' && payload.annotation) {
       const annotation = payload.annotation
+      const rawSource = payload.rawSource
       void (async () => {
         try {
+          const source =
+            annotation.kind === 'element' && rawSource
+              ? await sourceMapReader.resolve(rawSource, annotation.url).catch(() => null)
+              : null
           await stage.webContents.executeJavaScript(buildSetAnnotateVisibleScript(false))
           await stage.webContents.executeJavaScript('new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))')
           const still = await stage.webContents.capturePage()
           if (!window.isDestroyed()) {
+            const enriched =
+              annotation.kind === 'element' && source ? { ...annotation, source } : annotation
             window.webContents.send(IPC.stageAnnotateEvent, {
               type: 'add',
-              annotation: { ...annotation, snapshot: still.toDataURL() },
+              annotation: { ...enriched, snapshot: still.toDataURL() },
             })
           }
         } finally {
@@ -129,7 +139,10 @@ function createWindow(agentHost: Electron.UtilityProcess): BrowserWindow {
   })
 
   const stageWatcher = createStageWatcher(() => reloadStage(false))
-  window.on('closed', () => stageWatcher.close())
+  window.on('closed', () => {
+    sourceMapReader.stop()
+    stageWatcher.close()
+  })
 
   ipcMain.handle(IPC.stageLoad, async (_event, url: string) => {
     const target = normalizeStageUrl(url)
@@ -177,6 +190,7 @@ function createWindow(agentHost: Electron.UtilityProcess): BrowserWindow {
     annotatePins = Array.isArray(pins) ? pins : []
     annotateActive = true
     annotatePopoverOpen = false
+    sourceMapReader.start()
     injectAnnotateOverlay()
     return true
   })

@@ -186,6 +186,17 @@ describe('a replayed Session', () => {
     expect(panel.items[1]).toMatchObject({ reviewed: true })
     expect(panel.usage).toEqual({ level: 'ok' })
   })
+
+  it('deduplicates repeated user and diff IDs from older resumed logs', () => {
+    const panel = replaySession(newPanel('panel-1', 'antigravity'), [
+      { type: 'user-prompt', id: 'user-0', text: 'first' },
+      { type: 'turn-diff', id: 'diff-turn-1', source: 'tools', files: [] },
+      { type: 'user-prompt', id: 'user-0', text: 'second' },
+      { type: 'turn-diff', id: 'diff-turn-1', source: 'tools', files: [] },
+    ])
+    const ids = panel.items.map((item) => item.id)
+    expect(new Set(ids).size).toBe(ids.length)
+  })
 })
 
 describe('a turn refused at the usage limit', () => {

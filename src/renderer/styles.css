@@ -1084,10 +1084,11 @@ svg.lucide {
   transform: translateY(0);
 }
 
-.message-annotation-selector {
+.message-annotation-selector,
+.message-annotation-source {
   color: var(--fg-2);
   font-family: var(--font-mono);
-  font-size: 11.5px;
+  font-size: 12px;
   word-break: break-word;
 }
 

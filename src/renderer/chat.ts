@@ -123,7 +123,14 @@ export function applyLoggedEvent(panel: PanelState, event: LoggedEvent): PanelSt
  */
 export function replaySession(panel: PanelState, events: readonly LoggedEvent[]): PanelState {
   const replayed = events.reduce(applyLoggedEvent, panel)
-  const items = replayed.items.map((item) => (item.kind === 'diff' ? { ...item, reviewed: true } : item))
+  // Older resumed logs may contain repeated user-N / diff-turn-N IDs; keep React keys unique.
+  const seen = new Map<string, number>()
+  const items = replayed.items.map((item) => {
+    const count = seen.get(item.id) ?? 0
+    seen.set(item.id, count + 1)
+    const id = count === 0 ? item.id : `${item.id}-dup-${count}`
+    return item.kind === 'diff' ? { ...item, id, reviewed: true } : id === item.id ? item : { ...item, id }
+  })
   return { ...replayed, items, usage: panel.usage, capabilities: panel.capabilities }
 }
 

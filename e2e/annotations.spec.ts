@@ -1,7 +1,11 @@
 import { expect, test } from '@playwright/test'
-import { readFileSync } from 'node:fs'
+import react from '@vitejs/plugin-react'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createServer as createViteServer } from 'vite'
 import { openProject } from './harness'
 
 const FIXTURE_HTML = readFileSync('test/fixtures/web/index.html', 'utf8')
@@ -14,8 +18,64 @@ const AGENTS = [
 let server: Server
 let fixtureUrl: string
 
+const REACT_SOURCE_MAP = JSON.stringify({
+  version: 3,
+  sources: ['../src/ModernButton.tsx'],
+  // gen line 2, col 0 -> src 0 ('../src/ModernButton.tsx'), orig line 15 (0-based 14), orig col 4
+  mappings: ';AAcI',
+})
+
+const REACT_FIXTURE_JS = `window.__harnessAttachReactFibers = function () {
+  var r19 = document.getElementById('r19-btn');
+  var r18 = document.getElementById('r18-btn');
+  r19.__reactFiber$test = {
+    type: function ModernButton() {},
+    _debugStack: {
+      stack: 'Error: react-stack-top-frame\\n    at ModernButton (' + location.origin + '/assets/app.js:2:1)'
+    },
+    return: null
+  };
+  r18.__reactFiber$test = {
+    type: function LegacyCard() {},
+    _debugSource: {
+      fileName: 'src/LegacyCard.tsx',
+      lineNumber: 27,
+      columnNumber: 4
+    },
+    return: null
+  };
+};
+window.__harnessAttachReactFibers();
+//# sourceMappingURL=app.js.map
+`
+
+const REACT_FIXTURE_HTML = `<!doctype html>
+<html lang="en">
+  <head><meta charset="UTF-8" /><title>React Source Fixture</title></head>
+  <body style="margin:0;padding:32px;font-family:system-ui">
+    <button id="r19-btn" type="button" style="padding:10px 18px;margin-right:12px">React 19 Button</button>
+    <button id="r18-btn" type="button" style="padding:10px 18px">React 18 Button</button>
+    <script src="/assets/app.js"></script>
+  </body>
+</html>`
+
 test.beforeAll(async () => {
-  server = createServer((_req, res) => {
+  server = createServer((req, res) => {
+    if (req.url === '/react') {
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
+      res.end(REACT_FIXTURE_HTML)
+      return
+    }
+    if (req.url === '/assets/app.js') {
+      res.writeHead(200, { 'content-type': 'application/javascript; charset=utf-8' })
+      res.end(REACT_FIXTURE_JS)
+      return
+    }
+    if (req.url === '/assets/app.js.map') {
+      res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' })
+      res.end(REACT_SOURCE_MAP)
+      return
+    }
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
     res.end(FIXTURE_HTML)
   })
@@ -164,4 +224,123 @@ test('supports Alt+scroll parent walk, region drag with small-region crop, and A
   await expect(sent.getByRole('list', { name: 'Sent annotations' }).locator('.message-annotation-pill')).toHaveCount(4)
 
   await harness.close()
+})
+
+test('resolves React 19 _debugStack via source maps and React 18 _debugSource', async () => {
+  const { harness, window, panel } = await openProject('test/fixtures/claude/image.jsonl', 'Claude')
+  const reactUrl = `${fixtureUrl}react`
+
+  const urlInput = window.getByRole('textbox', { name: 'Stage URL' })
+  await urlInput.fill(reactUrl)
+  await urlInput.press('Enter')
+
+  const annotateButton = window.getByRole('button', { name: 'Annotate' })
+  await expect(annotateButton).toBeEnabled()
+  await annotateButton.click()
+  await expect(annotateButton).toHaveAttribute('aria-pressed', 'true')
+
+  const stagePage = harness.windows().find((page) => page.url() === reactUrl)!
+  const shadowHost = stagePage.locator('#__harness-annotate-host')
+  const dialog = shadowHost.locator('form.popover')
+  await expect(shadowHost).toBeAttached()
+
+  // React 19 _debugStack mapped through /assets/app.js.map -> src/ModernButton.tsx:15
+  await stagePage.locator('#r19-btn').click()
+  await expect(dialog).toBeVisible()
+  await dialog.locator('input').fill('Check modern button source')
+  await dialog.locator('button.add').click()
+  await expect(dialog).toBeHidden()
+
+  // React 18 _debugSource -> src/LegacyCard.tsx:27
+  await stagePage.locator('#r18-btn').click()
+  await expect(dialog).toBeVisible()
+  await dialog.locator('input').fill('Check legacy card source')
+  await dialog.locator('button.add').click()
+  await expect(dialog).toBeHidden()
+
+  const chips = panel.getByRole('list', { name: 'Annotations', exact: true }).getByRole('listitem')
+  await expect(chips).toHaveCount(2)
+  await expect(chips.nth(0).locator('.annotation-selector')).toHaveAttribute('title', /src\/ModernButton\.tsx:15/)
+  await expect(chips.nth(1).locator('.annotation-selector')).toHaveAttribute('title', /src\/LegacyCard\.tsx:27/)
+
+  await window.keyboard.press('Escape')
+  await panel.getByRole('button', { name: 'Send' }).click()
+
+  const sentPills = panel.locator('.message.user').last().getByRole('list', { name: 'Sent annotations' }).locator('.message-annotation-pill')
+  await expect(sentPills).toHaveCount(2)
+  await sentPills.nth(0).hover()
+  await expect(sentPills.nth(0).getByRole('tooltip')).toContainText('src/ModernButton.tsx:15')
+  await sentPills.nth(1).hover()
+  await expect(sentPills.nth(1).getByRole('tooltip')).toContainText('src/LegacyCard.tsx:27')
+
+  await harness.close()
+})
+
+test('resolves React 19 source location on a real Vite dev server', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'harness-vite-fixture-'))
+  writeFileSync(
+    join(dir, 'index.html'),
+    '<!doctype html><html><body><div id="root"></div><script type="module" src="/App.jsx"></script></body></html>',
+  )
+  writeFileSync(
+    join(dir, 'App.jsx'),
+    [
+      `import { createRoot } from 'react-dom/client'`,
+      `function App() {`,
+      `  return (`,
+      `    <button id="vite-btn" type="button" style={{ padding: '12px 20px' }}>`,
+      `      Vite React 19`,
+      `    </button>`,
+      `  )`,
+      `}`,
+      `createRoot(document.getElementById('root')).render(<App />)`,
+    ].join('\n'),
+  )
+  const repoModules = join(process.cwd(), 'node_modules')
+  const vite = await createViteServer({
+    root: dir,
+    configFile: false,
+    logLevel: 'silent',
+    plugins: [react()],
+    resolve: {
+      alias: {
+        react: join(repoModules, 'react'),
+        'react-dom': join(repoModules, 'react-dom'),
+      },
+    },
+    server: { host: '127.0.0.1', port: 0, fs: { allow: [dir, process.cwd()] } },
+  })
+  await vite.listen()
+  const viteUrl = `http://127.0.0.1:${(vite.httpServer!.address() as AddressInfo).port}/`
+  try {
+    const { harness, window, panel } = await openProject('test/fixtures/claude/image.jsonl', 'Claude')
+    const urlInput = window.getByRole('textbox', { name: 'Stage URL' })
+    await urlInput.fill(viteUrl)
+    await urlInput.press('Enter')
+
+    const annotateButton = window.getByRole('button', { name: 'Annotate' })
+    await expect(annotateButton).toBeEnabled()
+    await annotateButton.click()
+    await expect(annotateButton).toHaveAttribute('aria-pressed', 'true')
+
+    const stagePage = harness.windows().find((page) => page.url() === viteUrl)!
+    await expect(stagePage.locator('#vite-btn')).toBeVisible()
+    const shadowHost = stagePage.locator('#__harness-annotate-host')
+    const dialog = shadowHost.locator('form.popover')
+    await expect(shadowHost).toBeAttached()
+
+    await stagePage.locator('#vite-btn').click()
+    await expect(dialog).toBeVisible()
+    await dialog.locator('input').fill('Check Vite React 19 source')
+    await dialog.locator('button.add').click()
+    await expect(dialog).toBeHidden()
+
+    const chipSelector = panel.getByRole('list', { name: 'Annotations', exact: true }).getByRole('listitem').first().locator('.annotation-selector')
+    await expect(chipSelector).toHaveAttribute('title', /App\.jsx:\d+/)
+
+    await harness.close()
+  } finally {
+    await vite.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
 })

@@ -26,6 +26,8 @@ describe('annotate-overlay scripts', () => {
     expect(script).toContain('elementsFromPoint')
     expect(script).toContain('querySelector')
     expect(script).toContain('__reactFiber$')
+    expect(script).toContain('_debugStack')
+    expect(script).toContain('_debugSource')
     expect(script).toContain('getComputedStyle')
     expect(script).toContain('pointerdown')
     expect(script).toContain('wheel')

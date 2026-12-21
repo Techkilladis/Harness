@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -201,6 +202,7 @@ export function createAntigravityAdapter({ spawn, settingsPath, readUsage }: Ant
   let turnOpen = false
   /** The assistant message being streamed: ACP sends chunks only, so Harness completes it itself. */
   let message: { key: string | null; id: string; text: string } | null = null
+  const runId = randomUUID().slice(0, 8)
   let messageCount = 0
   /** Tool calls seen this Session, with every update merged in. */
   const tools = new Map<string, ToolCall>()
@@ -299,7 +301,7 @@ export function createAntigravityAdapter({ spawn, settingsPath, readUsage }: Ant
     if (content.type !== 'text' || !content.text) return
     const key = messageId ?? null
     if (message && message.key !== key) completeMessage()
-    message ??= { key, id: `message-${++messageCount}`, text: '' }
+    message ??= { key, id: `message-${runId}-${++messageCount}`, text: '' }
     message.text += content.text
     events.push({ type: 'message-delta', messageId: message.id, text: content.text })
   }
