@@ -503,7 +503,7 @@ export function createAntigravityAdapter({ spawn, settingsPath }: AntigravityAda
         await request(connection, 'session/set_mode', { sessionId, modeId: ACP_PERMISSION_MODES[nextMode] })
       }
     },
-    async startTurn(prompt) {
+    async startTurn(prompt, images = []) {
       if (!cwd) throw new Error('startTurn before startSession')
       turnOpen = true
       events.push({ type: 'turn-started' })
@@ -516,8 +516,13 @@ export function createAntigravityAdapter({ spawn, settingsPath }: AntigravityAda
       // session/prompt answers only when the turn is over, so it isn't awaited: permission requests
       // arrive (and need answers) before it does.
       const mentions = extractFileMentions(prompt)
-      const blocks: ({ type: 'text'; text: string } | { type: 'resource_link'; uri: string; name: string })[] = [
+      const blocks: (
+        | { type: 'text'; text: string }
+        | { type: 'image'; mimeType: string; data: string }
+        | { type: 'resource_link'; uri: string; name: string }
+      )[] = [
         { type: 'text', text: prompt },
+        ...images.map(({ mimeType, data }) => ({ type: 'image' as const, mimeType, data })),
         ...mentions.map((file) => {
           const full = isAbsolute(file) ? file : resolve(cwd, file)
           return { type: 'resource_link' as const, uri: pathToFileURL(full).href, name: file }

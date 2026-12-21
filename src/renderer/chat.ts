@@ -1,4 +1,4 @@
-import type { AgentCapabilities, AgentEvent, AgentId, ModelOption, SlashCommand, ToolKind } from '../shared/agent'
+import type { AgentCapabilities, AgentEvent, AgentId, ImageAttachment, ModelOption, SlashCommand, ToolKind } from '../shared/agent'
 import type { FileDiff, LoggedEvent } from '../shared/event-log'
 import type { QueuedPrompt } from '../shared/prompt-queue'
 
@@ -19,7 +19,7 @@ export interface PermissionRequest {
 }
 
 export type ChatItem =
-  | { kind: 'user'; id: string; text: string }
+  | { kind: 'user'; id: string; text: string; images?: readonly ImageAttachment[] }
   | { kind: 'assistant'; id: string; text: string; streaming: boolean }
   /** Consecutive tool calls, shown as one collapsed group. */
   | { kind: 'tools'; id: string; calls: ToolCall[] }
@@ -70,7 +70,8 @@ export function newPanel(id: string, agent: AgentId): PanelState {
 /** Folds one Event Log entry (AgentEvent or user prompt) into an Agent Panel's chat. */
 export function applyLoggedEvent(panel: PanelState, event: LoggedEvent): PanelState {
   if (event.type === 'user-prompt') {
-    return { ...panel, items: [...panel.items, { kind: 'user', id: event.id, text: event.text }] }
+    const { id, text, images } = event
+    return { ...panel, items: [...panel.items, { kind: 'user', id, text, ...(images?.length ? { images } : {}) }] }
   }
   if (event.type === 'turn-diff') {
     return {

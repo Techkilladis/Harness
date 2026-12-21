@@ -58,7 +58,14 @@ export function QueuedPrompts({
           ) : (
             <>
               <span className="queued-prompt-label">{held ? 'Held' : 'Pending'}</span>
-              <span className="queued-prompt-text">{prompt.text}</span>
+              <span className="queued-prompt-text">
+                {prompt.text}
+                {prompt.images?.length ? (
+                  <span className="queued-prompt-images">
+                    {prompt.images.length === 1 ? '1 image' : `${prompt.images.length} images`}
+                  </span>
+                ) : null}
+              </span>
               <button
                 type="button"
                 className="ghost"

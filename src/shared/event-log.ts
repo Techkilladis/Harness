@@ -1,4 +1,4 @@
-import type { AgentEvent } from './agent'
+import type { AgentEvent, ImageAttachment } from './agent'
 
 export interface FileDiff {
   path: string
@@ -15,4 +15,7 @@ export interface TurnDiffEvent {
 }
 
 /** An event stored in a Session's Event Log: every normalized AgentEvent plus Harness-attached events. */
-export type LoggedEvent = AgentEvent | { type: 'user-prompt'; id: string; text: string } | TurnDiffEvent
+export type LoggedEvent =
+  | AgentEvent
+  | { type: 'user-prompt'; id: string; text: string; images?: readonly ImageAttachment[] }
+  | TurnDiffEvent

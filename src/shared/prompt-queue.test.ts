@@ -31,6 +31,13 @@ describe('prompt queue', () => {
     expect(editQueued(queue, 'q1', '   ')).toEqual([])
   })
 
+  it('keeps a pending prompt’s images through an edit, even one that clears its text', () => {
+    const images = [{ name: 'shot.png', mimeType: 'image/png' as const, data: 'AAAA' }]
+    const queue = [{ id: 'q1', text: 'what is this?', images }]
+    expect(editQueued(queue, 'q1', 'and this?')).toEqual([{ id: 'q1', text: 'and this?', images }])
+    expect(editQueued(queue, 'q1', '')).toEqual([{ id: 'q1', text: '', images }])
+  })
+
   it('cancels a pending prompt, keeping the rest in order', () => {
     const queue = [
       { id: 'q1', text: 'first' },

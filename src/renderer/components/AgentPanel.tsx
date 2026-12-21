@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
+import { useEffect, useRef, useState, type DragEvent, type KeyboardEvent } from 'react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import type { PermissionMode } from '../../shared/agent'
+import type { ImageAttachment, PermissionMode } from '../../shared/agent'
+import { acceptImages, imageFromDataUrl, removeImage } from '../../shared/attachments'
 import {
   buildSlashMenuEntries,
   filterSlashEntries,
@@ -14,6 +15,7 @@ import {
 import { AGENT_NAMES } from '../agents'
 import type { PanelState } from '../chat'
 import { useHarness } from '../store'
+import { AttachmentChips, imageSrc } from './AttachmentChips'
 import { DiffBlock } from './DiffBlock'
 import { PermissionCard } from './PermissionCard'
 import { QueuedPrompts } from './QueuedPrompts'
@@ -29,6 +31,17 @@ const PERMISSION_MODES: { value: PermissionMode; label: string; description: str
 function capitalize(value: string): string {
   return value.length > 0 ? value[0]!.toUpperCase() + value.slice(1) : value
 }
+
+function readImage(file: File): Promise<ImageAttachment | null> {
+  return new Promise((resolve) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(typeof reader.result === 'string' ? imageFromDataUrl(file.name, reader.result) : null)
+    reader.onerror = () => resolve(null)
+    reader.readAsDataURL(file)
+  })
+}
+
+const hasFiles = (event: DragEvent) => event.dataTransfer.types.includes('Files')
 
 export function AgentPanel({ panel }: { panel: PanelState }) {
   const focusedPanelId = useHarness((s) => s.focusedPanelId)
@@ -58,6 +71,9 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
   const setPermissionMode = useHarness((s) => s.setPermissionMode)
   const respondToPermission = useHarness((s) => s.respondToPermission)
   const [draft, setDraft] = useState('')
+  const [images, setImages] = useState<readonly ImageAttachment[]>([])
+  const [attachError, setAttachError] = useState<string | null>(null)
+  const [draggingFiles, setDraggingFiles] = useState(false)
   const [trigger, setTrigger] = useState<ComposerTrigger | null>(null)
   const [dismissedTriggerKey, setDismissedTriggerKey] = useState<string | null>(null)
   const [activeIndex, setActiveIndex] = useState(0)
@@ -211,10 +227,25 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
     setEditingId(null)
   }
 
+  /** Attaches pasted or dropped image files as chips; anything else is turned away with a reason. */
+  function attachFiles(files: File[]) {
+    if (files.length === 0) return
+    if (panel.capabilities?.images === false) {
+      setAttachError(`${AGENT_NAMES[panel.agent]} doesn't accept images.`)
+      return
+    }
+    const { accepted, rejected } = acceptImages(files)
+    setAttachError(rejected.length > 0 ? rejected.join(' ') : null)
+    void Promise.all(accepted.map(readImage)).then((read) => {
+      const added = read.filter((image): image is ImageAttachment => image !== null)
+      if (added.length > 0) setImages((current) => [...current, ...added])
+    })
+  }
+
   function send() {
     const prompt = draft.trim()
-    if (!prompt) return
-    const bareCommand = /^\/([^\s]+)$/.exec(prompt)
+    if (!prompt && images.length === 0) return
+    const bareCommand = images.length === 0 ? /^\/([^\s]+)$/.exec(prompt) : null
     if (bareCommand) {
       const entry = allCommands.find((c) => c.name === bareCommand[1])
       if (entry && (entry.action === 'map' || entry.action === 'hint')) {
@@ -222,8 +253,10 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
         return
       }
     }
-    sendPrompt(panel.id, prompt)
+    sendPrompt(panel.id, prompt, images)
     setDraft('')
+    setImages([])
+    setAttachError(null)
     setTrigger(null)
     setTerminalHint(null)
   }
@@ -388,6 +421,13 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
             case 'user':
               return (
                 <div key={item.id} className="message user">
+                  {item.images && (
+                    <div className="message-images">
+                      {item.images.map((image, index) => (
+                        <img key={index} src={imageSrc(image)} alt={image.name} />
+                      ))}
+                    </div>
+                  )}
                   {item.text}
                 </div>
               )
@@ -429,7 +469,25 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
         <div ref={messagesEnd} />
       </div>
 
-      <div className="composer">
+      <div
+        className="composer"
+        data-dragging={draggingFiles}
+        onDragOver={(event) => {
+          if (!hasFiles(event)) return
+          event.preventDefault()
+          event.dataTransfer.dropEffect = 'copy'
+          setDraggingFiles(true)
+        }}
+        onDragLeave={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDraggingFiles(false)
+        }}
+        onDrop={(event) => {
+          if (!hasFiles(event)) return
+          event.preventDefault()
+          setDraggingFiles(false)
+          attachFiles([...event.dataTransfer.files])
+        }}
+      >
         {panel.queue.length > 0 && (
           <QueuedPrompts
             queue={panel.queue}
@@ -505,6 +563,7 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
             )}
           </div>
         )}
+        <AttachmentChips images={images} error={attachError} onRemove={(index) => setImages((current) => removeImage(current, index))} />
         <textarea
           ref={textareaRef}
           aria-label="Prompt"
@@ -518,6 +577,12 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
           }}
           onClick={(event) => updateTrigger(event.currentTarget.value, event.currentTarget.selectionStart ?? event.currentTarget.value.length)}
           onKeyDown={onKeyDown}
+          onPaste={(event) => {
+            const files = [...event.clipboardData.files]
+            if (files.length === 0) return
+            event.preventDefault()
+            attachFiles(files)
+          }}
         />
         <div className="composer-controls">
           <div className="composer-popover-anchor">
@@ -681,7 +746,7 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
             <button
               className="pill primary send"
               onClick={send}
-              disabled={!draft.trim()}
+              disabled={!draft.trim() && images.length === 0}
               title={panel.working ? 'Queues until the current turn ends' : undefined}
             >
               Send

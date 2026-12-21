@@ -9,7 +9,16 @@ import type {
   SDKSessionInfo,
   SDKUserMessage,
 } from '@anthropic-ai/claude-agent-sdk'
-import type { AgentAdapter, AgentEvent, ModelOption, PermissionMode, PermissionOutcome, SessionSummary, SlashCommand } from '../../shared/agent'
+import type {
+  AgentAdapter,
+  AgentEvent,
+  ImageAttachment,
+  ModelOption,
+  PermissionMode,
+  PermissionOutcome,
+  SessionSummary,
+  SlashCommand,
+} from '../../shared/agent'
 import { EventQueue } from '../event-queue'
 import { describeClaudeTool, sessionApprovalKey } from './tool-display'
 
@@ -63,6 +72,18 @@ function toolResultText(content: unknown): string {
   return content
     .flatMap((block: { type?: string; text?: string }) => (block.type === 'text' && block.text ? [block.text] : []))
     .join('\n')
+}
+
+/** A prompt as Claude Code takes it: plain text, or inline base64 image blocks followed by the text. */
+function promptContent(prompt: string, images: readonly ImageAttachment[]): SDKUserMessage['message']['content'] {
+  if (images.length === 0) return prompt
+  return [
+    ...images.map((image) => ({
+      type: 'image' as const,
+      source: { type: 'base64' as const, media_type: image.mimeType, data: image.data },
+    })),
+    ...(prompt ? [{ type: 'text' as const, text: prompt }] : []),
+  ]
 }
 
 /**
@@ -315,12 +336,12 @@ export function createClaudeAdapter({ query, claudePath, listSessions }: ClaudeA
       permissionMode = nextMode
       if (session?.setPermissionMode) await session.setPermissionMode(CLAUDE_PERMISSION_MODES[nextMode])
     },
-    async startTurn(prompt) {
+    async startTurn(prompt, images = []) {
       if (!cwd) throw new Error('startTurn before startSession')
       if (!session) start()
       turnOpen = true
       events.push({ type: 'turn-started' })
-      prompts.push({ type: 'user', message: { role: 'user', content: prompt }, parent_tool_use_id: null })
+      prompts.push({ type: 'user', message: { role: 'user', content: promptContent(prompt, images) }, parent_tool_use_id: null })
     },
     respondToPermission(requestId, decision) {
       waiting.get(requestId)?.(decision)

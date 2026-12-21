@@ -1,5 +1,14 @@
 import { create } from 'zustand'
-import type { AgentEvent, AgentId, AgentSettings, ModelOption, PermissionDecision, PermissionMode, SessionSummary } from '../shared/agent'
+import type {
+  AgentEvent,
+  AgentId,
+  AgentSettings,
+  ImageAttachment,
+  ModelOption,
+  PermissionDecision,
+  PermissionMode,
+  SessionSummary,
+} from '../shared/agent'
 import {
   addPanelToLayout,
   clampDockWidth,
@@ -74,8 +83,8 @@ interface HarnessState {
   setModel(panelId: string, model: string): void
   setEffort(panelId: string, effort: string): void
   setPermissionMode(panelId: string, mode: PermissionMode): void
-  /** Sends a prompt, or queues it as pending while the panel's turn is running. */
-  sendPrompt(panelId: string, prompt: string): void
+  /** Sends a prompt (with any attached images), or queues it as pending while the panel's turn is running. */
+  sendPrompt(panelId: string, prompt: string, images?: readonly ImageAttachment[]): void
   /** Stop / Esc: the Agent interrupts the open turn natively. */
   interruptTurn(panelId: string): void
   editQueuedPrompt(panelId: string, queuedId: string, text: string): void
@@ -107,13 +116,14 @@ function updatePanel(panelId: string, update: (panel: PanelState) => PanelState)
 }
 
 /** Shows the prompt in the Agent Panel and starts its turn; the panel counts as working from here. */
-function startTurn(panelId: string, prompt: string): void {
+function startTurn(panelId: string, prompt: string, images: readonly ImageAttachment[] = []): void {
+  const attached = images.length > 0 ? { images } : {}
   updatePanel(panelId, (panel) => ({
     ...panel,
     working: true,
-    items: [...panel.items, { kind: 'user', id: `user-${panel.items.length}`, text: prompt }],
+    items: [...panel.items, { kind: 'user', id: `user-${panel.items.length}`, text: prompt, ...attached }],
   }))
-  sendToHost({ type: 'start-turn', panelId, prompt })
+  sendToHost({ type: 'start-turn', panelId, prompt, ...attached })
 }
 
 /** Once a turn has settled, the oldest pending prompt goes out, unless that turn failed. */
@@ -123,7 +133,7 @@ function sendNextQueued(panelId: string): void {
   const [next, rest] = takeNext(panel.queue)
   if (!next) return
   updatePanel(panelId, (p) => ({ ...p, queue: rest }))
-  startTurn(panelId, next.text)
+  startTurn(panelId, next.text, next.images)
 }
 
 function syncNextPanelId(panelIds: string[]): void {
@@ -462,14 +472,15 @@ export const useHarness = create<HarnessState>((set, get) => ({
     if (project) void window.harness.project.saveAgentSettings(project, next)
   },
 
-  sendPrompt(panelId, prompt) {
+  sendPrompt(panelId, prompt, images = []) {
     const panel = get().panels.find((p) => p.id === panelId)
     if (!panel) return
     if (panel.working) {
-      updatePanel(panelId, (p) => ({ ...p, queue: enqueue(p.queue, { id: `queued-${nextQueuedId++}`, text: prompt }) }))
+      const queued = { id: `queued-${nextQueuedId++}`, text: prompt, ...(images.length > 0 ? { images } : {}) }
+      updatePanel(panelId, (p) => ({ ...p, queue: enqueue(p.queue, queued) }))
       return
     }
-    startTurn(panelId, prompt)
+    startTurn(panelId, prompt, images)
   },
 
   interruptTurn(panelId) {

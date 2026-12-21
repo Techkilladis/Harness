@@ -1,4 +1,19 @@
-import type { AgentAdapter, AgentEvent, ModelOption, PermissionDecision, PermissionMode, PermissionOutcome, SessionSummary, SlashCommand } from '../../shared/agent'
+import { createHash } from 'node:crypto'
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import type {
+  AgentAdapter,
+  AgentEvent,
+  ImageAttachment,
+  ModelOption,
+  PermissionDecision,
+  PermissionMode,
+  PermissionOutcome,
+  SessionSummary,
+  SlashCommand,
+} from '../../shared/agent'
+import { imageExtension } from '../../shared/attachments'
 import { CODEX_BUILTIN_COMMANDS, extractFileMentions } from '../../shared/composer'
 import { EventQueue } from '../event-queue'
 import type {
@@ -17,6 +32,17 @@ import { codexItemResult, describeCodexItem, describeCommand, type CodexTool } f
 
 export interface CodexAdapterDeps {
   spawn: SpawnCodex
+  /** Where attached images are written for Codex's `localImage` input. Defaults to a Harness folder in the temp dir. */
+  imageDir?: string
+}
+
+/** Writes an image where Codex can read it, named by its content so re-sending it reuses the file. */
+function saveImage(dir: string, image: ImageAttachment): string {
+  const bytes = Buffer.from(image.data, 'base64')
+  const path = join(dir, `${createHash('sha256').update(bytes).digest('hex').slice(0, 16)}.${imageExtension(image.mimeType)}`)
+  mkdirSync(dir, { recursive: true })
+  if (!existsSync(path)) writeFileSync(path, bytes)
+  return path
 }
 
 const CLIENT_INFO = { name: 'harness', title: 'Harness', version: '0.1.0' }
@@ -46,7 +72,7 @@ function turnErrorText(error: TurnError | null): string | null {
  * Drives one Codex Session (a Codex thread) over `codex app-server` JSON-RPC. If codex.exe exits, the
  * next turn starts it again and resumes the same thread with the chosen model, effort and permission mode.
  */
-export function createCodexAdapter({ spawn }: CodexAdapterDeps): AgentAdapter {
+export function createCodexAdapter({ spawn, imageDir = join(tmpdir(), 'harness-images') }: CodexAdapterDeps): AgentAdapter {
   const events = new EventQueue<AgentEvent>()
   let cwd = ''
   let connection: CodexConnection | null = null
@@ -416,7 +442,7 @@ export function createCodexAdapter({ spawn }: CodexAdapterDeps): AgentAdapter {
       permissionMode = nextMode
       modeDirty = true
     },
-    async startTurn(prompt) {
+    async startTurn(prompt, images = []) {
       if (!cwd) throw new Error('startTurn before startSession')
       turnOpen = true
       events.push({ type: 'turn-started' })
@@ -426,7 +452,10 @@ export function createCodexAdapter({ spawn }: CodexAdapterDeps): AgentAdapter {
         const mode = CODEX_PERMISSION_MODES[permissionMode]
         const params: Record<string, unknown> = {
           threadId,
-          input: [{ type: 'text', text: prompt, text_elements: codexTextElements(prompt) }],
+          input: [
+            { type: 'text', text: prompt, text_elements: codexTextElements(prompt) },
+            ...images.map((image) => ({ type: 'localImage', path: saveImage(imageDir, image) })),
+          ],
           ...(model ? { model } : {}),
           ...(effort ? { effort } : {}),
           ...(modeDirty ? { approvalPolicy: mode.approvalPolicy, sandboxPolicy: mode.sandboxPolicy } : {}),

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { applyAgentEvent, newPanel, type PanelState } from './chat'
+import { applyAgentEvent, applyLoggedEvent, newPanel, type PanelState } from './chat'
 
 function streamingPanel(): PanelState {
   let panel = newPanel('panel-1', 'claude')
@@ -27,6 +27,19 @@ describe('an interrupted turn', () => {
   it('is not shown as an error', () => {
     const panel = applyAgentEvent(streamingPanel(), { type: 'turn-ended', outcome: 'interrupted' })
     expect(panel.items.some((item) => item.kind === 'error')).toBe(false)
+  })
+})
+
+describe('a prompt with images', () => {
+  it('replays from the Event Log with its images', () => {
+    const images = [{ name: 'shot.png', mimeType: 'image/png' as const, data: 'AAAA' }]
+    const panel = applyLoggedEvent(newPanel('panel-1', 'claude'), { type: 'user-prompt', id: 'user-0', text: 'what is this?', images })
+    expect(panel.items).toEqual([{ kind: 'user', id: 'user-0', text: 'what is this?', images }])
+  })
+
+  it('replays a prompt logged without images as plain text', () => {
+    const panel = applyLoggedEvent(newPanel('panel-1', 'claude'), { type: 'user-prompt', id: 'user-0', text: 'hi' })
+    expect(panel.items).toEqual([{ kind: 'user', id: 'user-0', text: 'hi' }])
   })
 })
 

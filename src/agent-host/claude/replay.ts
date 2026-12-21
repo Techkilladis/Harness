@@ -19,7 +19,19 @@ export interface InterruptRecord {
   type: 'harness:interrupt'
 }
 
-export type TranscriptLine = SDKMessage | CanUseToolRecord | InterruptRecord
+/** How many images the recorder sent with a turn's prompt; replay checks the adapter sends as many. */
+export interface PromptRecord {
+  type: 'harness:prompt'
+  images: number
+}
+
+export type TranscriptLine = SDKMessage | CanUseToolRecord | InterruptRecord | PromptRecord
+
+/** The image blocks in a prompt sent to Claude Code. */
+const imageCountOf = (message: SDKUserMessage): number => {
+  const { content } = message.message
+  return Array.isArray(content) ? content.filter((block) => block.type === 'image').length : 0
+}
 
 /** Reads a transcript recorded by scripts/record-claude-transcript.mjs. */
 export function loadTranscript(path: string): TranscriptLine[] {
@@ -33,8 +45,9 @@ export function loadTranscript(path: string): TranscriptLine[] {
  * A stand-in for the Agent SDK's query() that replays a recorded transcript: each prompt it
  * receives answers with the next recorded turn (everything up to and including a `result`).
  * Recorded permission prompts go through `options.canUseTool`; an answer that differs from the
- * recording throws, because the rest of the transcript would no longer match. At a recorded interrupt,
- * replay waits for the adapter's own `interrupt()`.
+ * recording throws, because the rest of the transcript would no longer match, and so does a prompt with a
+ * different number of images than the recording's. At a recorded interrupt, replay waits for the adapter's own
+ * `interrupt()`.
  */
 export function replayTranscript(transcript: TranscriptLine[]): ClaudeQuery {
   const turns: TranscriptLine[][] = [[]]
@@ -50,9 +63,15 @@ export function replayTranscript(transcript: TranscriptLine[]): ClaudeQuery {
     const interrupt = new Promise<void>((resolve) => (interrupted = resolve))
     async function* replay(): AsyncGenerator<SDKMessage> {
       let turn = 0
-      for await (const _message of prompt as AsyncIterable<SDKUserMessage>) {
+      for await (const message of prompt as AsyncIterable<SDKUserMessage>) {
         for (const line of turns[turn++] ?? []) {
           if (closed) return
+          if (line.type === 'harness:prompt') {
+            if (imageCountOf(message) !== line.images) {
+              throw new Error(`Replay expected a prompt with ${line.images} image(s), got ${imageCountOf(message)}`)
+            }
+            continue
+          }
           if (line.type === 'harness:interrupt') {
             await interrupt
             continue

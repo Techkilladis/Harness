@@ -2,9 +2,20 @@
 // protocol into AgentEvents. One adapter instance drives one Session.
 // So far: streaming text (P1.1), tool calls and permissions (P1.2), for Claude Code, Codex (P1.3) and
 // Antigravity (P1.4), whose capabilities come from its ACP handshake, Sessions (P1.7), and models,
-// effort and permission modes (P1.9), and native interrupt (P1.13).
+// effort and permission modes (P1.9), native interrupt (P1.13), and image attachments (P1.14).
 
 export type AgentId = 'claude' | 'codex' | 'antigravity'
+
+/** The image types every Agent's image route takes. */
+export type ImageMimeType = 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp'
+
+/** An image sent with a prompt; each adapter passes it through its Agent's own image route. */
+export interface ImageAttachment {
+  name: string
+  mimeType: ImageMimeType
+  /** The image bytes, base64-encoded. */
+  data: string
+}
 
 /** The user's answer to a permission card. */
 export type PermissionDecision = 'approve' | 'approve-session' | 'deny'
@@ -118,7 +129,8 @@ export interface AgentAdapter {
   setModel(model: string): Promise<void>
   setEffort(effort: string): Promise<void>
   setPermissionMode(mode: PermissionMode): Promise<void>
-  startTurn(prompt: string): Promise<void>
+  /** Starts a turn; `images` go through the Agent's image route (Claude image blocks, Codex `localImage`, ACP image blocks). */
+  startTurn(prompt: string, images?: readonly ImageAttachment[]): Promise<void>
   /**
    * Stops the open turn the Agent's own way; it then ends with outcome "interrupted" and the Session
    * takes the next turn as usual. Open permission requests close as cancelled. No-op with no open turn.

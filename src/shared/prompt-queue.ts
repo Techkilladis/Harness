@@ -1,9 +1,12 @@
 // Prompts sent while an Agent Panel's turn is running wait here, pending, and go out one per turn
 // in the order they were sent (P1.13). Until then each can be edited or cancelled.
+import type { ImageAttachment } from './agent'
 
 export interface QueuedPrompt {
   id: string
   text: string
+  /** Images attached in the composer (P1.14); they go out with the prompt. */
+  images?: readonly ImageAttachment[]
 }
 
 export function enqueue(queue: readonly QueuedPrompt[], prompt: QueuedPrompt): readonly QueuedPrompt[] {
@@ -16,10 +19,11 @@ export function takeNext(queue: readonly QueuedPrompt[]): [QueuedPrompt | null, 
   return [next, rest]
 }
 
-/** Replaces a pending prompt's text; editing it down to nothing cancels it. */
+/** Replaces a pending prompt's text; editing it down to nothing cancels it, unless it carries images. */
 export function editQueued(queue: readonly QueuedPrompt[], id: string, text: string): readonly QueuedPrompt[] {
-  if (!queue.some((prompt) => prompt.id === id)) return queue
-  if (text.trim() === '') return cancelQueued(queue, id)
+  const prompt = queue.find((p) => p.id === id)
+  if (!prompt) return queue
+  if (text.trim() === '' && !prompt.images?.length) return cancelQueued(queue, id)
   return queue.map((prompt) => (prompt.id === id ? { ...prompt, text } : prompt))
 }
 

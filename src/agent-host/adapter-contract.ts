@@ -1,11 +1,11 @@
 // The shared AgentAdapter contract suite: every adapter, driven by its own recorded transcripts, must
 // behave the same way at the AgentEvent level. Each adapter's test file calls adapterContract() with
 // adapters that replay its recordings.
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import type { AgentAdapter, AgentEvent, ModelOption, PermissionDecision, SessionSummary, SlashCommand } from '../shared/agent'
+import type { AgentAdapter, AgentEvent, ImageAttachment, ModelOption, PermissionDecision, SessionSummary, SlashCommand } from '../shared/agent'
 import type { LoggedEvent } from '../shared/event-log'
 import { openEventLog } from './event-log'
 
@@ -26,6 +26,11 @@ export interface ContractRecordings {
    * (recorded with the scripts' --interrupt flag).
    */
   interrupted: { adapter(): AgentAdapter; nextReply: string }
+  /**
+   * The fixture image (test/fixtures/images/red-square.png) sent with IMAGE_PROMPT (recorded with the scripts'
+   * --image flag). Replay throws unless the adapter sends exactly one image, as the recording did.
+   */
+  image(): AgentAdapter
   /** Adapter wired to recorded session list entries, out of order, to verify newest-first sorting and auto names. */
   listedSessions: { adapter(): AgentAdapter; expected: SessionSummary[] }
   /** Adapter wired to recorded model entries (and their effort levels). */
@@ -33,6 +38,16 @@ export interface ContractRecordings {
   /** Adapter wired to recorded slash commands and skills. */
   listedCommands: { adapter(): AgentAdapter; expected: SlashCommand[] }
 }
+
+/** The prompt the image recordings were made with. */
+export const IMAGE_PROMPT = 'What colour is the shape in this image, and what shape is it? Answer in one short sentence.'
+
+/** The fixture image every Agent describes in its image recording: a red square on white. */
+export const fixtureImage = (): ImageAttachment => ({
+  name: 'red-square.png',
+  mimeType: 'image/png',
+  data: readFileSync('test/fixtures/images/red-square.png').toString('base64'),
+})
 
 /** Reads events until the current turn ends, answering each permission request with `answer`. */
 export async function untilTurnEnds(adapter: AgentAdapter, answer?: PermissionDecision): Promise<AgentEvent[]> {
@@ -162,6 +177,19 @@ export function adapterContract(agent: string, recordings: ContractRecordings): 
       const second = await untilTurnEnds(adapter)
       expect(second).toContainEqual(expect.objectContaining({ type: 'message-completed', text: recordings.interrupted.nextReply }))
       expect(second.at(-1)).toEqual({ type: 'turn-ended', outcome: 'success' })
+      adapter.close()
+    })
+
+    it('sends an attached image through its image route, and the Agent describes it', async () => {
+      const adapter = recordings.image()
+      await adapter.startSession({ cwd })
+      await adapter.startTurn(IMAGE_PROMPT, [fixtureImage()])
+      const events = await untilTurnEnds(adapter)
+
+      const reply = events.flatMap((e) => (e.type === 'message-completed' ? [e.text] : [])).join('\n')
+      expect(reply).toMatch(/red/i)
+      expect(reply).toMatch(/square/i)
+      expect(events.at(-1)).toEqual({ type: 'turn-ended', outcome: 'success' })
       adapter.close()
     })
 

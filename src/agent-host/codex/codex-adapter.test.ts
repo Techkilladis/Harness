@@ -1,6 +1,9 @@
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import type { AgentAdapter, AgentEvent } from '../../shared/agent'
-import { adapterContract, untilTurnEnds } from '../adapter-contract'
+import { adapterContract, fixtureImage, untilTurnEnds } from '../adapter-contract'
 import { EventQueue } from '../event-queue'
 import { createCodexAdapter } from './codex-adapter'
 import type { CodexConnection, JsonRpcMessage, SpawnCodex } from './protocol'
@@ -13,6 +16,7 @@ const writeDenied = recording('write-denied')
 const sameCommandTwice = recording('same-command-approved-for-session')
 const modelNotSupported = recording('model-not-supported')
 const interrupted = recording('interrupted')
+const image = recording('image')
 
 const adapterFor = (transcript: TranscriptLine[]): AgentAdapter => createCodexAdapter({ spawn: replayTranscript(transcript) })
 const cwd = 'C:\\project'
@@ -28,6 +32,7 @@ adapterContract('Codex', {
   denied: () => adapterFor(writeDenied),
   approvedForSession: () => adapterFor(sameCommandTwice),
   interrupted: { adapter: () => adapterFor(interrupted), nextReply: 'ok' },
+  image: () => adapterFor(image),
   listedSessions: {
     adapter: () =>
       createCodexAdapter({
@@ -227,6 +232,26 @@ describe('Codex AgentAdapter (recorded transcripts)', () => {
 })
 
 describe('Codex AgentAdapter (hand-driven app-server)', () => {
+  it('writes each attached image to a file and sends its path as a localImage input', async () => {
+    const imageDir = mkdtempSync(join(tmpdir(), 'harness-codex-images-'))
+    try {
+      const codex = fakeCodex()
+      const adapter = createCodexAdapter({ spawn: codex.spawn, imageDir })
+      await adapter.startSession({ cwd })
+      const image = fixtureImage()
+      await adapter.startTurn('describe it', [image])
+
+      const turnStart = codex.spawned[0]!.sent.find((m) => 'method' in m && m.method === 'turn/start')
+      const input = (turnStart as { params: { input: { type: string; path?: string }[] } }).params.input
+      expect(input.map((item) => item.type)).toEqual(['text', 'localImage'])
+      expect(readFileSync(input[1]!.path!)).toEqual(Buffer.from(image.data, 'base64'))
+      expect(input[1]!.path!.endsWith('.png')).toBe(true)
+      adapter.close()
+    } finally {
+      rmSync(imageDir, { recursive: true, force: true })
+    }
+  })
+
   it('tells the user to sign in when Codex is not signed in', async () => {
     const { spawn } = fakeCodex((message, server) => {
       if ('method' in message && message.method === 'turn/start') {

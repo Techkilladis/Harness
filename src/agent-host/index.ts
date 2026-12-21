@@ -236,8 +236,14 @@ function serve(port: MessagePortMain): void {
         panel.starting = (async () => {
           await panel.settled
           await panel.diffTracker.beginTurn()
-          record(panel, { type: 'user-prompt', id: `user-${panel.nextPrompt++}`, text: message.prompt })
-          await panel.adapter.startTurn(message.prompt)
+          const images = message.images ?? []
+          record(panel, {
+            type: 'user-prompt',
+            id: `user-${panel.nextPrompt++}`,
+            text: message.prompt,
+            ...(images.length > 0 ? { images } : {}),
+          })
+          await panel.adapter.startTurn(message.prompt, images)
         })()
         await panel.starting
         return
