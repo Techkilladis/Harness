@@ -1,5 +1,13 @@
 import { Minus, Plus, RotateCcw } from 'lucide-react'
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type FormEvent, type PointerEvent as ReactPointerEvent, type WheelEvent as ReactWheelEvent } from 'react'
+import {
+  resolveGesture,
+  type FrozenTree,
+  type OverlayAnnotationPayload,
+  type Point,
+  type Rect,
+  type ResolvedTarget,
+} from '../../shared/annotations'
 import {
   createCanvasHistory,
   DEFAULT_FRAME_HEIGHT,
@@ -11,17 +19,27 @@ import {
   type CanvasBridgeMessage,
   type CanvasFrame,
   type CanvasHistory,
+  type CanvasMode,
   type FramePosition,
 } from '../../shared/canvas'
+import { useHarness } from '../store'
 
 const MIN_ZOOM = 0.15
 const MAX_ZOOM = 3
 const ZOOM_STEP = 1.15
 const MIN_FRAME_HEIGHT = 40
 const MAX_FRAME_HEIGHT = 20000
+const DRAG_THRESHOLD = 8
 
 function clampZoom(zoom: number): number {
   return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Number(zoom.toFixed(3))))
+}
+
+function clampToFrame(point: Point, width: number, height: number): Point {
+  return {
+    x: Math.min(Math.max(0, point.x), width),
+    y: Math.min(Math.max(0, point.y), height),
+  }
 }
 
 function isEditableTarget(target: EventTarget | null): boolean {
@@ -49,27 +67,73 @@ interface FrameDragState {
   zoom: number
 }
 
+interface RegionDragState {
+  frame: string
+  pointerId: number
+  start: Point
+  current: Point
+  width: number
+  height: number
+}
+
+interface PendingCanvasAnnotation {
+  frame: CanvasFrame
+  target: ResolvedTarget
+  snapshot: string
+  viewport: { width: number; height: number }
+  url: string
+}
+
 /** Pan/zoom board displaying `<project>/design/*.html` as sandboxed iframes (opaque origin, scripts on). */
 export function Canvas({ folder }: CanvasProps) {
+  const addAnnotation = useHarness((s) => s.addAnnotation)
   const [frames, setFrames] = useState<CanvasFrame[]>([])
   const [heights, setHeights] = useState<Record<string, number>>({})
   const [pointerFiles, setPointerFiles] = useState<string[]>([])
   const [view, setView] = useState({ zoom: 0.5, pan: { x: 40, y: 40 } })
+  const [canvasMode, setCanvasMode] = useState<CanvasMode>('interact')
+  const [frozenTrees, setFrozenTrees] = useState<Record<string, FrozenTree>>({})
+  const [hoverHighlight, setHoverHighlight] = useState<{ frame: string; rect: Rect; label: string } | null>(null)
+  const [regionDrag, setRegionDrag] = useState<RegionDragState | null>(null)
+  const [pending, setPending] = useState<PendingCanvasAnnotation | null>(null)
+  const [comment, setComment] = useState('')
+  const [patchError, setPatchError] = useState<string | null>(null)
+  const [submitting, setSubmitting] = useState(false)
+
   const boardRef = useRef<HTMLDivElement>(null)
   const iframeRefs = useRef<Map<string, HTMLIFrameElement>>(new Map())
+  const overlayRefs = useRef<Map<string, HTMLDivElement>>(new Map())
   const dragRef = useRef<{ startX: number; startY: number; panX: number; panY: number } | null>(null)
   const frameDragRef = useRef<FrameDragState | null>(null)
+  const regionDragRef = useRef<RegionDragState | null>(null)
+  const altScrollRef = useRef<{ frame: string; point: Point; steps: number } | null>(null)
+  const freezeReqSeqRef = useRef(0)
   const pendingFramesRef = useRef<CanvasFrame[] | null>(null)
   const historyRef = useRef<CanvasHistory>(createCanvasHistory())
   const [panning, setPanning] = useState(false)
   const [draggingFrame, setDraggingFrame] = useState<string | null>(null)
 
+  const requestFreezeForFrame = useCallback((frameName: string) => {
+    const iframe = iframeRefs.current.get(frameName)
+    if (!iframe?.contentWindow) return
+    const requestId = `frz-${++freezeReqSeqRef.current}`
+    iframe.contentWindow.postMessage({ type: 'harness:freeze-request', frame: frameName, requestId }, '*')
+  }, [])
+
   useEffect(() => {
     setFrames([])
     setHeights({})
     setPointerFiles([])
+    setCanvasMode('interact')
+    setFrozenTrees({})
+    setHoverHighlight(null)
+    setRegionDrag(null)
+    setPending(null)
+    setComment('')
+    setPatchError(null)
     historyRef.current = createCanvasHistory()
     frameDragRef.current = null
+    regionDragRef.current = null
     pendingFramesRef.current = null
     setDraggingFrame(null)
     if (!folder) return
@@ -95,6 +159,21 @@ export function Canvas({ folder }: CanvasProps) {
   }, [folder])
 
   useEffect(() => {
+    if (canvasMode !== 'select') {
+      setHoverHighlight(null)
+      setRegionDrag(null)
+      setPending(null)
+      setPatchError(null)
+      regionDragRef.current = null
+      altScrollRef.current = null
+      return
+    }
+    for (const frame of frames) {
+      requestFreezeForFrame(frame.name)
+    }
+  }, [canvasMode, frames, requestFreezeForFrame])
+
+  useEffect(() => {
     if (!folder) return
     const moveFrameAndSave = (frameName: string, pos: FramePosition) => {
       setFrames((prev) => updateFrameCoords(prev, frameName, pos))
@@ -103,6 +182,12 @@ export function Canvas({ folder }: CanvasProps) {
         .catch((error: unknown) => console.error('Failed to save canvas positions:', error))
     }
     const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && pending) {
+        event.preventDefault()
+        setPending(null)
+        setPatchError(null)
+        return
+      }
       if (!(event.ctrlKey || event.metaKey) || event.altKey) return
       if (event.key.toLowerCase() !== 'z') return
       if (isEditableTarget(event.target) || isEditableTarget(document.activeElement)) return
@@ -117,20 +202,23 @@ export function Canvas({ folder }: CanvasProps) {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [folder])
+  }, [folder, pending])
 
   useEffect(() => {
     const onMessage = (event: MessageEvent<unknown>) => {
       if (event.origin !== 'null') return
       const data = event.data as Partial<CanvasBridgeMessage> | null
-      if (!data || data.type !== 'harness:frame-size' || typeof data.frame !== 'string' || typeof data.height !== 'number') {
-        return
-      }
-      if (!Number.isFinite(data.height)) return
+      if (!data || typeof data.frame !== 'string') return
       const sourceIframe = iframeRefs.current.get(data.frame)
       if (!sourceIframe || sourceIframe.contentWindow !== event.source) return
-      const nextHeight = Math.min(MAX_FRAME_HEIGHT, Math.max(MIN_FRAME_HEIGHT, Math.ceil(data.height)))
-      setHeights((prev) => (prev[data.frame!] === nextHeight ? prev : { ...prev, [data.frame!]: nextHeight }))
+      if (data.type === 'harness:frame-size' && typeof data.height === 'number' && Number.isFinite(data.height)) {
+        const nextHeight = Math.min(MAX_FRAME_HEIGHT, Math.max(MIN_FRAME_HEIGHT, Math.ceil(data.height)))
+        setHeights((prev) => (prev[data.frame!] === nextHeight ? prev : { ...prev, [data.frame!]: nextHeight }))
+        return
+      }
+      if (data.type === 'harness:frame-tree' && data.tree && Array.isArray(data.tree.nodes)) {
+        setFrozenTrees((prev) => ({ ...prev, [data.frame!]: data.tree as FrozenTree }))
+      }
     }
     window.addEventListener('message', onMessage)
     return () => window.removeEventListener('message', onMessage)
@@ -140,6 +228,7 @@ export function Canvas({ folder }: CanvasProps) {
     const board = boardRef.current
     if (!board) return
     const onWheel = (event: WheelEvent) => {
+      if (canvasMode === 'select' && event.altKey) return
       if (!event.ctrlKey && !event.metaKey && event.deltaY === 0) return
       event.preventDefault()
       const rect = board.getBoundingClientRect()
@@ -160,11 +249,195 @@ export function Canvas({ folder }: CanvasProps) {
     }
     board.addEventListener('wheel', onWheel, { passive: false })
     return () => board.removeEventListener('wheel', onWheel)
-  }, [])
+  }, [canvasMode])
+
+  function frameLocalPoint(event: { clientX: number; clientY: number }, frame: CanvasFrame, height: number): Point {
+    const el = overlayRefs.current.get(frame.name)
+    if (!el) return { x: 0, y: 0 }
+    const rect = el.getBoundingClientRect()
+    const rawX = (event.clientX - rect.left) / view.zoom
+    const rawY = (event.clientY - rect.top) / view.zoom
+    return clampToFrame({ x: rawX, y: rawY }, frame.width, height)
+  }
+
+  function treeForFrame(frame: CanvasFrame, height: number): FrozenTree {
+    return (
+      frozenTrees[frame.name] ?? {
+        url: frameUrl(frame.name, frame.version),
+        viewport: { width: frame.width, height },
+        nodes: [],
+      }
+    )
+  }
+
+  async function openCommentPopover(frame: CanvasFrame, target: ResolvedTarget, height: number) {
+    const tree = treeForFrame(frame, height)
+    const overlay = overlayRefs.current.get(frame.name)
+    let snapshot = ''
+    if (overlay) {
+      const rect = overlay.getBoundingClientRect()
+      snapshot = (await window.harness.canvas.captureFrame({
+        x: rect.left,
+        y: rect.top,
+        width: rect.width,
+        height: rect.height,
+      })) ?? ''
+    }
+    setComment('')
+    setPatchError(null)
+    setPending({
+      frame,
+      target,
+      snapshot,
+      viewport: tree.viewport,
+      url: tree.url,
+    })
+  }
+
+  async function submitAnnotation(event: FormEvent) {
+    event.preventDefault()
+    if (!pending || !folder || submitting) return
+    const trimmed = comment.trim()
+    if (!trimmed) return
+    setSubmitting(true)
+    setPatchError(null)
+    try {
+      const { frame, target, snapshot, viewport, url } = pending
+      let payload: OverlayAnnotationPayload
+      if (target.kind === 'frame') {
+        payload = {
+          kind: 'frame',
+          frame: frame.file,
+          selector: frame.file,
+          rect: target.rect,
+          url,
+          viewport,
+          comment: trimmed,
+        }
+      } else if (target.kind === 'region') {
+        payload = {
+          kind: 'region',
+          frame: frame.file,
+          selector: target.selector,
+          rect: target.rect,
+          url,
+          viewport,
+          comment: trimmed,
+          ...(target.elements ? { elements: target.elements } : {}),
+        }
+      } else if (target.kind === 'point') {
+        payload = {
+          kind: 'point',
+          frame: frame.file,
+          selector: target.selector,
+          rect: target.rect,
+          url,
+          viewport,
+          comment: trimmed,
+          ...(target.hintSelector ? { hintSelector: target.hintSelector } : {}),
+        }
+      } else {
+        const patchResult = await window.harness.canvas.patchDataId(folder, frame.file, {
+          selector: target.selector,
+          ...(target.node?.dataId ? { dataId: target.node.dataId } : {}),
+        })
+        if (patchResult.status === 'error') {
+          setPatchError(patchResult.message)
+          return
+        }
+        const dataId = patchResult.dataId
+        payload = {
+          kind: 'element',
+          frame: frame.file,
+          dataId,
+          selector: `[data-id=${JSON.stringify(dataId)}]`,
+          outerHtml: target.node?.outerHtml ?? '',
+          rect: target.rect,
+          url,
+          viewport,
+          comment: trimmed,
+        }
+      }
+      addAnnotation({ ...payload, snapshot })
+      setPending(null)
+      setComment('')
+      setPatchError(null)
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  function handleOverlayPointerMove(event: ReactPointerEvent<HTMLDivElement>, frame: CanvasFrame, height: number) {
+    const point = frameLocalPoint(event, frame, height)
+    const activeDrag = regionDragRef.current
+    if (activeDrag && activeDrag.frame === frame.name && activeDrag.pointerId === event.pointerId) {
+      event.stopPropagation()
+      const next: RegionDragState = { ...activeDrag, current: point }
+      regionDragRef.current = next
+      setRegionDrag(next)
+      return
+    }
+    if (pending) return
+    const tree = treeForFrame(frame, height)
+    const steps =
+      altScrollRef.current && altScrollRef.current.frame === frame.name ? altScrollRef.current.steps : 0
+    const hit = resolveGesture(tree, { type: 'click', point, altScrollSteps: steps })
+    setHoverHighlight({ frame: frame.name, rect: hit.rect, label: hit.selector })
+  }
+
+  function handleOverlayPointerDown(event: ReactPointerEvent<HTMLDivElement>, frame: CanvasFrame, height: number) {
+    if (event.button !== 0 || pending) return
+    event.stopPropagation()
+    event.currentTarget.setPointerCapture(event.pointerId)
+    const start = frameLocalPoint(event, frame, height)
+    const drag: RegionDragState = { frame: frame.name, pointerId: event.pointerId, start, current: start, width: frame.width, height }
+    regionDragRef.current = drag
+    setRegionDrag(drag)
+  }
+
+  function handleOverlayPointerUp(event: ReactPointerEvent<HTMLDivElement>, frame: CanvasFrame, height: number) {
+    const activeDrag = regionDragRef.current
+    if (!activeDrag || activeDrag.frame !== frame.name || activeDrag.pointerId !== event.pointerId) return
+    event.stopPropagation()
+    regionDragRef.current = null
+    setRegionDrag(null)
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId)
+    }
+    const end = frameLocalPoint(event, frame, height)
+    const dx = Math.abs(end.x - activeDrag.start.x)
+    const dy = Math.abs(end.y - activeDrag.start.y)
+    const tree = treeForFrame(frame, height)
+    let target: ResolvedTarget
+    if (dx >= DRAG_THRESHOLD || dy >= DRAG_THRESHOLD) {
+      target = resolveGesture(tree, { type: 'drag', start: activeDrag.start, end })
+    } else if (event.shiftKey) {
+      target = resolveGesture(tree, { type: 'point', point: end })
+    } else {
+      const steps =
+        altScrollRef.current && altScrollRef.current.frame === frame.name ? altScrollRef.current.steps : 0
+      target = resolveGesture(tree, { type: 'click', point: end, altScrollSteps: steps })
+      altScrollRef.current = null
+    }
+    void openCommentPopover(frame, target, height)
+  }
+
+  function handleOverlayWheel(event: ReactWheelEvent<HTMLDivElement>, frame: CanvasFrame, height: number) {
+    if (!event.altKey) return
+    event.preventDefault()
+    event.stopPropagation()
+    const point = frameLocalPoint(event, frame, height)
+    const prevSteps =
+      altScrollRef.current && altScrollRef.current.frame === frame.name ? altScrollRef.current.steps : 0
+    const nextSteps = Math.max(0, prevSteps + (event.deltaY < 0 ? 1 : -1))
+    altScrollRef.current = { frame: frame.name, point, steps: nextSteps }
+    const hit = resolveGesture(treeForFrame(frame, height), { type: 'click', point, altScrollSteps: nextSteps })
+    setHoverHighlight({ frame: frame.name, rect: hit.rect, label: hit.selector })
+  }
 
   function handlePointerDown(event: ReactPointerEvent<HTMLDivElement>) {
     if (event.button !== 0) return
-    if ((event.target as HTMLElement).closest('.canvas-frame, .canvas-controls, .canvas-banner')) return
+    if ((event.target as HTMLElement).closest('.canvas-frame, .canvas-controls, .canvas-mode-switch, .canvas-banner, .canvas-annotation-popover')) return
     event.currentTarget.setPointerCapture(event.pointerId)
     dragRef.current = { startX: event.clientX, startY: event.clientY, panX: view.pan.x, panY: view.pan.y }
     setPanning(true)
@@ -339,24 +612,139 @@ export function Canvas({ folder }: CanvasProps) {
                   onPointerCancel={handleFramePointerCancel}
                 >
                   <span className="canvas-frame-title">{frame.name}</span>
-                  <span className="canvas-frame-meta">{frame.width}px</span>
+                  <div className="canvas-banner-actions">
+                    {canvasMode === 'select' && (
+                      <button
+                        type="button"
+                        className="canvas-frame-annotate-btn"
+                        aria-label={`Annotate frame ${frame.name}`}
+                        onPointerDown={(event) => event.stopPropagation()}
+                        onClick={() => {
+                          const target = resolveGesture(treeForFrame(frame, height), { type: 'frame', frame: frame.file })
+                          void openCommentPopover(frame, target, height)
+                        }}
+                      >
+                        Frame
+                      </button>
+                    )}
+                    <span className="canvas-frame-meta">{frame.width}px</span>
+                  </div>
                 </div>
-                <iframe
-                  ref={(el) => {
-                    if (el) iframeRefs.current.set(frame.name, el)
-                    else iframeRefs.current.delete(frame.name)
-                  }}
-                  className="canvas-frame-iframe"
-                  title={frame.name}
-                  sandbox="allow-scripts"
-                  src={frameUrl(frame.name, frame.version)}
-                  style={{ width: frame.width, height }}
-                />
+                <div className="canvas-frame-viewport" style={{ width: frame.width, height }}>
+                  <iframe
+                    ref={(el) => {
+                      if (el) iframeRefs.current.set(frame.name, el)
+                      else iframeRefs.current.delete(frame.name)
+                    }}
+                    className="canvas-frame-iframe"
+                    title={frame.name}
+                    sandbox="allow-scripts"
+                    src={frameUrl(frame.name, frame.version)}
+                    style={{ width: frame.width, height }}
+                    onLoad={() => {
+                      if (canvasMode === 'select') requestFreezeForFrame(frame.name)
+                    }}
+                  />
+                  {canvasMode === 'select' && (
+                    <div
+                      ref={(el) => {
+                        if (el) overlayRefs.current.set(frame.name, el)
+                        else overlayRefs.current.delete(frame.name)
+                      }}
+                      className="canvas-frame-overlay"
+                      data-frame-overlay={frame.name}
+                      data-frozen={frozenTrees[frame.name] ? 'true' : 'false'}
+                      onPointerDown={(event) => handleOverlayPointerDown(event, frame, height)}
+                      onPointerMove={(event) => handleOverlayPointerMove(event, frame, height)}
+                      onPointerUp={(event) => handleOverlayPointerUp(event, frame, height)}
+                      onPointerLeave={() => {
+                        if (!regionDragRef.current) setHoverHighlight((prev) => (prev?.frame === frame.name ? null : prev))
+                      }}
+                      onWheel={(event) => handleOverlayWheel(event, frame, height)}
+                    >
+                      {hoverHighlight?.frame === frame.name && !regionDrag && (
+                        <div
+                          className="canvas-select-highlight"
+                          style={{
+                            left: hoverHighlight.rect.x,
+                            top: hoverHighlight.rect.y,
+                            width: hoverHighlight.rect.width,
+                            height: hoverHighlight.rect.height,
+                          }}
+                        />
+                      )}
+                      {regionDrag?.frame === frame.name && (
+                        <div
+                          className="canvas-select-region"
+                          style={{
+                            left: Math.min(regionDrag.start.x, regionDrag.current.x),
+                            top: Math.min(regionDrag.start.y, regionDrag.current.y),
+                            width: Math.abs(regionDrag.current.x - regionDrag.start.x),
+                            height: Math.abs(regionDrag.current.y - regionDrag.start.y),
+                          }}
+                        />
+                      )}
+                    </div>
+                  )}
+                </div>
               </div>
             )
           })}
         </div>
       )}
+
+      {pending && (
+        <form className="canvas-annotation-popover" role="dialog" aria-label="Add annotation" onSubmit={(event) => void submitAnnotation(event)}>
+          <div className="canvas-annotation-meta">
+            <span className="canvas-annotation-kind">{pending.target.kind}</span>
+            <span className="canvas-annotation-target" title={pending.target.selector}>{pending.target.selector}</span>
+          </div>
+          <input
+            className="canvas-annotation-input"
+            type="text"
+            aria-label="Annotation comment"
+            placeholder="Describe what to change…"
+            value={comment}
+            autoFocus
+            onChange={(event) => setComment(event.target.value)}
+          />
+          {patchError && <p className="canvas-annotation-error" role="alert">{patchError}</p>}
+          <div className="canvas-annotation-actions">
+            <button
+              type="button"
+              className="canvas-banner-btn"
+              onClick={() => {
+                setPending(null)
+                setPatchError(null)
+              }}
+            >
+              Cancel
+            </button>
+            <button type="submit" className="canvas-banner-btn primary" disabled={!comment.trim() || submitting}>
+              Add annotation
+            </button>
+          </div>
+        </form>
+      )}
+
+      <div className="canvas-mode-switch" role="group" aria-label="Canvas mode">
+        <button
+          type="button"
+          className={`canvas-mode-btn${canvasMode === 'interact' ? ' active' : ''}`}
+          aria-pressed={canvasMode === 'interact'}
+          onClick={() => setCanvasMode('interact')}
+        >
+          Interact
+        </button>
+        <button
+          type="button"
+          className={`canvas-mode-btn${canvasMode === 'select' ? ' active' : ''}`}
+          aria-pressed={canvasMode === 'select'}
+          onClick={() => setCanvasMode('select')}
+        >
+          Select
+        </button>
+      </div>
 
       <div className="canvas-controls" role="toolbar" aria-label="Canvas zoom controls">
         <button

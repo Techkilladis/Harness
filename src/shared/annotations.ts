@@ -1,6 +1,6 @@
 // Annotations: frozen DOM tree hit-testing, target resolution, delivery, and pin lifecycle (P2.1–P2.5).
 
-export type AnnotationKind = 'element' | 'region' | 'point'
+export type AnnotationKind = 'element' | 'region' | 'point' | 'frame'
 export type AnnotationStatus = 'unsent' | 'sent'
 
 export const DEFAULT_FALLBACK_REGION_SIZE = 48
@@ -29,6 +29,7 @@ export interface TreeNode {
   parentId?: number | null
   tag: string
   selector: string
+  dataId?: string
   outerHtml: string
   rect: Rect
   depth: number
@@ -76,16 +77,24 @@ export type OverlayAnnotationPayload =
       outerHtml: string
       computedStyles?: Record<string, string>
       reactPath?: string[]
-      /** Resolved source location as `file:line`. */
+      /** Resolved source location as `file:line`, or Canvas Frame path (`design/*.html`). */
       source?: string
+      frame?: string
+      dataId?: string
     })
   | (AnnotationBase & {
       kind: 'region'
       elements?: string[]
+      frame?: string
     })
   | (AnnotationBase & {
       kind: 'point'
       hintSelector?: string
+      frame?: string
+    })
+  | (AnnotationBase & {
+      kind: 'frame'
+      frame: string
     })
 
 export type LiveAnnotateSubmission = OverlayAnnotationPayload & {
@@ -112,6 +121,7 @@ export type AnnotationGesture =
   | { type: 'click'; point: Point; altScrollSteps?: number }
   | { type: 'drag'; start: Point; end: Point }
   | { type: 'point'; point: Point }
+  | { type: 'frame'; frame: string }
 
 export interface ResolvedTarget {
   kind: AnnotationKind
@@ -199,10 +209,25 @@ export function formatPointLabel(point: Point): string {
   return `point (${Math.round(point.x)},${Math.round(point.y)})`
 }
 
-/** Resolves a click, drag, or point gesture against a frozen tree snapshot. */
+export function clampRectToViewport(rect: Rect, viewport: ViewportSize): Rect {
+  const x = Math.round(Math.min(Math.max(0, rect.x), Math.max(0, viewport.width)))
+  const y = Math.round(Math.min(Math.max(0, rect.y), Math.max(0, viewport.height)))
+  const right = Math.round(Math.min(Math.max(0, rect.x + rect.width), Math.max(0, viewport.width)))
+  const bottom = Math.round(Math.min(Math.max(0, rect.y + rect.height), Math.max(0, viewport.height)))
+  return { x, y, width: Math.max(0, right - x), height: Math.max(0, bottom - y) }
+}
+
+/** Resolves a click, drag, point, or whole-Frame gesture against a frozen tree snapshot. */
 export function resolveGesture(tree: FrozenTree, gesture: AnnotationGesture): ResolvedTarget {
+  if (gesture.type === 'frame') {
+    return {
+      kind: 'frame',
+      selector: gesture.frame,
+      rect: { x: 0, y: 0, width: tree.viewport.width, height: tree.viewport.height },
+    }
+  }
   if (gesture.type === 'drag') {
-    const rect = normalizeRect(gesture.start, gesture.end)
+    const rect = clampRectToViewport(normalizeRect(gesture.start, gesture.end), tree.viewport)
     const elements = resolveRegionElements(tree, rect).map((node) => node.selector)
     return { kind: 'region', selector: formatRegionLabel(rect), rect, elements }
   }
@@ -239,7 +264,8 @@ export function formatAnnotationsPrompt(prompt: string, annotations: readonly An
   const lines = [`## Annotations (${annotations.length})`]
   for (const annotation of annotations) {
     lines.push('')
-    const sourcePart = annotation.kind === 'element' && annotation.source ? ` — ${annotation.source}` : ''
+    const sourceValue = annotation.kind === 'element' ? (annotation.source ?? annotation.frame) : undefined
+    const sourcePart = sourceValue ? ` — ${sourceValue}` : ''
     lines.push(`#${annotation.id} [${annotation.kind}] \`${annotation.selector}\`${sourcePart} — "${annotation.comment}"`)
     if (annotation.kind === 'element') {
       if (annotation.reactPath && annotation.reactPath.length > 0) {
@@ -275,7 +301,7 @@ export interface ParsedAnnotation {
 }
 
 const ANNOTATION_HEADER_RE = /^## Annotations \((\d+)\)$/
-const ANNOTATION_ITEM_RE = /^#(\d+) \[([^\]]+)\] `([^`]+)`(?: — ([^"\s]+:\d+))? — "([\s\S]*)"$/
+const ANNOTATION_ITEM_RE = /^#(\d+) \[([^\]]+)\] `([^`]+)`(?: — ([^"\s]+))? — "([\s\S]*)"$/
 
 /** Parses a formatted `## Annotations (n)` block back into pill summaries + the user's prompt text. */
 export function parseAnnotationsPrompt(text: string): { annotations: ParsedAnnotation[]; prompt: string } {

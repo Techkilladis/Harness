@@ -24,6 +24,8 @@ export const SNAPSHOT_TREE_SCRIPT = `(() => {
   }
 
   function selectorFor(el) {
+    const dataId = el.getAttribute('data-id')
+    if (dataId) return '[data-id=' + JSON.stringify(dataId) + ']'
     if (el.id) return el.tagName.toLowerCase() + '#' + CSS.escape(el.id)
     const parts = []
     let current = el
@@ -42,14 +44,18 @@ export const SNAPSHOT_TREE_SCRIPT = `(() => {
   let order = 0
   let nextId = 1
 
-  function walk(el, depth) {
+  function walk(el, depth, parentId) {
     if (!el || el.nodeType !== 1 || SKIP.has(el.tagName)) return
     const style = getComputedStyle(el)
     if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') return
     const rect = el.getBoundingClientRect()
+    let currentParentId = parentId
     if (rect.width > 0 && rect.height > 0) {
-      nodes.push({
-        id: nextId++,
+      const id = nextId++
+      const dataId = el.getAttribute('data-id')
+      const node = {
+        id,
+        parentId,
         tag: el.tagName.toLowerCase(),
         selector: selectorFor(el),
         outerHtml: trimHtml(el.outerHTML),
@@ -61,12 +67,15 @@ export const SNAPSHOT_TREE_SCRIPT = `(() => {
         },
         depth,
         order: order++,
-      })
+      }
+      if (dataId) node.dataId = dataId
+      nodes.push(node)
+      currentParentId = id
     }
-    for (const child of el.children) walk(child, depth + 1)
+    for (const child of el.children) walk(child, depth + 1, currentParentId)
   }
 
-  if (document.body) walk(document.body, 0)
+  if (document.body) walk(document.body, 0, null)
   return {
     url: location.href,
     viewport: { width: window.innerWidth, height: window.innerHeight },

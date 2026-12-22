@@ -60,6 +60,13 @@ describe('injectFrameBridge', () => {
     expect(out).toContain('"price-$&-check.html"')
     expect(out.endsWith('</BODY>')).toBe(true)
   })
+
+  it('injects the freeze/tree postMessage bridge when a snapshot script is provided', () => {
+    const out = injectFrameBridge('<body><h1>Hi</h1></body>', 'home.html', '(() => ({ url: "", viewport: { width: 1, height: 1 }, nodes: [] }))()')
+    expect(out).toContain('harness:freeze-request')
+    expect(out).toContain('harness:frame-tree')
+    expect(out).toContain('e.source!==parent')
+  })
 })
 
 describe('autoPlaceFrames', () => {
