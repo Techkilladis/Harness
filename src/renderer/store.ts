@@ -28,6 +28,13 @@ import {
 import { cancelQueued, editQueued, enqueue, takeNext } from '../shared/prompt-queue'
 import { findLocalUrls, markAllSeen, recordDetectedUrl, selectStageUrl, shouldAutoSwitch, type StageUrls } from '../shared/stage-urls'
 import {
+  emptySavedRunCommands,
+  toggleAutoStartId,
+  type RunCommand,
+  type RunCommandState,
+  type SavedRunCommands,
+} from '../shared/run-commands'
+import {
   markAnnotationsSent,
   nextAnnotationIdFor,
   resolveAllAnnotations as filterResolveAllAnnotations,
@@ -74,6 +81,9 @@ interface HarnessState {
   detachedPinIds: Record<number, boolean>
   /** Explicit Stage-toolbar target override; null follows the last-focused Agent Panel. */
   annotationTargetPanelId: string | null
+  runCommands: SavedRunCommands
+  runCommandSuggestions: RunCommand[]
+  runCommandStates: Record<string, RunCommandState>
   loadRecentProjects(): Promise<void>
   openProject(folder: string, agent: AgentId): void
   addPanel(agent: AgentId, areaId?: string): void
@@ -132,6 +142,12 @@ interface HarnessState {
   moveAnnotation(id: number, targetPanelId: string): void
   moveAllAnnotations(fromPanelId: string, targetPanelId: string): void
   sendAnnotationsToNewSession(fromPanelId: string, agent: AgentId): void
+  confirmRunCommands(selectedIds: readonly string[]): void
+  dismissRunCommandSuggestions(): void
+  startRunCommand(id: string): Promise<void>
+  stopRunCommand(id: string): Promise<void>
+  attachRunCommand(id: string, url: string): Promise<void>
+  selectTargetApp(id: string): Promise<void>
 }
 
 const DEFAULT_AGENT_SETTINGS: Record<AgentId, AgentSettings> = {
@@ -152,6 +168,8 @@ let restoredProject: string | null = null
 let restoredLayoutProject: string | null = null
 /** The project whose saved Annotations have been read back; nothing is saved before then. */
 let restoredAnnotationsProject: string | null = null
+/** The project whose saved Run Commands have been read back; nothing is saved before then. */
+let restoredRunCommandsProject: string | null = null
 
 function updatePanel(panelId: string, update: (panel: PanelState) => PanelState): void {
   useHarness.setState(({ panels }) => ({ panels: panels.map((panel) => (panel.id === panelId ? update(panel) : panel)) }))
@@ -210,6 +228,9 @@ export const useHarness = create<HarnessState>((set, get) => ({
   annotations: [],
   detachedPinIds: {},
   annotationTargetPanelId: null,
+  runCommands: emptySavedRunCommands(),
+  runCommandSuggestions: [],
+  runCommandStates: {},
 
   async loadRecentProjects() {
     const recentProjects = await window.harness.project.loadRecent()
@@ -217,10 +238,15 @@ export const useHarness = create<HarnessState>((set, get) => ({
   },
 
   openProject(folder, agent) {
+    const previousProject = get().project
+    if (previousProject && previousProject !== folder) {
+      void window.harness.runCommands.stopAll(previousProject)
+    }
     for (const panel of get().panels) sendToHost({ type: 'close-panel', panelId: panel.id })
     restoredProject = null
     restoredLayoutProject = null
     restoredAnnotationsProject = null
+    restoredRunCommandsProject = null
     nextAnnotationId = 1
     set({
       project: folder,
@@ -238,6 +264,9 @@ export const useHarness = create<HarnessState>((set, get) => ({
       annotations: [],
       detachedPinIds: {},
       annotationTargetPanelId: null,
+      runCommands: emptySavedRunCommands(),
+      runCommandSuggestions: [],
+      runCommandStates: {},
     })
     void window.harness.project.addRecent(folder).then((recentProjects) => set({ recentProjects }))
     window.harness.stage.watch(folder)
@@ -296,6 +325,27 @@ export const useHarness = create<HarnessState>((set, get) => ({
       nextAnnotationId = nextAnnotationIdFor(merged)
       restoredAnnotationsProject = folder
       set({ annotations: merged })
+    })
+    void window.harness.project.loadRunCommands(folder).then(async (saved) => {
+      if (get().project !== folder) return
+      restoredRunCommandsProject = folder
+      set({ runCommands: saved })
+      if (!saved.confirmed) {
+        const suggestions = await window.harness.runCommands.suggest(folder)
+        if (get().project === folder) set({ runCommandSuggestions: suggestions })
+        return
+      }
+      const existingStates = await window.harness.runCommands.listStates(folder)
+      if (get().project !== folder) return
+      const stateMap: Record<string, RunCommandState> = {}
+      for (const st of existingStates) stateMap[st.id] = st
+      set({ runCommandStates: stateMap })
+      // Auto-start commands that were running when the project last closed.
+      for (const id of saved.autoStartIds) {
+        const cmd = saved.commands.find((c) => c.id === id)
+        if (!cmd || stateMap[id]?.status === 'running' || stateMap[id]?.status === 'attached') continue
+        void window.harness.runCommands.start(folder, cmd)
+      }
     })
   },
 
@@ -703,6 +753,70 @@ export const useHarness = create<HarnessState>((set, get) => ({
     sendToHost({ type: 'list-models', panelId: panel.id })
     sendToHost({ type: 'list-commands', panelId: panel.id })
   },
+
+  confirmRunCommands(selectedIds) {
+    const selected = get().runCommandSuggestions.filter((cmd) => selectedIds.includes(cmd.id))
+    const activeTargetId = selected.find((cmd) => cmd.kind !== 'service')?.id ?? null
+    set({
+      runCommands: { confirmed: true, commands: selected, autoStartIds: [], activeTargetId },
+      runCommandSuggestions: [],
+    })
+  },
+
+  dismissRunCommandSuggestions() {
+    set({
+      runCommands: { confirmed: true, commands: [], autoStartIds: [], activeTargetId: null },
+      runCommandSuggestions: [],
+    })
+  },
+
+  async startRunCommand(id) {
+    const { project, runCommands } = get()
+    if (!project) return
+    const command = runCommands.commands.find((c) => c.id === id)
+    if (!command) return
+    set(({ runCommands: current }) => ({
+      runCommands: {
+        ...current,
+        autoStartIds: toggleAutoStartId(current.autoStartIds, id, true),
+        activeTargetId: current.activeTargetId ?? (command.kind !== 'service' ? id : current.activeTargetId),
+      },
+    }))
+    await window.harness.runCommands.start(project, command)
+  },
+
+  async stopRunCommand(id) {
+    const { project } = get()
+    if (!project) return
+    set(({ runCommands: current }) => ({
+      runCommands: { ...current, autoStartIds: toggleAutoStartId(current.autoStartIds, id, false) },
+    }))
+    await window.harness.runCommands.stop(project, id)
+  },
+
+  async attachRunCommand(id, url) {
+    const { project } = get()
+    if (!project || !url.trim()) return
+    const loaded = await window.harness.stage.load(url)
+    set(({ runCommands: current, stageUrls }) => ({
+      runCommands: {
+        ...current,
+        autoStartIds: toggleAutoStartId(current.autoStartIds, id, false),
+        activeTargetId: id,
+      },
+      stageUrls: selectStageUrl(stageUrls, loaded),
+    }))
+    await window.harness.runCommands.attach(project, id, loaded)
+  },
+
+  async selectTargetApp(id) {
+    const { runCommandStates } = get()
+    set(({ runCommands: current }) => ({
+      runCommands: { ...current, activeTargetId: id },
+    }))
+    const url = runCommandStates[id]?.url
+    if (url) await get().loadStageUrl(url)
+  },
 }))
 
 /** A panel's display name: its Session's custom or auto name, or "New session". */
@@ -853,4 +967,35 @@ useHarness.subscribe((state, previous) => {
   if (state.project && state.project === restoredAnnotationsProject && state.annotations !== previous.annotations) {
     void window.harness.project.saveAnnotations(state.project, state.annotations)
   }
+  if (state.project && state.project === restoredRunCommandsProject && state.runCommands !== previous.runCommands) {
+    void window.harness.project.saveRunCommands(state.project, state.runCommands)
+  }
+})
+
+window.harness.runCommands.onEvent((event) => {
+  const state = useHarness.getState()
+  if (event.folder !== state.project) return
+  if (event.type === 'state') {
+    const stopped = event.state.status === 'stopped' || event.state.status === 'failed'
+    useHarness.setState(({ runCommandStates, runCommands }) => ({
+      runCommandStates: { ...runCommandStates, [event.state.id]: event.state },
+      ...(stopped && runCommands.autoStartIds.includes(event.state.id)
+        ? {
+            runCommands: {
+              ...runCommands,
+              autoStartIds: toggleAutoStartId(runCommands.autoStartIds, event.state.id, false),
+            },
+          }
+        : {}),
+    }))
+    return
+  }
+  const cmd = state.runCommands.commands.find((c) => c.id === event.commandId)
+  if (cmd?.kind === 'service') return
+  const previous = state.stageUrls
+  const isActive = state.runCommands.activeTargetId === event.commandId
+  const shouldLoad = previous.current === null || isActive
+  const nextUrls = shouldLoad ? selectStageUrl(previous, event.url, isActive) : previous
+  useHarness.setState({ stageUrls: nextUrls })
+  if (shouldLoad) void window.harness.stage.load(event.url)
 })

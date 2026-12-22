@@ -5,6 +5,7 @@ import { join, win32 } from 'node:path'
 import type { AgentId, AgentSettings } from '../shared/agent'
 import type { Annotation } from '../shared/annotations'
 import { normalizeDockLayout, type DockLayout } from '../shared/dock-layout'
+import { normalizeSavedRunCommands, type SavedRunCommands } from '../shared/run-commands'
 import type { StageUrlEntry } from '../shared/stage-urls'
 
 const MAX_RECENT_PROJECTS = 10
@@ -32,6 +33,8 @@ export interface ProjectStore {
   saveDockLayout(folder: string, layout: DockLayout): Promise<void>
   loadAnnotations(folder: string): Promise<Annotation[]>
   saveAnnotations(folder: string, annotations: Annotation[]): Promise<void>
+  loadRunCommands(folder: string): Promise<SavedRunCommands>
+  saveRunCommands(folder: string, runCommands: SavedRunCommands): Promise<void>
 }
 
 /** `root` is Harness's app data folder (`%APPDATA%\Harness`). */
@@ -101,6 +104,13 @@ export function createProjectStore(root: string): ProjectStore {
     },
     async saveAnnotations(folder, annotations) {
       await writeJsonAt(dirFor(folder), 'annotations.json', { folder, annotations })
+    },
+    async loadRunCommands(folder) {
+      const data = await readJsonAt<{ runCommands?: SavedRunCommands }>(dirFor(folder), 'run-commands.json')
+      return normalizeSavedRunCommands(data?.runCommands)
+    },
+    async saveRunCommands(folder, runCommands) {
+      await writeJsonAt(dirFor(folder), 'run-commands.json', { folder, runCommands })
     },
   }
 }

@@ -15,6 +15,7 @@ import type { AgentStatus, SetupAction } from './agent-setup'
 import type { Annotation, AnnotationRecord, LiveAnnotateEvent, OverlayPin, StageFreezeResult } from './annotations'
 import type { DockLayout } from './dock-layout'
 import type { LoggedEvent, TurnDiffEvent } from './event-log'
+import type { RunCommand, RunCommandEvent, RunCommandState, SavedRunCommands } from './run-commands'
 import type { StageUrlEntry } from './stage-urls'
 
 export type RendererToHost =
@@ -98,6 +99,15 @@ export const IPC = {
   saveDockLayout: 'project:save-dock-layout',
   loadAnnotations: 'project:load-annotations',
   saveAnnotations: 'project:save-annotations',
+  loadRunCommands: 'project:load-run-commands',
+  saveRunCommands: 'project:save-run-commands',
+  runCommandsSuggest: 'run-commands:suggest',
+  runCommandsStart: 'run-commands:start',
+  runCommandsStop: 'run-commands:stop',
+  runCommandsAttach: 'run-commands:attach',
+  runCommandsStopAll: 'run-commands:stop-all',
+  runCommandsListStates: 'run-commands:list-states',
+  runCommandsEvent: 'run-commands:event',
   listProjectFiles: 'project:list-files',
   updateReady: 'update:ready',
   updateRestart: 'update:restart',
@@ -160,8 +170,20 @@ export interface HarnessApi {
     /** Unsent and unresolved Annotations and their pins for this project folder. */
     loadAnnotations(folder: string): Promise<Annotation[]>
     saveAnnotations(folder: string, annotations: Annotation[]): Promise<void>
+    /** Confirmed Run Commands, auto-start ids and active Target App for this project folder. */
+    loadRunCommands(folder: string): Promise<SavedRunCommands>
+    saveRunCommands(folder: string, runCommands: SavedRunCommands): Promise<void>
     /** Project-relative file paths respecting `.gitignore`. */
     listFiles(folder: string): Promise<string[]>
+  }
+  runCommands: {
+    suggest(folder: string): Promise<RunCommand[]>
+    start(folder: string, command: RunCommand): Promise<RunCommandState>
+    stop(folder: string, commandId: string): Promise<void>
+    attach(folder: string, commandId: string, url: string): Promise<RunCommandState>
+    stopAll(folder: string): Promise<void>
+    listStates(folder: string): Promise<RunCommandState[]>
+    onEvent(listener: (event: RunCommandEvent) => void): () => void
   }
   update: {
     /** Calls `listener` with the new version when an update is downloaded and ready to install. */

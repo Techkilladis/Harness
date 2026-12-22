@@ -2,6 +2,7 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type { LiveAnnotateEvent } from '../shared/annotations'
 import { AGENT_PORT_MESSAGE, IPC, type HarnessApi } from '../shared/protocol'
+import type { RunCommandEvent } from '../shared/run-commands'
 
 const api: HarnessApi = {
   pickProjectFolder: () => ipcRenderer.invoke(IPC.pickProject),
@@ -38,7 +39,24 @@ const api: HarnessApi = {
     saveDockLayout: (folder, layout) => ipcRenderer.invoke(IPC.saveDockLayout, folder, layout),
     loadAnnotations: (folder) => ipcRenderer.invoke(IPC.loadAnnotations, folder),
     saveAnnotations: (folder, annotations) => ipcRenderer.invoke(IPC.saveAnnotations, folder, annotations),
+    loadRunCommands: (folder) => ipcRenderer.invoke(IPC.loadRunCommands, folder),
+    saveRunCommands: (folder, runCommands) => ipcRenderer.invoke(IPC.saveRunCommands, folder, runCommands),
     listFiles: (folder) => ipcRenderer.invoke(IPC.listProjectFiles, folder),
+  },
+  runCommands: {
+    suggest: (folder) => ipcRenderer.invoke(IPC.runCommandsSuggest, folder),
+    start: (folder, command) => ipcRenderer.invoke(IPC.runCommandsStart, folder, command),
+    stop: (folder, commandId) => ipcRenderer.invoke(IPC.runCommandsStop, folder, commandId),
+    attach: (folder, commandId, url) => ipcRenderer.invoke(IPC.runCommandsAttach, folder, commandId, url),
+    stopAll: (folder) => ipcRenderer.invoke(IPC.runCommandsStopAll, folder),
+    listStates: (folder) => ipcRenderer.invoke(IPC.runCommandsListStates, folder),
+    onEvent: (listener) => {
+      const handler = (_event: Electron.IpcRendererEvent, payload: RunCommandEvent) => listener(payload)
+      ipcRenderer.on(IPC.runCommandsEvent, handler)
+      return () => {
+        ipcRenderer.removeListener(IPC.runCommandsEvent, handler)
+      }
+    },
   },
   update: {
     onReady: (listener) => {

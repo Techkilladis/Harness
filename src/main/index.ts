@@ -7,6 +7,7 @@ import type { AgentId, AgentSettings } from '../shared/agent'
 import type { Annotation, FrozenTree, OverlayAnnotationPayload, OverlayPin, RawReactSource } from '../shared/annotations'
 import type { DockLayout } from '../shared/dock-layout'
 import { AGENT_PORT_MESSAGE, IPC, type StageBounds } from '../shared/protocol'
+import type { RunCommand, SavedRunCommands } from '../shared/run-commands'
 import type { StageUrlEntry } from '../shared/stage-urls'
 import {
   buildAnnotateOverlayScript,
@@ -15,6 +16,7 @@ import {
   REMOVE_ANNOTATE_OVERLAY_SCRIPT,
 } from './annotate-overlay'
 import { createProjectStore } from './project-store'
+import { createRunCommandManager } from './run-commands'
 import { listProjectFiles } from './project-files'
 import { isServing } from './server-probe'
 import { SNAPSHOT_TREE_SCRIPT } from './snapshot-tree'
@@ -265,10 +267,32 @@ void app.whenReady().then(() => {
   ipcMain.handle(IPC.saveAnnotations, (_event, folder: string, annotations: Annotation[]) =>
     projects.saveAnnotations(folder, annotations),
   )
+  ipcMain.handle(IPC.loadRunCommands, (_event, folder: string) => projects.loadRunCommands(folder))
+  ipcMain.handle(IPC.saveRunCommands, (_event, folder: string, runCommands: SavedRunCommands) =>
+    projects.saveRunCommands(folder, runCommands),
+  )
   ipcMain.handle(IPC.listProjectFiles, (_event, folder: string) => listProjectFiles(folder))
 
   const agentHost = startAgentHost(userData)
   const window = createWindow(agentHost)
+  const runCommands = createRunCommandManager({
+    onEvent: (event) => {
+      if (!window.isDestroyed()) window.webContents.send(IPC.runCommandsEvent, event)
+    },
+  })
+  ipcMain.handle(IPC.runCommandsSuggest, (_event, folder: string) => runCommands.suggest(folder))
+  ipcMain.handle(IPC.runCommandsStart, (_event, folder: string, command: RunCommand) =>
+    runCommands.start(folder, command),
+  )
+  ipcMain.handle(IPC.runCommandsStop, (_event, folder: string, commandId: string) =>
+    runCommands.stop(folder, commandId),
+  )
+  ipcMain.handle(IPC.runCommandsAttach, (_event, folder: string, commandId: string, url: string) =>
+    runCommands.attach(folder, commandId, url),
+  )
+  ipcMain.handle(IPC.runCommandsStopAll, (_event, folder: string) => runCommands.stopAll(folder))
+  ipcMain.handle(IPC.runCommandsListStates, (_event, folder: string) => runCommands.getStates(folder))
+
   let pendingUpdate: string | null = null
   const updater = setupUpdater({
     isPackaged: app.isPackaged,
@@ -284,8 +308,17 @@ void app.whenReady().then(() => {
     if (pendingUpdate) window.webContents.send(IPC.updateReady, pendingUpdate)
   })
   ipcMain.on(IPC.updateRestart, () => updater.restart())
+  let quitting = false
+  app.on('before-quit', (event) => {
+    if (quitting) return
+    quitting = true
+    event.preventDefault()
+    void runCommands.stopAll().finally(() => {
+      agentHost.kill()
+      app.quit()
+    })
+  })
   app.on('window-all-closed', () => {
-    agentHost.kill()
     app.quit()
   })
 })

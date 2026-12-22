@@ -1,6 +1,7 @@
-import { ChevronDown, Globe, MessageSquarePlus, PanelLeft, PanelRight, RotateCw } from 'lucide-react'
+import { ChevronDown, Globe, Link2, MessageSquarePlus, PanelLeft, PanelRight, Play, RotateCw, Square } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { resolveAnnotationTarget, type OverlayPin } from '../../shared/annotations'
+import type { RunCommand } from '../../shared/run-commands'
 import type { StageUrlEntry } from '../../shared/stage-urls'
 import { AGENT_NAMES } from '../agents'
 import { panelOptionLabel, useHarness } from '../store'
@@ -27,11 +28,16 @@ export function Stage() {
   const addAnnotation = useHarness((s) => s.addAnnotation)
   const setDetachedPins = useHarness((s) => s.setDetachedPins)
   const setAnnotationTarget = useHarness((s) => s.setAnnotationTarget)
+  const runCommands = useHarness((s) => s.runCommands)
+  const runCommandSuggestions = useHarness((s) => s.runCommandSuggestions)
+  const runCommandStates = useHarness((s) => s.runCommandStates)
   const [url, setUrl] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [menuOpen, setMenuOpen] = useState(false)
+  const [runMenuOpen, setRunMenuOpen] = useState(false)
   const menuOpenRef = useRef(false)
-  /** A still of the Target App, shown while the dropdown hides the native view. */
+  const runMenuOpenRef = useRef(false)
+  /** A still of the Target App, shown while a dropdown hides the native view. */
   const [still, setStill] = useState<string | null>(null)
   const [annotating, setAnnotating] = useState(false)
 
@@ -80,6 +86,7 @@ export function Stage() {
   }
 
   async function openMenu() {
+    if (runMenuOpen) closeRunMenu()
     menuOpenRef.current = true
     setMenuOpen(true)
     const image = await window.harness.stage.pause()
@@ -98,15 +105,33 @@ export function Stage() {
     window.harness.stage.resume()
   }
 
+  async function openRunMenu() {
+    if (menuOpen) closeMenu()
+    runMenuOpenRef.current = true
+    setRunMenuOpen(true)
+    const image = await window.harness.stage.pause()
+    if (!runMenuOpenRef.current) {
+      window.harness.stage.resume()
+      return
+    }
+    setStill(image)
+  }
+
+  function closeRunMenu() {
+    runMenuOpenRef.current = false
+    setRunMenuOpen(false)
+    setStill(null)
+    window.harness.stage.resume()
+  }
+
   async function toggleAnnotate() {
     if (annotating) {
       setAnnotating(false)
       window.harness.stage.stopAnnotate()
       return
     }
-    if (menuOpen) {
-      closeMenu()
-    }
+    if (menuOpen) closeMenu()
+    if (runMenuOpen) closeRunMenu()
     const ok = await window.harness.stage.startAnnotate(pins)
     if (ok) setAnnotating(true)
   }
@@ -154,6 +179,9 @@ export function Stage() {
   }
 
   const hasNew = stageUrls.entries.some((entry) => entry.isNew)
+  const hasSuggestions = !runCommands.confirmed && runCommandSuggestions.length > 0
+  const activeTarget = runCommands.commands.find((c) => c.id === runCommands.activeTargetId)
+  const activeTargetStatus = activeTarget ? runCommandStates[activeTarget.id]?.status : undefined
   const resolvedTarget =
     resolveAnnotationTarget(
       annotationTargetPanelId,
@@ -198,6 +226,27 @@ export function Stage() {
         >
           <RotateCw aria-hidden="true" />
         </button>
+        <div className="run-commands-anchor">
+          <button
+            type="button"
+            className="run-switcher-button"
+            aria-label={hasSuggestions ? 'Run Commands (review suggestions)' : 'Target App switcher'}
+            aria-expanded={runMenuOpen}
+            onClick={() => (runMenuOpen ? closeRunMenu() : void openRunMenu())}
+          >
+            {activeTargetStatus && <span className={`run-status-dot ${activeTargetStatus}`} aria-hidden="true" />}
+            <span>{hasSuggestions ? 'Confirm Run Commands' : (activeTarget?.name ?? 'Target App')}</span>
+            {hasSuggestions && <span className="new-dot" aria-label="suggestions" />}
+            <ChevronDown aria-hidden="true" />
+          </button>
+          {runMenuOpen && (
+            <RunCommandsMenu
+              suggestions={hasSuggestions ? runCommandSuggestions : null}
+              currentUrl={url || stageUrls.current || ''}
+              onClose={closeRunMenu}
+            />
+          )}
+        </div>
         {error && <span className="stage-error">{error}</span>}
         <button
           type="button"
@@ -309,6 +358,165 @@ function DetectedUrls(props: {
           )
         })}
       </ul>
+    </div>
+  )
+}
+
+function RunCommandsMenu(props: {
+  suggestions: RunCommand[] | null
+  currentUrl: string
+  onClose(): void
+}) {
+  const runCommands = useHarness((s) => s.runCommands)
+  const runCommandStates = useHarness((s) => s.runCommandStates)
+  const confirmRunCommands = useHarness((s) => s.confirmRunCommands)
+  const dismissRunCommandSuggestions = useHarness((s) => s.dismissRunCommandSuggestions)
+  const startRunCommand = useHarness((s) => s.startRunCommand)
+  const stopRunCommand = useHarness((s) => s.stopRunCommand)
+  const attachRunCommand = useHarness((s) => s.attachRunCommand)
+  const selectTargetApp = useHarness((s) => s.selectTargetApp)
+  const menu = useRef<HTMLDivElement>(null)
+  const [selected, setSelected] = useState<string[]>(() => (props.suggestions ?? []).map((s) => s.id))
+  const [attachUrl, setAttachUrl] = useState(props.currentUrl)
+  const { onClose } = props
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => event.key === 'Escape' && onClose()
+    const onPointer = (event: PointerEvent) => {
+      const target = event.target as Element
+      if (!menu.current?.contains(target) && !target.closest('.run-switcher-button')) onClose()
+    }
+    window.addEventListener('keydown', onKey)
+    window.addEventListener('pointerdown', onPointer)
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      window.removeEventListener('pointerdown', onPointer)
+    }
+  }, [onClose])
+
+  if (props.suggestions) {
+    const toggle = (id: string) =>
+      setSelected((prev) => (prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]))
+    return (
+      <div ref={menu} className="url-menu run-menu" role="dialog" aria-label="Suggested Run Commands">
+        <p className="run-menu-title">Suggested from package.json</p>
+        <ul>
+          {props.suggestions.map((cmd) => (
+            <li key={cmd.id}>
+              <label className="run-suggestion-row">
+                <input type="checkbox" checked={selected.includes(cmd.id)} onChange={() => toggle(cmd.id)} />
+                <span className="run-row-main">
+                  <span className="run-row-name">{cmd.name}</span>
+                  <span className="run-row-cmd">{cmd.command}</span>
+                </span>
+                <span className="run-kind-tag">{cmd.kind === 'service' ? 'Service' : 'Web'}</span>
+              </label>
+            </li>
+          ))}
+        </ul>
+        <div className="run-menu-actions">
+          <button
+            type="button"
+            className="run-action-button"
+            onClick={() => {
+              dismissRunCommandSuggestions()
+              onClose()
+            }}
+          >
+            Dismiss
+          </button>
+          <button
+            type="button"
+            className="run-action-button primary"
+            disabled={selected.length === 0}
+            onClick={() => {
+              confirmRunCommands(selected)
+            }}
+          >
+            Confirm ({selected.length})
+          </button>
+        </div>
+      </div>
+    )
+  }
+
+  return (
+    <div ref={menu} className="url-menu run-menu" role="dialog" aria-label="Target App switcher">
+      <ul>
+        {runCommands.commands.map((cmd) => {
+          const state = runCommandStates[cmd.id]
+          const status = state?.status ?? 'stopped'
+          const isActive = runCommands.activeTargetId === cmd.id
+          const isLive = status === 'running' || status === 'attached'
+          return (
+            <li key={cmd.id} className={`run-entry${isActive ? ' current' : ''}`}>
+              <button
+                type="button"
+                className="run-entry-select"
+                onClick={() => {
+                  void selectTargetApp(cmd.id)
+                  onClose()
+                }}
+              >
+                <span className={`run-status-dot ${status}`} aria-label={status} />
+                <span className="run-row-main">
+                  <span className="run-row-name">{cmd.name}</span>
+                  <span className="run-row-cmd">
+                    {state?.url ?? cmd.command}
+                    {status === 'attached' ? ' · Attached' : status === 'failed' ? ' · Failed' : ''}
+                  </span>
+                </span>
+                <span className="run-kind-tag">{cmd.kind === 'service' ? 'Service' : 'Web'}</span>
+              </button>
+              <div className="run-entry-controls">
+                {isLive ? (
+                  <button
+                    type="button"
+                    className="run-action-button"
+                    aria-label={`Stop ${cmd.name}`}
+                    onClick={() => void stopRunCommand(cmd.id)}
+                  >
+                    <Square aria-hidden="true" />
+                    Stop
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="run-action-button"
+                    aria-label={`Run ${cmd.name}`}
+                    onClick={() => void startRunCommand(cmd.id)}
+                  >
+                    <Play aria-hidden="true" />
+                    Run
+                  </button>
+                )}
+              </div>
+            </li>
+          )
+        })}
+      </ul>
+      <div className="run-attach-row">
+        <input
+          className="run-attach-input"
+          aria-label="Attach URL"
+          placeholder="http://localhost:5173"
+          value={attachUrl}
+          onChange={(event) => setAttachUrl(event.target.value)}
+        />
+        <button
+          type="button"
+          className="run-action-button"
+          disabled={!attachUrl.trim()}
+          onClick={() => {
+            const targetId = runCommands.activeTargetId ?? runCommands.commands[0]?.id ?? 'attached'
+            void attachRunCommand(targetId, attachUrl)
+            onClose()
+          }}
+        >
+          <Link2 aria-hidden="true" />
+          Attach
+        </button>
+      </div>
     </div>
   )
 }

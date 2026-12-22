@@ -873,6 +873,172 @@ svg.lucide {
   font-size: 12.5px;
 }
 
+.run-commands-anchor {
+  position: relative;
+}
+
+.run-switcher-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
+  color: var(--fg);
+  font-size: 12.5px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.run-switcher-button:hover,
+.run-switcher-button[aria-expanded='true'] {
+  background: var(--hover);
+}
+
+.run-menu {
+  width: 340px;
+  left: auto;
+  right: 0;
+}
+
+.run-menu-title {
+  margin: 0;
+  padding: 6px 10px 4px;
+  color: var(--fg-2);
+  font-size: 12.5px;
+}
+
+.run-suggestion-row,
+.run-entry {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: var(--radius-control);
+}
+
+.run-suggestion-row:hover,
+.run-entry.current {
+  background: var(--hover);
+}
+
+.run-entry-select {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--fg);
+  text-align: left;
+  cursor: pointer;
+}
+
+.run-row-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.run-row-name {
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.run-row-cmd {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--fg-2);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.run-kind-tag {
+  padding: 2px 6px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
+  color: var(--fg-2);
+  font-size: 12.5px;
+}
+
+.run-status-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--fg-3);
+}
+
+.run-status-dot.running,
+.run-status-dot.attached {
+  background: var(--fg);
+}
+
+.run-status-dot.failed {
+  background: var(--fg-2);
+  box-shadow: inset 0 0 0 1.5px var(--fg);
+}
+
+.run-menu-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  padding: 6px 10px 4px;
+}
+
+.run-action-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
+  color: var(--fg);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.run-action-button:hover:not(:disabled) {
+  background: var(--hover);
+}
+
+.run-action-button.primary {
+  background: var(--fg);
+  color: var(--bg);
+}
+
+.run-action-button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.run-attach-row {
+  display: flex;
+  gap: 6px;
+  padding: 8px 10px 6px;
+}
+
+.run-attach-input {
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: var(--surface-2);
+  color: var(--fg);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
 .stage-viewport {
   position: relative;
   flex: 1;
