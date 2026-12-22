@@ -14,7 +14,7 @@ import {
   type Point,
   type Rect,
 } from '../../shared/annotations'
-import type { WindowsElementHit } from '../../shared/uia'
+import type { WindowsElementCandidate, WindowsElementHit } from '../../shared/uia'
 
 const DRAG_THRESHOLD_PX = 6
 
@@ -25,6 +25,17 @@ interface DraftTarget {
   uiaPath?: string[]
   rect: Rect
   viewport: { width: number; height: number }
+  ancestors?: WindowsElementCandidate[]
+  ancestorIndex?: number
+}
+
+function candidateRectToImage(normRect: Rect, imgWidth: number, imgHeight: number): Rect {
+  return {
+    x: Math.round(normRect.x * imgWidth),
+    y: Math.round(normRect.y * imgHeight),
+    width: Math.max(8, Math.round(normRect.width * imgWidth)),
+    height: Math.max(8, Math.round(normRect.height * imgHeight)),
+  }
 }
 
 function computeContainedImageRect(
@@ -114,7 +125,7 @@ export function WindowsMirrorAnnotate(props: {
     return () => window.removeEventListener('keydown', onKey, true)
   }, [draft, cancelDraft])
 
-  const getImageRect = (): { left: number; top: number; containerW: number; containerH: number; rect: Rect } => {
+  const getImageRect = useCallback((): { left: number; top: number; containerW: number; containerH: number; rect: Rect } => {
     const bounds = containerRef.current?.getBoundingClientRect()
     const containerW = bounds?.width ?? containerSize.width
     const containerH = bounds?.height ?? containerSize.height
@@ -125,7 +136,35 @@ export function WindowsMirrorAnnotate(props: {
       containerH,
       rect: computeContainedImageRect(containerW, containerH, naturalSize.width, naturalSize.height),
     }
-  }
+  }, [containerSize.width, containerSize.height, naturalSize.width, naturalSize.height])
+
+  useEffect(() => {
+    if (!draft || draft.kind !== 'element' || !draft.ancestors || draft.ancestors.length < 2) return
+    const onWheel = (event: WheelEvent) => {
+      if (!event.altKey) return
+      event.preventDefault()
+      event.stopPropagation()
+      const { rect: imgRect } = getImageRect()
+      setDraft((prev) => {
+        if (!prev || prev.kind !== 'element' || !prev.ancestors || prev.ancestors.length < 2) return prev
+        const cur = prev.ancestorIndex ?? prev.ancestors.length - 1
+        const next = event.deltaY < 0 ? Math.max(0, cur - 1) : Math.min(prev.ancestors.length - 1, cur + 1)
+        if (next === cur) return prev
+        const candidate = prev.ancestors[next]
+        if (!candidate) return prev
+        return {
+          ...prev,
+          selector: candidate.selector,
+          outerHtml: candidate.outerHtml,
+          uiaPath: candidate.uiaPath,
+          rect: candidateRectToImage(candidate.normalizedRect, imgRect.width, imgRect.height),
+          ancestorIndex: next,
+        }
+      })
+    }
+    window.addEventListener('wheel', onWheel, { capture: true, passive: false })
+    return () => window.removeEventListener('wheel', onWheel, true)
+  }, [draft, getImageRect])
 
   const localPoint = (event: ReactPointerEvent<HTMLDivElement>): Point => {
     const { left, top, rect } = getImageRect()
@@ -173,11 +212,16 @@ export function WindowsMirrorAnnotate(props: {
       height: Math.max(1, Math.round(imgRect.height)),
     }
     const emptyTree: FrozenTree = { url: targetUrl, viewport, nodes: [] }
+    const toRegionDraft = (
+      gesture: { type: 'drag'; start: Point; end: Point } | { type: 'click'; point: Point },
+    ): DraftTarget => {
+      const resolved = resolveGesture(emptyTree, gesture)
+      return { kind: 'region', selector: resolved.selector, rect: resolved.rect, viewport }
+    }
     const moved = Math.hypot(end.x - start.x, end.y - start.y)
     setComment('')
     if (moved >= DRAG_THRESHOLD_PX) {
-      const resolved = resolveGesture(emptyTree, { type: 'drag', start, end })
-      setDraft({ kind: 'region', selector: resolved.selector, rect: resolved.rect, viewport })
+      setDraft(toRegionDraft({ type: 'drag', start, end }))
       return
     }
     const seq = ++lookupSeqRef.current
@@ -189,56 +233,49 @@ export function WindowsMirrorAnnotate(props: {
         .then((hit) => {
           if (lookupSeqRef.current !== seq) return
           if (hit) {
+            const ancestors = hit.ancestors && hit.ancestors.length > 0 ? hit.ancestors : undefined
             setDraft({
               kind: 'element',
               selector: hit.selector,
               outerHtml: hit.outerHtml,
               uiaPath: hit.uiaPath,
-              rect: {
-                x: Math.round(hit.normalizedRect.x * imgRect.width),
-                y: Math.round(hit.normalizedRect.y * imgRect.height),
-                width: Math.max(8, Math.round(hit.normalizedRect.width * imgRect.width)),
-                height: Math.max(8, Math.round(hit.normalizedRect.height * imgRect.height)),
-              },
+              rect: candidateRectToImage(hit.normalizedRect, imgRect.width, imgRect.height),
               viewport,
+              ...(ancestors ? { ancestors, ancestorIndex: ancestors.length - 1 } : {}),
             })
             return
           }
-          const resolved = resolveGesture(emptyTree, { type: 'click', point: end })
-          setDraft({ kind: 'region', selector: resolved.selector, rect: resolved.rect, viewport })
+          setDraft(toRegionDraft({ type: 'click', point: end }))
         })
       return
     }
-    const resolved = resolveGesture(emptyTree, { type: 'click', point: end })
-    setDraft({ kind: 'region', selector: resolved.selector, rect: resolved.rect, viewport })
+    setDraft(toRegionDraft({ type: 'click', point: end }))
   }
 
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault()
     const trimmed = comment.trim()
     if (!draft || !trimmed) return
+    const base = {
+      selector: draft.selector,
+      rect: draft.rect,
+      url: targetUrl,
+      viewport: draft.viewport,
+      comment: trimmed,
+      snapshot: snapshot ?? '',
+    }
     if (draft.kind === 'element') {
       onAdd({
+        ...base,
         kind: 'element',
-        selector: draft.selector,
         outerHtml: draft.outerHtml ?? '',
         ...(draft.uiaPath && draft.uiaPath.length > 0 ? { uiaPath: draft.uiaPath } : {}),
-        rect: draft.rect,
-        url: targetUrl,
-        viewport: draft.viewport,
-        comment: trimmed,
-        snapshot: snapshot ?? '',
       })
     } else {
       onAdd({
+        ...base,
         kind: 'region',
-        selector: draft.selector,
-        rect: draft.rect,
         elements: [],
-        url: targetUrl,
-        viewport: draft.viewport,
-        comment: trimmed,
-        snapshot: snapshot ?? '',
       })
     }
     cancelDraft()

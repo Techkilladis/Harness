@@ -85,6 +85,40 @@ describe('UIA target resolution against recorded UIA JSON', () => {
     expect(hit.normalizedRect.x).toBeCloseTo(24 / 480)
     expect(hit.normalizedRect.y).toBeCloseTo(120 / 360)
     expect(hit.uiaPath).toEqual(['Window#MainWindow', 'Group#ButtonRow', 'Button#IncrementButton'])
+    expect(hit.ancestors).toBeUndefined()
+
+    const hitWithAncestors = uiaElementToHit(
+      {
+        automationId: 'IncrementButton',
+        controlType: 'Button',
+        name: 'Increment',
+        rect: { x: 450, y: 400, width: 100, height: 100 },
+        ancestorPath: [
+          {
+            automationId: 'MainWindow',
+            controlType: 'Window',
+            name: 'Harness WPF Fixture',
+            rect: { x: 100, y: 100, width: 480, height: 360 },
+          },
+          {
+            automationId: 'ButtonRow',
+            controlType: 'Group',
+            name: '',
+            rect: { x: 120, y: 200, width: 300, height: 60 },
+          },
+        ],
+      },
+      { x: 100, y: 100, width: 480, height: 360 },
+    )
+    expect(hitWithAncestors.normalizedRect.x + hitWithAncestors.normalizedRect.width).toBeLessThanOrEqual(1)
+    expect(hitWithAncestors.normalizedRect.y + hitWithAncestors.normalizedRect.height).toBeLessThanOrEqual(1)
+    expect(hitWithAncestors.ancestors).toHaveLength(3)
+    expect(hitWithAncestors.ancestors?.map((a) => a.selector)).toEqual([
+      '#MainWindow',
+      '#ButtonRow',
+      '#IncrementButton',
+    ])
+    expect(hitWithAncestors.ancestors?.[1]?.uiaPath).toEqual(['Window#MainWindow', 'Group#ButtonRow'])
 
     const prompt = formatAnnotationsPrompt('Make this button larger', [
       {

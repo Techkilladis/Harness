@@ -68,38 +68,50 @@ internal static class HarnessUia
         {
             { "automationId", el.Current.AutomationId ?? "" },
             { "controlType", CleanControlType(el.Current.ControlType) },
-            { "name", el.Current.Name ?? "" }
+            { "name", el.Current.Name ?? "" },
+            { "rect", RectToDict(el.Current.BoundingRectangle) }
         };
     }
 
-    private static List<Dictionary<string, object>> GetAncestorPath(AutomationElement element, IntPtr targetHwnd)
+    private static bool WalkToTargetWindow(
+        AutomationElement start,
+        bool includeStart,
+        IntPtr targetHwnd,
+        Action<AutomationElement> visit)
     {
-        var path = new List<Dictionary<string, object>>();
+        if (start == null) return false;
         AutomationElement root = AutomationElement.RootElement;
         TreeWalker walker = TreeWalker.ControlViewWalker;
-        AutomationElement current = element;
-        int guard = 0;
-        while (current != null && guard < 32)
+        AutomationElement cur = start;
+        if (!includeStart)
         {
-            guard++;
-            if (current.Equals(root)) break;
-            AutomationElement parent = null;
-            try { parent = walker.GetParent(current); } catch { break; }
-            if (parent == null || parent.Equals(root)) break;
+            if (cur.Equals(root)) return false;
+            try { cur = walker.GetParent(cur); } catch { return false; }
+        }
+        for (int i = 0; i < 32 && cur != null; i++)
+        {
+            if (cur.Equals(root)) break;
             try
             {
-                path.Add(BuildAncestor(parent));
-                if (targetHwnd != IntPtr.Zero && new IntPtr(parent.Current.NativeWindowHandle) == targetHwnd)
+                if (visit != null) visit(cur);
+                if (targetHwnd != IntPtr.Zero && new IntPtr(cur.Current.NativeWindowHandle) == targetHwnd)
                 {
-                    break;
+                    return true;
                 }
+                cur = walker.GetParent(cur);
             }
             catch
             {
                 break;
             }
-            current = parent;
         }
+        return false;
+    }
+
+    private static List<Dictionary<string, object>> GetAncestorPath(AutomationElement element, IntPtr targetHwnd)
+    {
+        var path = new List<Dictionary<string, object>>();
+        WalkToTargetWindow(element, false, targetHwnd, cur => path.Add(BuildAncestor(cur)));
         path.Reverse();
         return path;
     }
@@ -110,19 +122,12 @@ internal static class HarnessUia
         try
         {
             if (targetPid > 0 && el.Current.ProcessId == targetPid) return true;
-            TreeWalker walker = TreeWalker.ControlViewWalker;
-            AutomationElement cur = el;
-            for (int i = 0; i < 32 && cur != null; i++)
-            {
-                if (new IntPtr(cur.Current.NativeWindowHandle) == targetHwnd) return true;
-                cur = walker.GetParent(cur);
-            }
         }
         catch
         {
-            // Ignore stale UIA element errors.
+            return false;
         }
-        return false;
+        return WalkToTargetWindow(el, true, targetHwnd, null);
     }
 
     private static AutomationElement HitTestWindowTree(AutomationElement rootWindow, Point pt)
@@ -141,14 +146,17 @@ internal static class HarnessUia
             AutomationElement el = item.Key;
             int depth = item.Value;
             Rect bounds;
+            bool isOffscreen;
             try
             {
+                isOffscreen = el.Current.IsOffscreen;
                 bounds = el.Current.BoundingRectangle;
             }
             catch
             {
                 continue;
             }
+            if (isOffscreen) continue;
             if (bounds.IsEmpty || bounds.Width <= 0 || bounds.Height <= 0) continue;
             if (!bounds.Contains(pt)) continue;
 
@@ -183,14 +191,9 @@ internal static class HarnessUia
 
     private static Dictionary<string, object> ElementToDict(AutomationElement el, IntPtr targetHwnd)
     {
-        return new Dictionary<string, object>
-        {
-            { "automationId", el.Current.AutomationId ?? "" },
-            { "controlType", CleanControlType(el.Current.ControlType) },
-            { "name", el.Current.Name ?? "" },
-            { "rect", RectToDict(el.Current.BoundingRectangle) },
-            { "ancestorPath", GetAncestorPath(el, targetHwnd) }
-        };
+        var dict = BuildAncestor(el);
+        dict["ancestorPath"] = GetAncestorPath(el, targetHwnd);
+        return dict;
     }
 
     private static IntPtr ParseHwnd(object raw)

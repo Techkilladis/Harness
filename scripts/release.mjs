@@ -11,5 +11,6 @@ if (!process.env.GH_TOKEN) {
 const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
 console.log(`Building and publishing draft release v${pkg.version}...`)
 
+execSync('npm run build:sidecars', { stdio: 'inherit' })
 execSync('npm run build', { stdio: 'inherit' })
 execSync('npx electron-builder --win --publish always', { stdio: 'inherit' })

@@ -13,22 +13,17 @@ export interface UiaAncestor {
   automationId: string
   controlType: string
   name: string
+  rect?: Rect
 }
 
-export interface UiaElementInfo {
-  automationId: string
-  controlType: string
-  name: string
+export interface UiaElementInfo extends UiaAncestor {
   rect: Rect
   ancestorPath: UiaAncestor[]
 }
 
-export interface UiaNode {
+export interface UiaNode extends UiaAncestor {
   id: number
   parentId?: number | null
-  automationId: string
-  controlType: string
-  name: string
   rect: Rect
   depth: number
   order: number
@@ -42,7 +37,7 @@ export interface UiaTree {
 }
 
 /** Formats a compact, stable selector for a UIA element. */
-export function formatUiaSelector(el: Pick<UiaElementInfo, 'automationId' | 'controlType' | 'name'>): string {
+export function formatUiaSelector(el: UiaAncestor): string {
   const controlType = el.controlType.trim() || 'Custom'
   const automationId = el.automationId.trim()
   if (automationId) return `#${automationId}`
@@ -58,14 +53,16 @@ function formatUiaSegment(seg: UiaAncestor): string {
   return automationId ? `${controlType}#${automationId}` : controlType
 }
 
-/** Formats the UIA ancestor path (and optionally the leaf element) as a readable breadcrumb. */
-export function formatUiaAncestorPath(
-  ancestors: readonly UiaAncestor[],
-  leaf?: Pick<UiaElementInfo, 'automationId' | 'controlType' | 'name'>,
-): string {
+/** Formats the UIA ancestor path (and optionally the leaf element) as path segment strings. */
+function formatUiaPathParts(ancestors: readonly UiaAncestor[], leaf?: UiaAncestor): string[] {
   const parts = ancestors.map(formatUiaSegment)
   if (leaf) parts.push(formatUiaSegment(leaf))
-  return parts.join(' > ')
+  return parts
+}
+
+/** Formats the UIA ancestor path (and optionally the leaf element) as a readable breadcrumb. */
+export function formatUiaAncestorPath(ancestors: readonly UiaAncestor[], leaf?: UiaAncestor): string {
+  return formatUiaPathParts(ancestors, leaf).join(' > ')
 }
 
 function escapeXmlAttr(value: string): string {
@@ -73,7 +70,7 @@ function escapeXmlAttr(value: string): string {
 }
 
 /** Formats a compact XML-like summary for Annotation outerHtml. */
-export function formatUiaOuterHtml(el: Pick<UiaElementInfo, 'automationId' | 'controlType' | 'name'>): string {
+export function formatUiaOuterHtml(el: UiaAncestor): string {
   const tag = (el.controlType.trim() || 'Custom').replace(/[^A-Za-z0-9_.-]/g, '') || 'Custom'
   const attrs: string[] = []
   if (el.automationId.trim()) attrs.push(`AutomationId="${escapeXmlAttr(el.automationId.trim())}"`)
@@ -151,58 +148,62 @@ export function resolveUiaGesture(tree: UiaTree, gesture: AnnotationGesture): Ui
   }
 }
 
-export interface WindowsElementHit {
+export interface WindowsElementCandidate {
   selector: string
   outerHtml: string
   uiaPath: string[]
   /** Element bounds normalized to [0..1] of the target window. */
   normalizedRect: Rect
+}
+
+export interface WindowsElementHit extends WindowsElementCandidate {
   element: UiaElementInfo
+  /** Walkable candidates from root ancestor down to the leaf element (when ancestor rects are present). */
+  ancestors?: WindowsElementCandidate[]
 }
 
 function clamp01(value: number): number {
   return Math.min(1, Math.max(0, value))
 }
 
-/** Converts a live UIA ElementFromPoint result into a renderer-ready WindowsElementHit. */
-export function uiaElementToHit(el: UiaElementInfo, windowBounds: Rect): WindowsElementHit {
+function normalizeRectToWindow(rect: Rect, windowBounds: Rect): Rect {
   const winW = Math.max(1, windowBounds.width)
   const winH = Math.max(1, windowBounds.height)
-  const nx = clamp01((el.rect.x - windowBounds.x) / winW)
-  const ny = clamp01((el.rect.y - windowBounds.y) / winH)
-  const nw = clamp01(el.rect.width / winW)
-  const nh = clamp01(el.rect.height / winH)
-  const uiaPath = [...el.ancestorPath.map(formatUiaSegment), formatUiaSegment(el)]
+  const x = clamp01((rect.x - windowBounds.x) / winW)
+  const y = clamp01((rect.y - windowBounds.y) / winH)
+  const width = Math.min(1 - x, clamp01(rect.width / winW))
+  const height = Math.min(1 - y, clamp01(rect.height / winH))
+  return { x, y, width, height }
+}
+
+function toCandidate(
+  item: UiaAncestor,
+  rect: Rect,
+  uiaPath: string[],
+  windowBounds: Rect,
+): WindowsElementCandidate {
   return {
-    selector: formatUiaSelector(el),
-    outerHtml: formatUiaOuterHtml(el),
+    selector: formatUiaSelector(item),
+    outerHtml: formatUiaOuterHtml(item),
     uiaPath,
-    normalizedRect: { x: nx, y: ny, width: nw, height: nh },
-    element: el,
+    normalizedRect: normalizeRectToWindow(rect, windowBounds),
   }
 }
 
-/** Maps a live ElementFromPoint result and window bounds into Annotation payload fields. */
-export function uiaElementToAnnotationFields(
-  el: UiaElementInfo,
-  windowBounds: Rect,
-  scaleX = 1,
-  scaleY = 1,
-): {
-  selector: string
-  outerHtml: string
-  source: string
-  rect: Rect
-} {
+/** Converts a live UIA ElementFromPoint result into a renderer-ready WindowsElementHit. */
+export function uiaElementToHit(el: UiaElementInfo, windowBounds: Rect): WindowsElementHit {
+  const uiaPath = formatUiaPathParts(el.ancestorPath, el)
+  const leaf = toCandidate(el, el.rect, uiaPath, windowBounds)
+  const hasAncestorRects = el.ancestorPath.length > 0 && el.ancestorPath.every((a) => a.rect !== undefined)
+  const ancestors = hasAncestorRects
+    ? [
+        ...el.ancestorPath.map((a, idx) => toCandidate(a, a.rect!, uiaPath.slice(0, idx + 1), windowBounds)),
+        leaf,
+      ]
+    : undefined
   return {
-    selector: formatUiaSelector(el),
-    outerHtml: formatUiaOuterHtml(el),
-    source: formatUiaAncestorPath(el.ancestorPath, el),
-    rect: {
-      x: Math.round((el.rect.x - windowBounds.x) * scaleX),
-      y: Math.round((el.rect.y - windowBounds.y) * scaleY),
-      width: Math.max(1, Math.round(el.rect.width * scaleX)),
-      height: Math.max(1, Math.round(el.rect.height * scaleY)),
-    },
+    ...leaf,
+    ...(ancestors ? { ancestors } : {}),
+    element: el,
   }
 }

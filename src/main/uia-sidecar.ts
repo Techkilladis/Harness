@@ -5,11 +5,77 @@ import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import type { Readable, Writable } from 'node:stream'
 import type { Rect } from '../shared/annotations'
-import type { UiaElementInfo } from '../shared/uia'
+import type { UiaAncestor, UiaElementInfo } from '../shared/uia'
 
 export interface UiaElementHitResult {
   element: UiaElementInfo
   windowRect?: Rect
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function parseRect(value: unknown): Rect | null {
+  if (!isRecord(value)) return null
+  const { x, y, width, height } = value
+  if (
+    typeof x !== 'number' ||
+    !Number.isFinite(x) ||
+    typeof y !== 'number' ||
+    !Number.isFinite(y) ||
+    typeof width !== 'number' ||
+    !Number.isFinite(width) ||
+    typeof height !== 'number' ||
+    !Number.isFinite(height)
+  ) {
+    return null
+  }
+  return { x, y, width, height }
+}
+
+function parseUiaAncestor(value: unknown): UiaAncestor | null {
+  if (!isRecord(value)) return null
+  if (typeof value.controlType !== 'string' || !value.controlType) return null
+  if (typeof value.automationId !== 'string' || typeof value.name !== 'string') return null
+  if (value.rect !== undefined) {
+    const rect = parseRect(value.rect)
+    if (!rect) return null
+    return { automationId: value.automationId, controlType: value.controlType, name: value.name, rect }
+  }
+  return { automationId: value.automationId, controlType: value.controlType, name: value.name }
+}
+
+function parseUiaElementInfo(value: unknown): UiaElementInfo | null {
+  const base = parseUiaAncestor(value)
+  if (!base || !isRecord(value)) return null
+  const rect = parseRect(value.rect)
+  if (!rect || !Array.isArray(value.ancestorPath)) return null
+  const ancestorPath: UiaAncestor[] = []
+  for (const item of value.ancestorPath) {
+    const parsed = parseUiaAncestor(item)
+    if (!parsed) return null
+    ancestorPath.push(parsed)
+  }
+  return {
+    automationId: base.automationId,
+    controlType: base.controlType,
+    name: base.name,
+    rect,
+    ancestorPath,
+  }
+}
+
+/** Validates and extracts a sidecar element-from-point JSON response at the trust boundary. */
+export function parseUiaElementHitResult(resp: unknown): UiaElementHitResult | null {
+  if (!isRecord(resp) || resp.ok !== true) return null
+  const element = parseUiaElementInfo(resp.element)
+  if (!element) return null
+  const windowRect = parseRect(resp.windowRect)
+  return {
+    element,
+    ...(windowRect ? { windowRect } : {}),
+  }
 }
 
 export interface UiaSidecar {
@@ -48,6 +114,11 @@ export function createUiaSidecar(options: { exePath?: string | null; timeoutMs?:
 
   const resolveExe = () => (options.exePath !== undefined ? options.exePath : resolveUiaSidecarPath())
 
+  const failAllPending = (error: string) => {
+    for (const resolver of pending.values()) resolver({ ok: false, error })
+    pending.clear()
+  }
+
   const ensureProc = (): ChildProcessByStdio<Writable, Readable, null> | null => {
     if (process.platform !== 'win32') return null
     if (proc && !proc.killed) return proc
@@ -61,7 +132,8 @@ export function createUiaSidecar(options: { exePath?: string | null; timeoutMs?:
     const rl = createInterface({ input: child.stdout })
     rl.on('line', (line) => {
       try {
-        const msg = JSON.parse(line) as Record<string, unknown>
+        const msg: unknown = JSON.parse(line)
+        if (!isRecord(msg)) return
         const id = typeof msg.id === 'number' ? msg.id : -1
         const resolver = pending.get(id)
         if (resolver) {
@@ -72,13 +144,12 @@ export function createUiaSidecar(options: { exePath?: string | null; timeoutMs?:
         // Ignore malformed stdout lines.
       }
     })
-    const clearPending = () => {
-      for (const resolver of pending.values()) resolver({ ok: false, error: 'uia sidecar exited' })
-      pending.clear()
+    const onProcEnd = () => {
+      failAllPending('uia sidecar exited')
       proc = null
     }
-    child.on('error', clearPending)
-    child.on('exit', clearPending)
+    child.on('error', onProcEnd)
+    child.on('exit', onProcEnd)
     return child
   }
 
@@ -112,18 +183,11 @@ export function createUiaSidecar(options: { exePath?: string | null; timeoutMs?:
 
     async elementFromPoint(query) {
       const resp = await send({ cmd: 'element-from-point', ...query })
-      if (!resp.ok || !resp.element || typeof resp.element !== 'object') return null
-      return {
-        element: resp.element as UiaElementInfo,
-        ...(resp.windowRect && typeof resp.windowRect === 'object'
-          ? { windowRect: resp.windowRect as Rect }
-          : {}),
-      }
+      return parseUiaElementHitResult(resp)
     },
 
     dispose() {
-      for (const resolver of pending.values()) resolver({ ok: false, error: 'disposed' })
-      pending.clear()
+      failAllPending('disposed')
       if (proc && !proc.killed) proc.kill()
       proc = null
     },

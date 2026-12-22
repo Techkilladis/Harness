@@ -144,15 +144,56 @@ test('Windows Stage: click resolves UIA element with AutomationId, ControlType, 
               outerHtml: '<Button AutomationId="IncrementButton" Name="Increment" />',
               uiaPath: ['Window#MainWindow', 'Group#RootPanel', 'Group#ButtonRow', 'Button#IncrementButton'],
               normalizedRect: { x: 0.05, y: 0.33, width: 0.2, height: 0.1 },
+              ancestors: [
+                {
+                  selector: '#MainWindow',
+                  outerHtml: '<Window AutomationId="MainWindow" Name="Harness WPF Fixture" />',
+                  uiaPath: ['Window#MainWindow'],
+                  normalizedRect: { x: 0, y: 0, width: 1, height: 1 },
+                },
+                {
+                  selector: '#RootPanel',
+                  outerHtml: '<Group AutomationId="RootPanel" />',
+                  uiaPath: ['Window#MainWindow', 'Group#RootPanel'],
+                  normalizedRect: { x: 0.02, y: 0.1, width: 0.96, height: 0.85 },
+                },
+                {
+                  selector: '#ButtonRow',
+                  outerHtml: '<Group AutomationId="ButtonRow" />',
+                  uiaPath: ['Window#MainWindow', 'Group#RootPanel', 'Group#ButtonRow'],
+                  normalizedRect: { x: 0.04, y: 0.3, width: 0.5, height: 0.15 },
+                },
+                {
+                  selector: '#IncrementButton',
+                  outerHtml: '<Button AutomationId="IncrementButton" Name="Increment" />',
+                  uiaPath: ['Window#MainWindow', 'Group#RootPanel', 'Group#ButtonRow', 'Button#IncrementButton'],
+                  normalizedRect: { x: 0.05, y: 0.33, width: 0.2, height: 0.1 },
+                },
+              ],
               element: {
                 automationId: 'IncrementButton',
                 controlType: 'Button',
                 name: 'Increment',
                 rect: { x: 24, y: 120, width: 96, height: 36 },
                 ancestorPath: [
-                  { automationId: 'MainWindow', controlType: 'Window', name: 'Harness WPF Fixture' },
-                  { automationId: 'RootPanel', controlType: 'Group', name: '' },
-                  { automationId: 'ButtonRow', controlType: 'Group', name: '' },
+                  {
+                    automationId: 'MainWindow',
+                    controlType: 'Window',
+                    name: 'Harness WPF Fixture',
+                    rect: { x: 0, y: 0, width: 480, height: 360 },
+                  },
+                  {
+                    automationId: 'RootPanel',
+                    controlType: 'Group',
+                    name: '',
+                    rect: { x: 10, y: 36, width: 460, height: 306 },
+                  },
+                  {
+                    automationId: 'ButtonRow',
+                    controlType: 'Group',
+                    name: '',
+                    rect: { x: 19, y: 108, width: 240, height: 54 },
+                  },
                 ],
               },
             }
@@ -184,6 +225,15 @@ test('Windows Stage: click resolves UIA element with AutomationId, ControlType, 
     await expect(dialog).toBeVisible()
     await expect(dialog.getByText('#IncrementButton')).toBeVisible()
     await expect(dialog.getByText('Window#MainWindow > Group#RootPanel > Group#ButtonRow > Button#IncrementButton')).toBeVisible()
+
+    // Alt+wheel walks up to parent #ButtonRow and back down to #IncrementButton.
+    await window.keyboard.down('Alt')
+    await window.mouse.wheel(0, -100)
+    await expect(dialog.getByText('#ButtonRow')).toBeVisible()
+    await expect(dialog.getByText('Window#MainWindow > Group#RootPanel > Group#ButtonRow', { exact: true })).toBeVisible()
+    await window.mouse.wheel(0, 100)
+    await expect(dialog.getByText('#IncrementButton')).toBeVisible()
+    await window.keyboard.up('Alt')
 
     await window.getByLabel('Annotation comment').fill('Make Increment button wider')
     await window.getByRole('button', { name: 'Add', exact: true }).click()
