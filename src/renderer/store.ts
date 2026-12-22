@@ -60,6 +60,7 @@ import {
   type CrashReport,
 } from '../shared/console'
 import { findOverlaps, type Overlap } from '../shared/edge-signals'
+import type { ContextPack } from '../shared/recording'
 import { applyAgentEvent, applyLoggedEvent, markDiffReviewed, newPanel, replaySession, type PanelState } from './chat'
 
 interface ClosedSession {
@@ -106,6 +107,8 @@ interface HarnessState {
   crashOffers: Record<string, CrashReport>
   /** Log / crash chips attached to each panel's composer, sent only with a prompt. */
   attachedLogs: Record<string, AttachedLogChip[]>
+  /** Recording Context Pack chips attached to each panel's composer, sent only with a prompt. */
+  attachedRecordings: Record<string, ContextPack[]>
   loadRecentProjects(): Promise<void>
   openProject(folder: string, agent: AgentId): void
   addPanel(agent: AgentId, areaId?: string): void
@@ -178,6 +181,9 @@ interface HarnessState {
   attachCrashOffer(panelId: string): void
   dismissCrashOffer(panelId: string): void
   removeAttachedLog(panelId: string, chipId: string): void
+  addRecording(panelId: string, pack: ContextPack): void
+  discardRecording(panelId: string, captureId: string): Promise<void>
+  clearAttachedRecordings(panelId: string): void
   clearAttachedLogs(panelId: string): void
 }
 
@@ -270,6 +276,7 @@ export const useHarness = create<HarnessState>((set, get) => ({
   lastChangedPanelId: null,
   crashOffers: {},
   attachedLogs: {},
+  attachedRecordings: {},
 
   async loadRecentProjects() {
     const recentProjects = await window.harness.project.loadRecent()
@@ -312,6 +319,7 @@ export const useHarness = create<HarnessState>((set, get) => ({
       lastChangedPanelId: null,
       crashOffers: {},
       attachedLogs: {},
+  attachedRecordings: {},
     })
     void window.harness.project.addRecent(folder).then((recentProjects) => set({ recentProjects }))
     window.harness.stage.watch(folder)
@@ -961,6 +969,38 @@ export const useHarness = create<HarnessState>((set, get) => ({
       if (!current.attachedLogs[panelId]) return current
       const { [panelId]: _removed, ...rest } = current.attachedLogs
       return { attachedLogs: rest }
+    })
+  },
+
+  addRecording(panelId, pack) {
+    set((current) => ({
+      attachedRecordings: {
+        ...current.attachedRecordings,
+        [panelId]: [...(current.attachedRecordings[panelId] ?? []), pack],
+      },
+    }))
+  },
+
+  async discardRecording(panelId, captureId) {
+    const project = get().project
+    set((current) => {
+      const list = current.attachedRecordings[panelId]
+      if (!list) return current
+      return {
+        attachedRecordings: {
+          ...current.attachedRecordings,
+          [panelId]: list.filter((pack) => pack.id !== captureId),
+        },
+      }
+    })
+    if (project) await window.harness.recording.discard(project, captureId)
+  },
+
+  clearAttachedRecordings(panelId) {
+    set((current) => {
+      if (!current.attachedRecordings[panelId]) return current
+      const { [panelId]: _removed, ...rest } = current.attachedRecordings
+      return { attachedRecordings: rest }
     })
   },
 }))

@@ -16,6 +16,7 @@ import type { Annotation, AnnotationRecord, LiveAnnotateEvent, OverlayPin, Stage
 import type { ConsoleLogLevel } from './console'
 import type { DockLayout } from './dock-layout'
 import type { LoggedEvent, TurnDiffEvent } from './event-log'
+import type { ContextPack, RecordingEvent } from './recording'
 import type { RunCommand, RunCommandEvent, RunCommandState, SavedRunCommands } from './run-commands'
 import type { StageUrlEntry } from './stage-urls'
 
@@ -110,6 +111,11 @@ export const IPC = {
   runCommandsStopAll: 'run-commands:stop-all',
   runCommandsListStates: 'run-commands:list-states',
   runCommandsEvent: 'run-commands:event',
+  recordingStart: 'recording:start',
+  recordingCaptureStill: 'recording:capture-still',
+  recordingStop: 'recording:stop',
+  recordingDiscard: 'recording:discard',
+  recordingPrepareAgy: 'recording:prepare-agy',
   listProjectFiles: 'project:list-files',
   updateReady: 'update:ready',
   updateRestart: 'update:restart',
@@ -125,6 +131,23 @@ export interface StageBounds {
 export type StageConsoleEvent =
   | { type: 'log'; level: ConsoleLogLevel; text: string }
   | { type: 'crash'; error: string }
+
+export interface RecordingStartResult {
+  captureId: string
+  sourceId: string
+  cropBounds: StageBounds
+  capturesDir: string
+}
+
+export interface RecordingStopPayload {
+  folder: string
+  captureId: string
+  durationSec: number
+  url?: string
+  videoBytes?: Uint8Array
+  stillFrames?: { timeSec: number; dataUrl: string }[]
+  events?: RecordingEvent[]
+}
 
 /** Exposed on `window.harness` by the preload. */
 export interface HarnessApi {
@@ -192,6 +215,13 @@ export interface HarnessApi {
     stopAll(folder: string): Promise<void>
     listStates(folder: string): Promise<RunCommandState[]>
     onEvent(listener: (event: RunCommandEvent) => void): () => void
+  }
+  recording: {
+    start(folder: string): Promise<RecordingStartResult>
+    captureStill(): Promise<string | null>
+    stop(payload: RecordingStopPayload): Promise<ContextPack>
+    discard(folder: string, captureId: string): Promise<void>
+    prepareAgy(folder: string, captureId: string): Promise<string>
   }
   update: {
     /** Calls `listener` with the new version when an update is downloaded and ready to install. */

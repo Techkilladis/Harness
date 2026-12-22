@@ -5,7 +5,9 @@ directories:
 files:
   - out/**/*
   - package.json
-extraResources: []
+extraResources:
+  - from: resources/bin/ffmpeg.exe
+    to: bin/ffmpeg.exe
 win:
   target: nsis
   signAndEditExecutable: false

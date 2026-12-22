@@ -9,6 +9,7 @@ export default defineConfig({
         input: {
           index: resolve('src/main/index.ts'),
           'agent-host': resolve('src/agent-host/index.ts'),
+          'capture-host': resolve('src/capture-host/index.ts'),
         },
       },
     },

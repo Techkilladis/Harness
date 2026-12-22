@@ -1,13 +1,15 @@
 // Main owns windows and the Stage, and brokers MessagePorts between renderers and the Agent host.
 import { app, BrowserWindow, dialog, ipcMain, MessageChannelMain, shell, utilityProcess, WebContentsView } from 'electron'
 import updaterPkg from 'electron-updater'
-import { randomBytes } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
+import { cpSync, existsSync, mkdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import type { AgentId, AgentSettings } from '../shared/agent'
 import type { Annotation, FrozenTree, OverlayAnnotationPayload, OverlayPin, RawReactSource } from '../shared/annotations'
 import { browserConsoleLevel, isUncaughtPageError } from '../shared/console'
 import type { DockLayout } from '../shared/dock-layout'
-import { AGENT_PORT_MESSAGE, IPC, type StageBounds } from '../shared/protocol'
+import { AGENT_PORT_MESSAGE, IPC, type RecordingStopPayload, type StageBounds } from '../shared/protocol'
+import type { CaptureHostToMain, ContextPack, MainToCaptureHost } from '../shared/recording'
 import type { RunCommand, SavedRunCommands } from '../shared/run-commands'
 import type { StageUrlEntry } from '../shared/stage-urls'
 import {
@@ -16,7 +18,7 @@ import {
   buildUpdateAnnotatePinsScript,
   REMOVE_ANNOTATE_OVERLAY_SCRIPT,
 } from './annotate-overlay'
-import { createProjectStore } from './project-store'
+import { createProjectStore, projectDir } from './project-store'
 import { createRunCommandManager } from './run-commands'
 import { listProjectFiles } from './project-files'
 import { isServing } from './server-probe'
@@ -38,7 +40,44 @@ function startAgentHost(userData: string): Electron.UtilityProcess {
   })
 }
 
-function createWindow(agentHost: Electron.UtilityProcess): BrowserWindow {
+function startCaptureHost() {
+  const proc = utilityProcess.fork(join(import.meta.dirname, 'capture-host.js'), [], {
+    serviceName: 'Harness Capture host',
+  })
+  const { port1, port2 } = new MessageChannelMain()
+  const pending = new Map<string, { resolve(pack: ContextPack): void; reject(error: Error): void }>()
+  port2.on('message', ({ data }) => {
+    const message = data as CaptureHostToMain
+    const waiter = pending.get(message.requestId)
+    if (!waiter) return
+    pending.delete(message.requestId)
+    if (message.type === 'pack-ready') waiter.resolve(message.pack)
+    else waiter.reject(new Error(message.error))
+  })
+  port2.start()
+  proc.postMessage(null, [port1])
+  return {
+    proc,
+    buildPack(message: Omit<MainToCaptureHost, 'type' | 'requestId'>): Promise<ContextPack> {
+      const requestId = randomUUID()
+      return new Promise((resolve, reject) => {
+        pending.set(requestId, { resolve, reject })
+        port2.postMessage({ type: 'build-pack', requestId, ...message } satisfies MainToCaptureHost)
+      })
+    },
+    kill() {
+      for (const waiter of pending.values()) waiter.reject(new Error('Capture host stopped'))
+      pending.clear()
+      proc.kill()
+    },
+  }
+}
+
+function createWindow(agentHost: Electron.UtilityProcess): {
+  window: BrowserWindow
+  getStageViewport(): StageBounds
+  captureStageStill(): Promise<string | null>
+} {
   const window = new BrowserWindow({
     width: 1440,
     height: 900,
@@ -256,7 +295,15 @@ function createWindow(agentHost: Electron.UtilityProcess): BrowserWindow {
 
   if (process.env.ELECTRON_RENDERER_URL) void window.loadURL(process.env.ELECTRON_RENDERER_URL)
   else void window.loadFile(join(import.meta.dirname, '../renderer/index.html'))
-  return window
+  return {
+    window,
+    getStageViewport: () => ({ ...viewport }),
+    captureStageStill: async () => {
+      if (!stageLoaded) return null
+      const still = await stage.webContents.capturePage()
+      return still.toDataURL()
+    },
+  }
 }
 
 ipcMain.handle(IPC.pickProject, async () => {
@@ -292,7 +339,41 @@ void app.whenReady().then(() => {
   ipcMain.handle(IPC.listProjectFiles, (_event, folder: string) => listProjectFiles(folder))
 
   const agentHost = startAgentHost(userData)
-  const window = createWindow(agentHost)
+  const captureHost = startCaptureHost()
+  const { window, getStageViewport, captureStageStill } = createWindow(agentHost)
+  const capturesDirFor = (folder: string) => join(projectDir(userData, folder), 'captures')
+
+  ipcMain.handle(IPC.recordingStart, (_event, folder: string) => ({
+    captureId: `cap-${Date.now()}-${randomBytes(3).toString('hex')}`,
+    sourceId: window.getMediaSourceId(),
+    cropBounds: getStageViewport(),
+    capturesDir: capturesDirFor(folder),
+  }))
+  ipcMain.handle(IPC.recordingCaptureStill, () => captureStageStill())
+  ipcMain.handle(IPC.recordingStop, (_event, payload: RecordingStopPayload) =>
+    captureHost.buildPack({
+      captureId: payload.captureId,
+      capturesDir: capturesDirFor(payload.folder),
+      durationSec: payload.durationSec,
+      ...(payload.url ? { url: payload.url } : {}),
+      ...(payload.videoBytes ? { videoBytes: payload.videoBytes } : {}),
+      ...(payload.stillFrames ? { stillFrames: payload.stillFrames } : {}),
+      ...(payload.events ? { events: payload.events } : {}),
+    }),
+  )
+  ipcMain.handle(IPC.recordingDiscard, (_event, folder: string, captureId: string) => {
+    const target = join(capturesDirFor(folder), captureId)
+    if (existsSync(target)) rmSync(target, { recursive: true, force: true })
+    const agyCopy = join(folder, '.harness', 'tmp', captureId)
+    if (existsSync(agyCopy)) rmSync(agyCopy, { recursive: true, force: true })
+  })
+  ipcMain.handle(IPC.recordingPrepareAgy, (_event, folder: string, captureId: string) => {
+    const source = join(capturesDirFor(folder), captureId)
+    const dest = join(folder, '.harness', 'tmp', captureId)
+    mkdirSync(dest, { recursive: true })
+    if (existsSync(source)) cpSync(source, dest, { recursive: true })
+    return `.harness/tmp/${captureId}/context.md`
+  })
   const runCommands = createRunCommandManager({
     onEvent: (event) => {
       if (!window.isDestroyed()) window.webContents.send(IPC.runCommandsEvent, event)
@@ -332,6 +413,7 @@ void app.whenReady().then(() => {
     quitting = true
     event.preventDefault()
     void runCommands.stopAll().finally(() => {
+      captureHost.kill()
       agentHost.kill()
       app.quit()
     })

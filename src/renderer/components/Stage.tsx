@@ -1,6 +1,7 @@
-import { ChevronDown, Globe, Link2, MessageSquarePlus, PanelLeft, PanelRight, Paperclip, Play, RotateCw, Square, Terminal, Trash2, X } from 'lucide-react'
+import { ChevronDown, Circle, Globe, Link2, MessageSquarePlus, PanelLeft, PanelRight, Paperclip, Play, RotateCw, Square, Terminal, Trash2, X } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { resolveAnnotationTarget, type OverlayPin } from '../../shared/annotations'
+import { formatRecordingTimer, KEYFRAME_MAX_WIDTH } from '../../shared/recording'
 import type { RunCommand } from '../../shared/run-commands'
 import type { StageUrlEntry } from '../../shared/stage-urls'
 import { AGENT_NAMES } from '../agents'
@@ -41,8 +42,25 @@ export function Stage() {
   const menuOpenRef = useRef(false)
   const runMenuOpenRef = useRef(false)
   /** A still of the Target App, shown while a dropdown hides the native view. */
+  const project = useHarness((s) => s.project)
+  const addRecording = useHarness((s) => s.addRecording)
   const [still, setStill] = useState<string | null>(null)
   const [annotating, setAnnotating] = useState(false)
+  const [recording, setRecording] = useState(false)
+  const [recordingElapsedMs, setRecordingElapsedMs] = useState(0)
+  const [recordingBusy, setRecordingBusy] = useState(false)
+  const recordSessionRef = useRef<{
+    captureId: string
+    startedAt: number
+    stillFrames: { timeSec: number; dataUrl: string }[]
+    recorder: MediaRecorder | null
+    chunks: Blob[]
+    stream: MediaStream | null
+    canvasStream: MediaStream | null
+    drawTimer: number | null
+    stillTimer: number | null
+    videoEl: HTMLVideoElement | null
+  } | null>(null)
 
   const pins: OverlayPin[] = annotations.map(({ id, kind, status, selector, rect, url, comment }) => ({
     id,
@@ -170,8 +188,162 @@ export function Stage() {
   }, [annotating])
 
   useEffect(() => {
+    if (!recording) return
+    const timer = window.setInterval(() => {
+      const started = recordSessionRef.current?.startedAt
+      if (started) setRecordingElapsedMs(Date.now() - started)
+    }, 250)
+    return () => window.clearInterval(timer)
+  }, [recording])
+
+  async function toggleRecording() {
+    if (recordingBusy) return
+    if (recording) {
+      const session = recordSessionRef.current
+      if (!session || !project) return
+      recordSessionRef.current = null
+      setRecording(false)
+      setRecordingBusy(true)
+      try {
+        if (session.drawTimer !== null) window.clearInterval(session.drawTimer)
+        if (session.stillTimer !== null) window.clearInterval(session.stillTimer)
+
+        const durationSec = Math.max(0.1, (Date.now() - session.startedAt) / 1000)
+        const lastStill = await window.harness.recording.captureStill().catch(() => null)
+        if (lastStill) session.stillFrames.push({ timeSec: durationSec, dataUrl: lastStill })
+
+        let videoBytes: Uint8Array | undefined
+        if (session.recorder && session.recorder.state !== 'inactive') {
+          await new Promise<void>((resolve) => {
+            session.recorder!.addEventListener('stop', () => resolve(), { once: true })
+            session.recorder!.stop()
+          })
+        }
+        if (session.chunks.length > 0) {
+          const blob = new Blob(session.chunks, { type: 'video/webm' })
+          videoBytes = new Uint8Array(await blob.arrayBuffer())
+        }
+        session.canvasStream?.getTracks().forEach((t) => t.stop())
+        session.stream?.getTracks().forEach((t) => t.stop())
+        session.videoEl?.pause()
+
+        const pack = await window.harness.recording.stop({
+          folder: project,
+          captureId: session.captureId,
+          durationSec,
+          ...(stageUrls.current ? { url: stageUrls.current } : {}),
+          ...(videoBytes ? { videoBytes } : {}),
+          stillFrames: session.stillFrames,
+        })
+        const target =
+          resolveAnnotationTarget(
+            annotationTargetPanelId,
+            focusedPanelId,
+            panels.map((p) => p.id),
+          ) ?? panels[0]?.id
+        if (target) addRecording(target, pack)
+      } finally {
+        setRecordingBusy(false)
+        setRecordingElapsedMs(0)
+      }
+      return
+    }
+
+    if (!project || !stageUrls.current) return
+    if (menuOpen) closeMenu()
+    if (runMenuOpen) closeRunMenu()
+    if (annotating) {
+      setAnnotating(false)
+      window.harness.stage.stopAnnotate()
+    }
+
+    const started = await window.harness.recording.start(project)
+    const startedAt = Date.now()
+    const stillFrames: { timeSec: number; dataUrl: string }[] = []
+    const firstStill = await window.harness.recording.captureStill().catch(() => null)
+    if (firstStill) stillFrames.push({ timeSec: 0, dataUrl: firstStill })
+
+    let stream: MediaStream | null = null
+    let canvasStream: MediaStream | null = null
+    let recorder: MediaRecorder | null = null
+    let videoEl: HTMLVideoElement | null = null
+    let drawTimer: number | null = null
+    const chunks: Blob[] = []
+
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: {
+          mandatory: {
+            chromeMediaSource: 'desktop',
+            chromeMediaSourceId: started.sourceId,
+          },
+        } as unknown as MediaTrackConstraints,
+      })
+      const crop = started.cropBounds
+      if (crop.width > 0 && crop.height > 0) {
+        videoEl = document.createElement('video')
+        videoEl.srcObject = stream
+        videoEl.muted = true
+        await videoEl.play()
+        const scale = Math.min(1, KEYFRAME_MAX_WIDTH / Math.max(1, crop.width))
+        const canvas = document.createElement('canvas')
+        canvas.width = Math.max(2, Math.round(crop.width * scale))
+        canvas.height = Math.max(2, Math.round(crop.height * scale))
+        const ctx = canvas.getContext('2d')
+        const dpr = window.devicePixelRatio || 1
+        drawTimer = window.setInterval(() => {
+          if (!ctx || !videoEl || videoEl.readyState < 2) return
+          ctx.drawImage(videoEl, crop.x * dpr, crop.y * dpr, crop.width * dpr, crop.height * dpr, 0, 0, canvas.width, canvas.height)
+        }, 100)
+        canvasStream = canvas.captureStream(10)
+        recorder = new MediaRecorder(canvasStream, { mimeType: 'video/webm' })
+        recorder.ondataavailable = (event) => {
+          if (event.data.size > 0) chunks.push(event.data)
+        }
+        recorder.start(250)
+      }
+    } catch {
+      // Headless/E2E or denied desktop capture falls back to periodic Stage still keyframes.
+    }
+
+    const stillTimer = window.setInterval(() => {
+      void window.harness.recording.captureStill().then((dataUrl) => {
+        if (dataUrl && recordSessionRef.current?.captureId === started.captureId) {
+          recordSessionRef.current.stillFrames.push({
+            timeSec: (Date.now() - startedAt) / 1000,
+            dataUrl,
+          })
+        }
+      }).catch(() => undefined)
+    }, 1500)
+
+    recordSessionRef.current = {
+      captureId: started.captureId,
+      startedAt,
+      stillFrames,
+      recorder,
+      chunks,
+      stream,
+      canvasStream,
+      drawTimer,
+      stillTimer,
+      videoEl,
+    }
+    setRecordingElapsedMs(0)
+    setRecording(true)
+  }
+
+  useEffect(() => {
     return () => {
       window.harness.stage.stopAnnotate()
+      const session = recordSessionRef.current
+      if (session) {
+        if (session.drawTimer !== null) window.clearInterval(session.drawTimer)
+        if (session.stillTimer !== null) window.clearInterval(session.stillTimer)
+        session.canvasStream?.getTracks().forEach((t) => t.stop())
+        session.stream?.getTracks().forEach((t) => t.stop())
+      }
     }
   }, [])
 
@@ -256,12 +428,38 @@ export function Stage() {
           className={`icon-button annotate-toggle${annotating ? ' active' : ''}`}
           aria-label="Annotate"
           aria-pressed={annotating}
-          disabled={!stageUrls.current}
+          disabled={!stageUrls.current || recording}
           title={annotating ? 'Done annotating (Esc)' : 'Annotate an element'}
           onClick={() => void toggleAnnotate()}
         >
           <MessageSquarePlus aria-hidden="true" />
         </button>
+        {recording ? (
+          <button
+            type="button"
+            className="record-pill"
+            aria-label="Stop recording"
+            aria-pressed="true"
+            title="Stop recording"
+            onClick={() => void toggleRecording()}
+          >
+            <span className="record-dot" aria-hidden="true" />
+            <span className="record-timer">{formatRecordingTimer(recordingElapsedMs)}</span>
+            <Square className="record-stop-icon" aria-hidden="true" />
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="icon-button record-toggle"
+            aria-label="Record"
+            aria-pressed="false"
+            disabled={!stageUrls.current || recordingBusy}
+            title={recordingBusy ? 'Building Context Pack…' : 'Record Stage'}
+            onClick={() => void toggleRecording()}
+          >
+            <Circle aria-hidden="true" />
+          </button>
+        )}
         {panels.length > 0 && (
           <select
             className="annotation-target-picker"

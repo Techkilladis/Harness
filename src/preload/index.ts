@@ -65,6 +65,13 @@ const api: HarnessApi = {
       }
     },
   },
+  recording: {
+    start: (folder) => ipcRenderer.invoke(IPC.recordingStart, folder),
+    captureStill: () => ipcRenderer.invoke(IPC.recordingCaptureStill),
+    stop: (payload) => ipcRenderer.invoke(IPC.recordingStop, payload),
+    discard: (folder, captureId) => ipcRenderer.invoke(IPC.recordingDiscard, folder, captureId),
+    prepareAgy: (folder, captureId) => ipcRenderer.invoke(IPC.recordingPrepareAgy, folder, captureId),
+  },
   update: {
     onReady: (listener) => {
       const handler = (_event: Electron.IpcRendererEvent, version: string) => listener(version)

@@ -11,5 +11,5 @@
     "isolatedModules": true,
     "noEmit": true
   },
-  "include": ["src/main", "src/preload", "src/agent-host", "src/shared", "e2e", "*.config.ts"]
+  "include": ["src/main", "src/preload", "src/agent-host", "src/capture-host", "src/shared", "e2e", "*.config.ts"]
 }

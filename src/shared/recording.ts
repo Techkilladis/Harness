@@ -1,0 +1,224 @@
+// Shared Recording types, keyframe selection, Context Pack markdown, and prompt formatting (P3.1).
+
+export type KeyframeReason = 'first' | 'last' | 'scene' | 'event'
+
+export interface RecordingEvent {
+  timeSec: number
+  kind: 'click' | 'key' | 'note'
+  label?: string
+}
+
+export interface TranscriptSegment {
+  startSec: number
+  endSec: number
+  text: string
+}
+
+export interface RecordingKeyframe {
+  filename: string
+  path: string
+  timeSec: number
+  reason: KeyframeReason
+  /** Optional base64 PNG data URL for renderer chip preview / inline Agent image delivery. */
+  dataUrl?: string
+}
+
+export interface ContextPack {
+  id: string
+  dir: string
+  durationSec: number
+  url?: string
+  keyframes: RecordingKeyframe[]
+  transcript: TranscriptSegment[]
+  events: RecordingEvent[]
+  contextMd: string
+  contextMdPath: string
+  videoPath?: string
+  audioPath?: string
+  createdAt: number
+  note?: string
+}
+
+export interface KeyframeCandidate {
+  timeSec: number
+  reason: KeyframeReason
+  /** Raw bytes or small signature used to drop near-duplicate adjacent frames. */
+  signature: Uint8Array
+  sourcePath?: string
+  dataUrl?: string
+}
+
+export const MAX_CONTEXT_PACK_KEYFRAMES = 20
+export const SCENE_CHANGE_THRESHOLD = 0.1
+export const KEYFRAME_MAX_WIDTH = 1280
+/** Normalized byte-distance threshold below which consecutive frames count as near-duplicates. */
+export const DEDUPE_DISTANCE_THRESHOLD = 0.02
+
+/** Formats a duration in seconds as `M:SS.s` (for context.md timelines). */
+export function formatTimelineClock(seconds: number): string {
+  const safe = Math.max(0, Number.isFinite(seconds) ? seconds : 0)
+  const mins = Math.floor(safe / 60)
+  const secs = safe - mins * 60
+  return `${mins}:${secs.toFixed(1).padStart(4, '0')}`
+}
+
+/** Formats elapsed recording milliseconds as `M:SS` (for the Record/Stop toolbar pill). */
+export function formatRecordingTimer(elapsedMs: number): string {
+  const totalSec = Math.max(0, Math.floor(elapsedMs / 1000))
+  const mins = Math.floor(totalSec / 60)
+  const secs = totalSec % 60
+  return `${mins}:${String(secs).padStart(2, '0')}`
+}
+
+/** Normalized L1 distance in [0, 1] between two equal-length byte signatures (or 1 if lengths differ). */
+export function signatureDistance(a: Uint8Array, b: Uint8Array): number {
+  if (a.length === 0 && b.length === 0) return 0
+  if (a.length !== b.length) return 1
+  let sum = 0
+  for (let i = 0; i < a.length; i++) sum += Math.abs((a[i] ?? 0) - (b[i] ?? 0))
+  return sum / (a.length * 255)
+}
+
+/**
+ * Deterministic keyframe selection:
+ * 1. Sort by timestamp.
+ * 2. Always keep first and last frames.
+ * 3. Drop consecutive near-duplicates (preserving `first` and `last`).
+ * 4. Cap at `maxCount` (default 20), evenly sampling interior frames when over the cap.
+ */
+export function selectKeyframes<T extends KeyframeCandidate>(
+  candidates: readonly T[],
+  options: { maxCount?: number; dedupeThreshold?: number } = {},
+): T[] {
+  const maxCount = Math.max(1, options.maxCount ?? MAX_CONTEXT_PACK_KEYFRAMES)
+  const dedupeThreshold = options.dedupeThreshold ?? DEDUPE_DISTANCE_THRESHOLD
+  if (candidates.length === 0) return []
+
+  const sorted = [...candidates].sort((a, b) => a.timeSec - b.timeSec)
+  if (sorted.length === 1) return [{ ...sorted[0]!, reason: 'first' }]
+
+  const first = { ...sorted[0]!, reason: 'first' as const }
+  const last = { ...sorted.at(-1)!, reason: 'last' as const }
+
+  // Dedupe interior frames against the previously kept frame (and keep `last` unconditionally).
+  const deduped: T[] = [first]
+  for (let i = 1; i < sorted.length - 1; i++) {
+    const candidate = sorted[i]!
+    const prev = deduped.at(-1)!
+    if (signatureDistance(prev.signature, candidate.signature) >= dedupeThreshold) {
+      deduped.push(candidate)
+    }
+  }
+  deduped.push(last)
+
+  if (deduped.length <= maxCount) return deduped
+  if (maxCount === 1) return [deduped[0]!]
+  if (maxCount === 2) return [deduped[0]!, deduped.at(-1)!]
+
+  // Evenly sample interior frames to stay deterministically within maxCount.
+  const interior = deduped.slice(1, -1)
+  const keepInterior = maxCount - 2
+  const sampled: T[] = [deduped[0]!]
+  for (let i = 0; i < keepInterior; i++) {
+    const idx = Math.round((i * (interior.length - 1)) / Math.max(1, keepInterior - 1))
+    sampled.push(interior[idx]!)
+  }
+  sampled.push(deduped.at(-1)!)
+  return sampled
+}
+
+/** Renders a deterministic `context.md` aligning keyframes, transcript, and input events on one clock. */
+export function buildContextMarkdown(input: {
+  id: string
+  durationSec: number
+  url?: string
+  keyframes: readonly RecordingKeyframe[]
+  transcript: readonly TranscriptSegment[]
+  events: readonly RecordingEvent[]
+  note?: string
+}): string {
+  const lines: string[] = [
+    `# Recording Context Pack`,
+    '',
+    `- **ID:** \`${input.id}\``,
+    `- **Duration:** ${input.durationSec.toFixed(1)}s`,
+  ]
+  if (input.url) lines.push(`- **URL:** ${input.url}`)
+  lines.push(`- **Keyframes:** ${input.keyframes.length}`)
+  if (input.note) lines.push(`- **Note:** ${input.note}`)
+
+  type TimelineItem = { timeSec: number; order: number; text: string }
+  const timeline: TimelineItem[] = []
+  for (const kf of input.keyframes) {
+    timeline.push({
+      timeSec: kf.timeSec,
+      order: 0,
+      text: `**Keyframe** (${kf.reason}): \`${kf.filename}\``,
+    })
+  }
+  for (const ev of input.events) {
+    const detail = ev.label ? ` — ${ev.label}` : ''
+    timeline.push({
+      timeSec: ev.timeSec,
+      order: 1,
+      text: `**Event** (${ev.kind})${detail}`,
+    })
+  }
+  for (const seg of input.transcript) {
+    timeline.push({
+      timeSec: seg.startSec,
+      order: 2,
+      text: `**Transcript:** "${seg.text.trim()}"`,
+    })
+  }
+  timeline.sort((a, b) => a.timeSec - b.timeSec || a.order - b.order)
+
+  lines.push('', '## Timeline', '')
+  if (timeline.length === 0) {
+    lines.push('_No keyframes, events, or transcript captured._')
+  } else {
+    for (const item of timeline) {
+      lines.push(`- \`${formatTimelineClock(item.timeSec)}\` ${item.text}`)
+    }
+  }
+
+  return `${lines.join('\n')}\n`
+}
+
+/** Appends a `## Recordings (n)` block to a user prompt for attached Context Packs. */
+export function formatPromptWithRecordings(
+  prompt: string,
+  packs: readonly ContextPack[],
+  options: { mentionPaths?: Record<string, string> } = {},
+): string {
+  if (packs.length === 0) return prompt
+  const lines = [`## Recordings (${packs.length})`, '']
+  for (const pack of packs) {
+    const refPath = options.mentionPaths?.[pack.id] ?? pack.contextMdPath
+    const kfList = pack.keyframes.map((k) => k.filename).join(', ')
+    const tail = kfList ? ` — keyframes: ${kfList}` : ''
+    lines.push(`- \`${pack.id}\` (${pack.durationSec.toFixed(1)}s) @${refPath}${tail}`)
+    if (pack.note) lines.push(`  - Note: ${pack.note}`)
+  }
+  const block = lines.join('\n')
+  return prompt.trim() ? `${prompt}\n\n${block}` : block
+}
+
+/** Messages between main and the Capture host utilityProcess. */
+export type MainToCaptureHost = {
+  type: 'build-pack'
+  requestId: string
+  captureId: string
+  capturesDir: string
+  durationSec: number
+  url?: string
+  videoBytes?: Uint8Array
+  wavBytes?: Uint8Array
+  stillFrames?: { timeSec: number; dataUrl: string }[]
+  events?: RecordingEvent[]
+  transcript?: TranscriptSegment[]
+}
+
+export type CaptureHostToMain =
+  | { type: 'pack-ready'; requestId: string; pack: ContextPack }
+  | { type: 'pack-error'; requestId: string; error: string }

@@ -20,6 +20,7 @@ import {
   type SlashMenuEntry,
 } from '../../shared/composer'
 import { formatPromptWithLogs } from '../../shared/console'
+import { formatPromptWithRecordings, formatRecordingTimer, MAX_CONTEXT_PACK_KEYFRAMES, type ContextPack } from '../../shared/recording'
 import { isUntestedVersion, TESTED_VERSIONS, usageNotice } from '../../shared/edge-signals'
 import { AGENT_NAMES, formatResetTime } from '../agents'
 import type { PanelState } from '../chat'
@@ -42,6 +43,8 @@ const PERMISSION_MODES: { value: PermissionMode; label: string; description: str
 function capitalize(value: string): string {
   return value.length > 0 ? value[0]!.toUpperCase() + value.slice(1) : value
 }
+
+const EMPTY_RECORDINGS: ContextPack[] = []
 
 function readImage(file: File): Promise<ImageAttachment | null> {
   return new Promise((resolve) => {
@@ -103,6 +106,10 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
   const dismissCrashOffer = useHarness((s) => s.dismissCrashOffer)
   const removeAttachedLog = useHarness((s) => s.removeAttachedLog)
   const clearAttachedLogs = useHarness((s) => s.clearAttachedLogs)
+  const panelRecordings = useHarness((s) => s.attachedRecordings[panel.id] ?? EMPTY_RECORDINGS)
+  const discardRecording = useHarness((s) => s.discardRecording)
+  const clearAttachedRecordings = useHarness((s) => s.clearAttachedRecordings)
+  const project = useHarness((s) => s.project)
   const panelAnnotations = allAnnotations.filter(
     (annotation) => annotation.panelId === panel.id && annotation.status !== 'sent',
   )
@@ -299,9 +306,11 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
 
   async function send() {
     const prompt = draft.trim()
-    if (!prompt && images.length === 0 && panelAnnotations.length === 0 && panelLogs.length === 0) return
+    if (!prompt && images.length === 0 && panelAnnotations.length === 0 && panelLogs.length === 0 && panelRecordings.length === 0) return
     const bareCommand =
-      images.length === 0 && panelAnnotations.length === 0 && panelLogs.length === 0 ? /^\/([^\s]+)$/.exec(prompt) : null
+      images.length === 0 && panelAnnotations.length === 0 && panelLogs.length === 0 && panelRecordings.length === 0
+        ? /^\/([^\s]+)$/.exec(prompt)
+        : null
     if (bareCommand) {
       const entry = allCommands.find((c) => c.name === bareCommand[1])
       if (entry && (entry.action === 'map' || entry.action === 'hint')) {
@@ -309,9 +318,26 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
         return
       }
     }
-    const promptWithLogs = formatPromptWithLogs(prompt, panelLogs)
+    let promptBody = formatPromptWithLogs(prompt, panelLogs)
+    const recordingImages: ImageAttachment[] = []
+    if (panelRecordings.length > 0) {
+      const mentionPaths: Record<string, string> = {}
+      for (const pack of panelRecordings) {
+        if (panel.agent === 'antigravity' && project) {
+          mentionPaths[pack.id] = await window.harness.recording.prepareAgy(project, pack.id)
+        }
+        for (const kf of pack.keyframes) {
+          if (recordingImages.length >= MAX_CONTEXT_PACK_KEYFRAMES) break
+          if (!kf.dataUrl) continue
+          const converted = imageFromDataUrl(`${pack.id}-${kf.filename}`, kf.dataUrl)
+          if (converted) recordingImages.push(converted)
+        }
+      }
+      promptBody = formatPromptWithRecordings(promptBody, panelRecordings, { mentionPaths })
+    }
+    const baseImages = [...images, ...recordingImages]
     if (panelAnnotations.length > 0) {
-      const budget = Math.max(0, MAX_ANNOTATION_IMAGES - images.length)
+      const budget = Math.max(0, MAX_ANNOTATION_IMAGES - baseImages.length)
       const { snapshotGroups, cropAnnotations } = planAnnotationImages(panelAnnotations, budget)
       const snapshots: ImageAttachment[] = []
       for (const group of snapshotGroups) {
@@ -328,14 +354,15 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
         if (crop) snapshots.push(crop)
       }
       const batch = panelAnnotations.map(({ panelId: _panelId, status: _status, ...rest }) => rest)
-      sendPrompt(panel.id, formatAnnotationsPrompt(promptWithLogs, panelAnnotations), [...images, ...snapshots], batch)
+      sendPrompt(panel.id, formatAnnotationsPrompt(promptBody, panelAnnotations), [...baseImages, ...snapshots], batch)
       markAnnotationsSent(panelAnnotations.map((annotation) => annotation.id))
     } else {
-      sendPrompt(panel.id, promptWithLogs, images)
+      sendPrompt(panel.id, promptBody, baseImages)
     }
     setDraft('')
     setImages([])
     if (panelLogs.length > 0) clearAttachedLogs(panel.id)
+    if (panelRecordings.length > 0) clearAttachedRecordings(panel.id)
     setAttachError(null)
     setTrigger(null)
     setTerminalHint(null)
@@ -855,6 +882,29 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
               ×
             </button>
           </div>
+        )}
+        {panelRecordings.length > 0 && (
+          <ul className="recording-chips" aria-label="Recordings">
+            {panelRecordings.map((pack) => (
+              <li key={pack.id} className="recording-chip">
+                {pack.keyframes[0]?.dataUrl && (
+                  <img className="recording-chip-thumb" src={pack.keyframes[0].dataUrl} alt="" />
+                )}
+                <span className="recording-chip-label">
+                  Recording · {formatRecordingTimer(pack.durationSec * 1000)} ({pack.keyframes.length}{' '}
+                  {pack.keyframes.length === 1 ? 'keyframe' : 'keyframes'})
+                </span>
+                <button
+                  type="button"
+                  className="ghost attachment-remove"
+                  aria-label={`Remove recording ${pack.id}`}
+                  onClick={() => void discardRecording(panel.id, pack.id)}
+                >
+                  ×
+                </button>
+              </li>
+            ))}
+          </ul>
         )}
         {panelLogs.length > 0 && (
           <ul className="log-chips" aria-label="Attached logs">
