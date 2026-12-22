@@ -4,9 +4,11 @@ import { extname, join, resolve, sep } from 'node:path'
 import {
   autoPlaceFrames,
   CANVAS_POINTER_LINE,
+  parseDesignTokens,
   parseFrameWidth,
   roundPosition,
   type CanvasFrame,
+  type DesignToken,
   type FramePosition,
 } from '../shared/canvas'
 
@@ -85,6 +87,16 @@ export function updateBoardPositions(projectFolder: string, updates: Record<stri
     positions[name] = roundPosition(pos)
   }
   writeFileSync(join(designDir, 'board.json'), `${JSON.stringify({ ...base, positions }, null, 2)}\n`, 'utf8')
+}
+
+export function readDesignTokens(projectFolder: string): DesignToken[] {
+  const tokensPath = join(projectFolder, DESIGN_DIR_NAME, 'tokens.css')
+  if (!existsSync(tokensPath)) return []
+  try {
+    return parseDesignTokens(readFileSync(tokensPath, 'utf8'))
+  } catch {
+    return []
+  }
 }
 
 export function listCanvasFrames(projectFolder: string): CanvasFrame[] {

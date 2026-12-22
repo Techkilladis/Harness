@@ -32,11 +32,19 @@ export interface CanvasFrame {
   hasTokensCss: boolean
 }
 
+export interface DesignToken {
+  name: string
+  value: string
+}
+
+export type CanvasStyleProperty = 'color' | 'background-color'
+
 export interface CanvasOpenResult {
   frames: CanvasFrame[]
   readmeCreated: boolean
   instructionFiles: string[]
   hasTokensCss: boolean
+  tokens: DesignToken[]
 }
 
 export type CanvasBridgeMessage =
@@ -66,6 +74,18 @@ export type FrameTextPatchResult =
   | { status: 'unchanged' | 'patched'; dataId: string; previousText: string; text: string }
   | { status: 'error'; reason: 'missing' | 'duplicate' | 'no-text'; message: string }
 
+export type FrameStylePatchResult =
+  | { status: 'unchanged' | 'patched'; dataId: string; property: CanvasStyleProperty; previousValue: string | null; value: string | null }
+  | { status: 'error'; reason: 'missing' | 'duplicate'; message: string }
+
+export type FrameDeletePatchResult =
+  | { status: 'patched'; dataId?: string; offset: number; html: string }
+  | { status: 'error'; reason: 'missing' | 'duplicate'; message: string }
+
+export type FrameRestorePatchResult =
+  | { status: 'patched'; dataId?: string }
+  | { status: 'error'; reason: 'missing' | 'invalid-offset'; message: string }
+
 // Discriminated union so future edit kinds (text, colour, delete) share the same undo/redo stack.
 export type CanvasHistoryEntry =
   | {
@@ -81,6 +101,24 @@ export type CanvasHistoryEntry =
       dataId: string
       from: string
       to: string
+    }
+  | {
+      kind: 'style'
+      frame: string
+      file: string
+      dataId: string
+      property: CanvasStyleProperty
+      from: string | null
+      to: string | null
+    }
+  | {
+      kind: 'delete'
+      frame: string
+      file: string
+      selector: string
+      dataId?: string
+      offset: number
+      html: string
     }
 
 export interface CanvasHistory {
@@ -101,6 +139,9 @@ export function pushCanvasHistory(history: CanvasHistory, entry: CanvasHistoryEn
     return history
   }
   if (entry.kind === 'text' && entry.from === entry.to) {
+    return history
+  }
+  if (entry.kind === 'style' && entry.from === entry.to) {
     return history
   }
   return { past: [...history.past, entry], future: [] }
@@ -131,6 +172,21 @@ const WIDTH_RE = /\bwidth\s*=\s*(\d+)/i
 
 export function normalizeStageMode(mode: unknown): StageMode {
   return mode === 'canvas' ? 'canvas' : 'app'
+}
+
+const CSS_COMMENT_RE = /\/\*[\s\S]*?\*\//g
+const CSS_CUSTOM_PROP_RE = /(--[a-zA-Z0-9_-]+)\s*:\s*([^;{}]+?)\s*(?:;|\})/g
+
+/** Parses CSS custom properties (`--token: value`) from `design/tokens.css`, deduplicating by last declaration. */
+export function parseDesignTokens(css: string): DesignToken[] {
+  const cleaned = css.replace(CSS_COMMENT_RE, '')
+  const map = new Map<string, string>()
+  for (const match of cleaned.matchAll(CSS_CUSTOM_PROP_RE)) {
+    const name = match[1]!
+    const value = match[2]!.trim()
+    if (name && value) map.set(name, value)
+  }
+  return [...map.entries()].map(([name, value]) => ({ name, value }))
 }
 
 /** Parses `<meta name="harness:frame" content="width=390">`, defaulting to 1440. */

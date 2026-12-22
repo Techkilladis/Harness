@@ -2,7 +2,18 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { patchFrameAddDataId, patchFrameFileDataId, patchFrameFileText, patchFrameText } from './frame-patch'
+import {
+  patchFrameAddDataId,
+  patchFrameDelete,
+  patchFrameFileDataId,
+  patchFrameFileDelete,
+  patchFrameFileRestore,
+  patchFrameFileStyle,
+  patchFrameFileText,
+  patchFrameRestore,
+  patchFrameStyle,
+  patchFrameText,
+} from './frame-patch'
 
 const fixturesDir = resolve('src/main/__fixtures__/frame-patch')
 
@@ -295,6 +306,235 @@ describe('patchFrameText (golden files)', () => {
         text: 'Nope',
       })
       expect(outside.status).toBe('error')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('patchFrameStyle (golden files)', () => {
+  it('adds style attribute and missing data-id in one byte-preserving patch', () => {
+    const input = readFileSync(join(fixturesDir, 'style-add.input.html'), 'utf8')
+    const golden = readFileSync(join(fixturesDir, 'style-add.golden.html'), 'utf8')
+    const result = patchFrameStyle(input, {
+      selector: 'main.card > h1.title',
+      newDataId: 'title-1',
+      property: 'color',
+      value: 'var(--canvas-accent)',
+    })
+    expect(result).toEqual({
+      status: 'patched',
+      html: golden,
+      dataId: 'title-1',
+      property: 'color',
+      previousValue: null,
+      value: 'var(--canvas-accent)',
+    })
+  })
+
+  it('updates an existing CSS property inside style attribute without disturbing sibling declarations', () => {
+    const input = readFileSync(join(fixturesDir, 'style-update.input.html'), 'utf8')
+    const golden = readFileSync(join(fixturesDir, 'style-update.golden.html'), 'utf8')
+    const result = patchFrameStyle(input, {
+      selector: '[data-id="btn-1"]',
+      dataId: 'btn-1',
+      property: 'color',
+      value: 'var(--canvas-accent)',
+    })
+    expect(result).toEqual({
+      status: 'patched',
+      html: golden,
+      dataId: 'btn-1',
+      property: 'color',
+      previousValue: '#111111',
+      value: 'var(--canvas-accent)',
+    })
+  })
+
+  it('appends background-color without touching color, and removes property cleanly when value is null', () => {
+    const start = '<body><div data-id="d1" style="color: #111111">Box</div></body>'
+    const added = patchFrameStyle(start, {
+      selector: '[data-id="d1"]',
+      dataId: 'd1',
+      property: 'background-color',
+      value: '#2563eb',
+    })
+    expect(added).toEqual({
+      status: 'patched',
+      html: '<body><div data-id="d1" style="color: #111111; background-color: #2563eb">Box</div></body>',
+      dataId: 'd1',
+      property: 'background-color',
+      previousValue: null,
+      value: '#2563eb',
+    })
+
+    if (added.status === 'patched') {
+      const reverted = patchFrameStyle(added.html, {
+        selector: '[data-id="d1"]',
+        dataId: 'd1',
+        property: 'background-color',
+        value: null,
+      })
+      expect(reverted).toEqual({
+        status: 'patched',
+        html: start,
+        dataId: 'd1',
+        property: 'background-color',
+        previousValue: '#2563eb',
+        value: null,
+      })
+    }
+  })
+
+  it('removes the entire style attribute when reverting the only property', () => {
+    const styled = '<body><p data-id="p1" style="color: #ff0000">Hi</p></body>'
+    const reverted = patchFrameStyle(styled, {
+      selector: '[data-id="p1"]',
+      dataId: 'p1',
+      property: 'color',
+      value: null,
+    })
+    expect(reverted).toEqual({
+      status: 'patched',
+      html: '<body><p data-id="p1">Hi</p></body>',
+      dataId: 'p1',
+      property: 'color',
+      previousValue: '#ff0000',
+      value: null,
+    })
+  })
+
+  it('returns unchanged when value matches and data-id already exists', () => {
+    const input = '<body><p data-id="p1" style="color: var(--canvas-fg)">Hi</p></body>'
+    expect(
+      patchFrameStyle(input, {
+        selector: '[data-id="p1"]',
+        dataId: 'p1',
+        property: 'color',
+        value: 'var(--canvas-fg)',
+      }),
+    ).toEqual({
+      status: 'unchanged',
+      html: input,
+      dataId: 'p1',
+      property: 'color',
+      previousValue: 'var(--canvas-fg)',
+      value: 'var(--canvas-fg)',
+    })
+  })
+
+  it('refuses duplicate data-id and reports missing elements', () => {
+    const dup = '<body><p data-id="d">A</p><p data-id="d">B</p></body>'
+    const dupRes = patchFrameStyle(dup, { selector: '[data-id="d"]', dataId: 'd', property: 'color', value: '#000' })
+    expect(dupRes.status).toBe('error')
+    if (dupRes.status === 'error') expect(dupRes.reason).toBe('duplicate')
+
+    const missRes = patchFrameStyle('<body><p>A</p></body>', {
+      selector: '[data-id="gone"]',
+      dataId: 'gone',
+      property: 'color',
+      value: '#000',
+    })
+    expect(missRes.status).toBe('error')
+    if (missRes.status === 'error') expect(missRes.reason).toBe('missing')
+  })
+
+  it('re-reads and patches style on disk inside design/ only', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'harness-patch-style-'))
+    try {
+      mkdirSync(join(dir, 'design'), { recursive: true })
+      const framePath = join(dir, 'design', 'home.html')
+      writeFileSync(framePath, '<body><h1 id="t">Hi</h1></body>\n', 'utf8')
+      const res = patchFrameFileStyle(dir, 'design/home.html', {
+        selector: 'h1#t',
+        newDataId: 't1',
+        property: 'background-color',
+        value: 'var(--canvas-bg)',
+      })
+      expect(res).toEqual({
+        status: 'patched',
+        dataId: 't1',
+        property: 'background-color',
+        previousValue: null,
+        value: 'var(--canvas-bg)',
+      })
+      expect(readFileSync(framePath, 'utf8')).toBe('<body><h1 id="t" data-id="t1" style="background-color: var(--canvas-bg)">Hi</h1></body>\n')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('patchFrameDelete & patchFrameRestore (golden files)', () => {
+  it('deletes an element leaving all other bytes identical, and restores byte-for-byte', () => {
+    const input = readFileSync(join(fixturesDir, 'delete-basic.input.html'), 'utf8')
+    const golden = readFileSync(join(fixturesDir, 'delete-basic.golden.html'), 'utf8')
+    const deleted = patchFrameDelete(input, { selector: '[data-id="gone"]', dataId: 'gone' })
+    expect(deleted.status).toBe('patched')
+    if (deleted.status !== 'patched') return
+    expect(deleted.html).toBe(golden)
+    expect(deleted.dataId).toBe('gone')
+    expect(deleted.deletedHtml).toBe('<button data-id="gone">Delete me</button>')
+
+    const restored = patchFrameRestore(deleted.html, { offset: deleted.offset, html: deleted.deletedHtml })
+    expect(restored).toEqual({ status: 'patched', html: input })
+  })
+
+  it('deletes a nested element subtree cleanly', () => {
+    const input = readFileSync(join(fixturesDir, 'delete-nested.input.html'), 'utf8')
+    const golden = readFileSync(join(fixturesDir, 'delete-nested.golden.html'), 'utf8')
+    const deleted = patchFrameDelete(input, { selector: '[data-id="card"]', dataId: 'card' })
+    expect(deleted.status).toBe('patched')
+    if (deleted.status !== 'patched') return
+    expect(deleted.html).toBe(golden)
+    expect(patchFrameRestore(deleted.html, { offset: deleted.offset, html: deleted.deletedHtml })).toEqual({
+      status: 'patched',
+      html: input,
+    })
+  })
+
+  it('deletes a self-closing void element cleanly', () => {
+    const input = '<body><input data-id="email" type="email" /><span>ok</span></body>'
+    const deleted = patchFrameDelete(input, { selector: '[data-id="email"]', dataId: 'email' })
+    expect(deleted.status).toBe('patched')
+    if (deleted.status !== 'patched') return
+    expect(deleted.html).toBe('<body><span>ok</span></body>')
+    expect(deleted.deletedHtml).toBe('<input data-id="email" type="email" />')
+  })
+
+  it('refuses duplicate data-id and reports missing element on delete', () => {
+    const dup = '<body><p data-id="d">A</p><p data-id="d">B</p></body>'
+    const dupRes = patchFrameDelete(dup, { selector: '[data-id="d"]', dataId: 'd' })
+    expect(dupRes.status).toBe('error')
+    if (dupRes.status === 'error') expect(dupRes.reason).toBe('duplicate')
+
+    const missRes = patchFrameDelete('<body><p>A</p></body>', { selector: '[data-id="gone"]', dataId: 'gone' })
+    expect(missRes.status).toBe('error')
+    if (missRes.status === 'error') expect(missRes.reason).toBe('missing')
+  })
+
+  it('reports invalid-offset when restoring past EOF', () => {
+    const res = patchFrameRestore('<body></body>', { offset: 999, html: '<p>x</p>' })
+    expect(res.status).toBe('error')
+    if (res.status === 'error') expect(res.reason).toBe('invalid-offset')
+  })
+
+  it('deletes and restores on disk inside design/', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'harness-patch-del-'))
+    try {
+      mkdirSync(join(dir, 'design'), { recursive: true })
+      const framePath = join(dir, 'design', 'home.html')
+      const original = '<body><p data-id="a">A</p><p data-id="b">B</p></body>\n'
+      writeFileSync(framePath, original, 'utf8')
+
+      const del = patchFrameFileDelete(dir, 'design/home.html', { selector: '[data-id="a"]', dataId: 'a' })
+      expect(del.status).toBe('patched')
+      if (del.status !== 'patched') return
+      expect(readFileSync(framePath, 'utf8')).toBe('<body><p data-id="b">B</p></body>\n')
+
+      const res = patchFrameFileRestore(dir, 'design/home.html', { offset: del.offset, html: del.html, dataId: del.dataId })
+      expect(res).toEqual({ status: 'patched', dataId: 'a' })
+      expect(readFileSync(framePath, 'utf8')).toBe(original)
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }

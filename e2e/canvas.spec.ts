@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 import { cpSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { openProject, tempDir } from './harness'
+import { openProject, sendPrompt, tempDir } from './harness'
 
 const fixtureDesignDir = resolve('test/fixtures/design')
 
@@ -513,6 +513,236 @@ test('Canvas text edit and patch engine: popover edit, double-click inline edit,
     await win.keyboard.press('Control+z')
     await expect(toast).toBeVisible({ timeout: 5000 })
     await expect(toast).toContainText(/not found/i)
+  } finally {
+    await harness.close()
+  }
+})
+
+test('Colour and delete: tokens.css writes var(--token), hex picker without tokens.css, delete + undo', async () => {
+  // Part A: With tokens.css -> swatches write var(--token), delete removes element, Ctrl+Z restores both
+  const userData = tempDir()
+  const folder = tempDir()
+  cpSync(fixtureDesignDir, join(folder, 'design'), { recursive: true })
+  const mobilePath = join(folder, 'design', 'mobile-login.html')
+  const originalHtml = readFileSync(mobilePath, 'utf8')
+  writeFileSync(
+    join(folder, 'design', 'board.json'),
+    JSON.stringify({
+      positions: {
+        'mobile-login.html': { x: 0, y: 0 },
+        'home.html': { x: 1600, y: 0 },
+        'pricing.html': { x: 3200, y: 0 },
+        'standalone.html': { x: 4800, y: 0 },
+      },
+    }),
+    'utf8',
+  )
+
+  const first = await openProject(undefined, 'Claude', { userData, folder })
+  try {
+    const win = first.window
+    await win.getByRole('button', { name: 'Canvas' }).click()
+    const canvas = win.getByRole('region', { name: 'Design Canvas' })
+    await expect(canvas).toBeVisible()
+    await canvas.getByRole('button', { name: 'Reset view' }).click()
+    await canvas.getByRole('button', { name: 'Select' }).click()
+    const overlay = canvas.locator('[data-frame-overlay="mobile-login.html"]')
+    await expect(overlay).toHaveAttribute('data-frozen', 'true', { timeout: 5000 })
+
+    const mobileFrame = canvas.locator('[data-frame-name="mobile-login.html"] iframe').contentFrame()
+    const headingBox = await mobileFrame.locator('h1').boundingBox()
+    expect(headingBox).not.toBeNull()
+
+    // Click h1 -> Colour tab -> click --canvas-accent swatch for text colour
+    await win.mouse.click(headingBox!.x + headingBox!.width / 2, headingBox!.y + headingBox!.height / 2)
+    const commentDialog = canvas.getByRole('dialog', { name: 'Add annotation' })
+    await expect(commentDialog).toBeVisible()
+    await commentDialog.getByRole('tab', { name: 'Colour' }).click()
+    const colourDialog = canvas.getByRole('dialog', { name: 'Edit colour' })
+    await colourDialog.getByRole('button', { name: 'Set Text colour to --canvas-accent' }).click()
+    await expect(colourDialog).toBeHidden()
+
+    await expect
+      .poll(() => readFileSync(mobilePath, 'utf8'), { timeout: 5000 })
+      .toMatch(/<h1 data-id="el-[0-9a-f]+" style="color: var\(--canvas-accent\)">Sign in<\/h1>/)
+    const afterStyle = readFileSync(mobilePath, 'utf8')
+    await expect(overlay).toHaveAttribute('data-frozen', 'true', { timeout: 5000 })
+
+    // Delete h1 via popover Delete button
+    const headingBox2 = await mobileFrame.locator('h1').boundingBox()
+    expect(headingBox2).not.toBeNull()
+    await new Promise((r) => setTimeout(r, 1100))
+    await win.mouse.click(headingBox2!.x + headingBox2!.width / 2, headingBox2!.y + headingBox2!.height / 2)
+    await expect(commentDialog).toBeVisible()
+    await commentDialog.getByRole('tab', { name: 'Colour' }).click()
+    await canvas.getByRole('button', { name: 'Delete element' }).click()
+    await expect(colourDialog).toBeHidden()
+
+    await expect
+      .poll(() => readFileSync(mobilePath, 'utf8'), { timeout: 5000 })
+      .not.toContain('Sign in')
+
+    // Ctrl+Z restores deleted element byte-for-byte
+    await new Promise((r) => setTimeout(r, 1100))
+    await win.keyboard.press('Control+z')
+    await expect
+      .poll(() => readFileSync(mobilePath, 'utf8'), { timeout: 5000 })
+      .toBe(afterStyle)
+
+    // Ctrl+Z again reverts the colour style attribute
+    await new Promise((r) => setTimeout(r, 1100))
+    await win.keyboard.press('Control+z')
+    await expect
+      .poll(() => readFileSync(mobilePath, 'utf8'), { timeout: 5000 })
+      .toMatch(/<h1 data-id="el-[0-9a-f]+">Sign in<\/h1>/)
+    expect(originalHtml).toContain('<h1>Sign in</h1>')
+  } finally {
+    await first.harness.close()
+  }
+
+  // Part B: Without tokens.css -> hex picker writes #rrggbb
+  const userDataNoTokens = tempDir()
+  const folderNoTokens = tempDir()
+  cpSync(fixtureDesignDir, join(folderNoTokens, 'design'), { recursive: true })
+  const tokensPath = join(folderNoTokens, 'design', 'tokens.css')
+  const { rmSync } = await import('node:fs')
+  rmSync(tokensPath, { force: true })
+  const standalonePath = join(folderNoTokens, 'design', 'standalone.html')
+  writeFileSync(
+    join(folderNoTokens, 'design', 'board.json'),
+    JSON.stringify({
+      positions: {
+        'standalone.html': { x: 0, y: 0 },
+        'home.html': { x: 1600, y: 0 },
+        'mobile-login.html': { x: 3200, y: 0 },
+        'pricing.html': { x: 4800, y: 0 },
+      },
+    }),
+    'utf8',
+  )
+
+  const second = await openProject(undefined, 'Claude', { userData: userDataNoTokens, folder: folderNoTokens })
+  try {
+    const win = second.window
+    await win.getByRole('button', { name: 'Canvas' }).click()
+    const canvas = win.getByRole('region', { name: 'Design Canvas' })
+    await expect(canvas).toBeVisible()
+    await canvas.getByRole('button', { name: 'Reset view' }).click()
+    await canvas.getByRole('button', { name: 'Select' }).click()
+    const overlay = canvas.locator('[data-frame-overlay="standalone.html"]')
+    await expect(overlay).toHaveAttribute('data-frozen', 'true', { timeout: 5000 })
+
+    const frame = canvas.locator('[data-frame-name="standalone.html"] iframe').contentFrame()
+    const hBox = await frame.locator('h1').boundingBox()
+    expect(hBox).not.toBeNull()
+
+    await win.mouse.click(hBox!.x + hBox!.width / 2, hBox!.y + hBox!.height / 2)
+    const commentDialog = canvas.getByRole('dialog', { name: 'Add annotation' })
+    await expect(commentDialog).toBeVisible()
+    await commentDialog.getByRole('tab', { name: 'Colour' }).click()
+    const colourDialog = canvas.getByRole('dialog', { name: 'Edit colour' })
+    const picker = colourDialog.getByLabel('Text colour')
+    await picker.fill('#e11d48')
+    await colourDialog.getByRole('button', { name: 'Apply text' }).click()
+    await expect(colourDialog).toBeHidden()
+
+    await expect
+      .poll(() => readFileSync(standalonePath, 'utf8'), { timeout: 5000 })
+      .toContain('style="color: #e11d48"')
+  } finally {
+    await second.harness.close()
+  }
+})
+
+test('Overlap badge shows on a Frame touched by an Agent turn-diff and last write wins', async () => {
+  const userData = tempDir()
+  const folder = tempDir()
+  cpSync(fixtureDesignDir, join(folder, 'design'), { recursive: true })
+  const mobilePath = join(folder, 'design', 'mobile-login.html')
+  const originalHtml = readFileSync(mobilePath, 'utf8')
+  const transcriptDir = tempDir()
+  const transcriptPath = join(transcriptDir, 'write-frame.jsonl')
+  const baseTranscript = readFileSync(resolve('test/fixtures/claude/write-approved.jsonl'), 'utf8')
+  // Keep valid frame HTML and the real project path so both Select and overlap matching work.
+  // Use different content from the file on disk so diff-tracker emits a non-empty turn-diff.
+  const agentHtml = originalHtml.replace('Sign in', 'Agent Sign in')
+  const patchedTranscript = baseTranscript
+    .trim()
+    .split(/\r?\n/)
+    .map((line) => {
+      const obj = JSON.parse(line)
+      if (obj.type === 'assistant') {
+        for (const block of obj.message?.content ?? []) {
+          if (block.type === 'tool_use' && block.name === 'Write') {
+            block.input = { file_path: mobilePath, content: agentHtml }
+          }
+        }
+        if (obj.wire_tool_inputs?.toolu_01DJEKFxS7tgTxdvmBA1SA5G) {
+          obj.wire_tool_inputs.toolu_01DJEKFxS7tgTxdvmBA1SA5G = { file_path: mobilePath, content: agentHtml }
+        }
+      } else if (obj.type === 'harness:can_use_tool') {
+        obj.description = 'design/mobile-login.html'
+        obj.input = { file_path: mobilePath, content: agentHtml }
+        if (obj.answer?.updatedInput) {
+          obj.answer.updatedInput = { file_path: mobilePath, content: agentHtml }
+        }
+      } else if (obj.type === 'user' && obj.tool_use_result) {
+        obj.tool_use_result.filePath = mobilePath
+        obj.tool_use_result.content = agentHtml
+      }
+      return JSON.stringify(obj)
+    })
+    .join('\n') + '\n'
+  writeFileSync(transcriptPath, patchedTranscript, 'utf8')
+  writeFileSync(
+    join(folder, 'design', 'board.json'),
+    JSON.stringify({
+      positions: {
+        'mobile-login.html': { x: 0, y: 0 },
+        'home.html': { x: 1600, y: 0 },
+        'pricing.html': { x: 3200, y: 0 },
+        'standalone.html': { x: 4800, y: 0 },
+      },
+    }),
+    'utf8',
+  )
+
+  const { harness, window: win, panel: claude } = await openProject(transcriptPath, 'Claude', { userData, folder })
+  try {
+    await sendPrompt(claude, 'Update design/mobile-login.html')
+    const approveBtn = claude.getByRole('button', { name: 'Approve', exact: true })
+    await expect(approveBtn).toBeVisible()
+    // Simulate the Agent writing the file to disk during its tool call so diff-tracker records the change.
+    writeFileSync(mobilePath, agentHtml, 'utf8')
+    await approveBtn.click()
+    await expect(claude.locator('.diff-block > summary')).toContainText('1 file changed')
+
+    await win.getByRole('button', { name: 'Canvas' }).click()
+    const canvas = win.getByRole('region', { name: 'Design Canvas' })
+    await expect(canvas).toBeVisible()
+    const mobileCard = canvas.locator('[data-frame-name="mobile-login.html"]')
+    const badge = mobileCard.getByRole('status', { name: /^Overlap:/ })
+    await expect(badge).toBeVisible({ timeout: 5000 })
+    await expect(badge).toHaveAttribute('title', /design\/mobile-login\.html/)
+
+    // Last write wins: user can still patch text on the overlapping Frame.
+    await canvas.getByRole('button', { name: 'Reset view' }).click()
+    await canvas.getByRole('button', { name: 'Select' }).click()
+    const overlay = canvas.locator('[data-frame-overlay="mobile-login.html"]')
+    await expect(overlay).toHaveAttribute('data-frozen', 'true', { timeout: 5000 })
+    const mobileFrame = mobileCard.locator('iframe').contentFrame()
+    const headingBox = await mobileFrame.locator('h1').boundingBox()
+    expect(headingBox).not.toBeNull()
+    await win.mouse.click(headingBox!.x + headingBox!.width / 2, headingBox!.y + headingBox!.height / 2)
+    const commentDialog = canvas.getByRole('dialog', { name: 'Add annotation' })
+    await expect(commentDialog).toBeVisible()
+    await commentDialog.getByRole('tab', { name: 'Colour' }).click()
+    const colourDialog = canvas.getByRole('dialog', { name: 'Edit colour' })
+    await colourDialog.getByRole('button', { name: 'Set Text colour to --canvas-accent' }).click()
+    await expect(colourDialog).toBeHidden()
+    await expect
+      .poll(() => readFileSync(mobilePath, 'utf8'), { timeout: 5000 })
+      .toContain('style="color: var(--canvas-accent)"')
   } finally {
     await harness.close()
   }

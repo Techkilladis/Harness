@@ -60,7 +60,7 @@ import {
   type ConsoleLogLevel,
   type CrashReport,
 } from '../shared/console'
-import { findOverlaps, type Overlap } from '../shared/edge-signals'
+import { findOverlaps, relativePath, type Overlap } from '../shared/edge-signals'
 import type { ContextPack } from '../shared/recording'
 import { applyAgentEvent, applyLoggedEvent, markDiffReviewed, newPanel, replaySession, type PanelState } from './chat'
 
@@ -1207,6 +1207,29 @@ export function overlapSummary(
       return `${AGENT_NAMES[other.agent]} · ${panelLabel(state, other)} also changed ${files.join(', ')}`
     })
     .join('\n')
+}
+
+/**
+ * Which Agents have unreviewed turn diffs touching the given Canvas Frame file (e.g. `design/home.html`),
+ * or null when none do. Last write wins when editing a Frame with an overlap badge.
+ */
+export function frameOverlapSummary(
+  state: Pick<HarnessState, 'project' | 'panels' | 'sessionNames' | 'sessions'>,
+  frameFile: string,
+): string | null {
+  const project = state.project ?? ''
+  const target = relativePath(frameFile, project).toLowerCase()
+  const lines: string[] = []
+  for (const panel of state.panels) {
+    const touched = panel.items.some(
+      (item) =>
+        item.kind === 'diff' &&
+        !item.reviewed &&
+        item.files.some((file) => relativePath(file.path, project).toLowerCase() === target),
+    )
+    if (touched) lines.push(`${AGENT_NAMES[panel.agent]} · ${panelLabel(state, panel)} touched ${frameFile}`)
+  }
+  return lines.length > 0 ? lines.join('\n') : null
 }
 
 /** The Agent output a localhost URL can turn up in: replies and tool results (a dev server's log). */

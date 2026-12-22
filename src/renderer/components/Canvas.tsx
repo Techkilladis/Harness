@@ -24,9 +24,11 @@ import {
   type CanvasFreezeRequest,
   type CanvasHistory,
   type CanvasMode,
+  type CanvasStyleProperty,
+  type DesignToken,
   type FramePosition,
 } from '../../shared/canvas'
-import { useHarness } from '../store'
+import { frameOverlapSummary, useHarness } from '../store'
 
 const MIN_ZOOM = 0.15
 const MAX_ZOOM = 3
@@ -115,11 +117,16 @@ interface InlineTextEdit {
 export function Canvas({ folder }: CanvasProps) {
   const annotations = useHarness((s) => s.annotations)
   const detachedPinIds = useHarness((s) => s.detachedPinIds)
+  const project = useHarness((s) => s.project)
+  const panels = useHarness((s) => s.panels)
+  const sessionNames = useHarness((s) => s.sessionNames)
+  const sessions = useHarness((s) => s.sessions)
   const addAnnotation = useHarness((s) => s.addAnnotation)
   const resolveAnnotation = useHarness((s) => s.resolveAnnotation)
   const setFrameDetachedPins = useHarness((s) => s.setFrameDetachedPins)
   const updateAnnotationRect = useHarness((s) => s.updateAnnotationRect)
   const [frames, setFrames] = useState<CanvasFrame[]>([])
+  const [designTokens, setDesignTokens] = useState<DesignToken[]>([])
   const [framesLoaded, setFramesLoaded] = useState(false)
   const [heights, setHeights] = useState<Record<string, number>>({})
   const [pointerFiles, setPointerFiles] = useState<string[]>([])
@@ -129,8 +136,10 @@ export function Canvas({ folder }: CanvasProps) {
   const [hoverHighlight, setHoverHighlight] = useState<{ frame: string; rect: Rect; label: string } | null>(null)
   const [regionDrag, setRegionDrag] = useState<RegionDragState | null>(null)
   const [pending, setPending] = useState<PendingCanvasAnnotation | null>(null)
-  const [popoverTab, setPopoverTab] = useState<'comment' | 'text'>('comment')
+  const [popoverTab, setPopoverTab] = useState<'comment' | 'text' | 'colour'>('comment')
   const [textDraft, setTextDraft] = useState('')
+  const [colorDraft, setColorDraft] = useState('#111111')
+  const [bgDraft, setBgDraft] = useState('#ffffff')
   const [inlineEdit, setInlineEdit] = useState<InlineTextEdit | null>(null)
   const [activePinId, setActivePinId] = useState<number | null>(null)
   const [comment, setComment] = useState('')
@@ -214,6 +223,7 @@ export function Canvas({ folder }: CanvasProps) {
 
   useEffect(() => {
     setFrames([])
+    setDesignTokens([])
     setFramesLoaded(false)
     setHeights({})
     setPointerFiles([])
@@ -242,6 +252,7 @@ export function Canvas({ folder }: CanvasProps) {
     void window.harness.canvas.open(folder).then((result) => {
       if (!active) return
       setFrames(result.frames)
+      setDesignTokens(result.tokens ?? [])
       setFramesLoaded(true)
       setPointerFiles(result.instructionFiles)
     })
@@ -407,6 +418,47 @@ export function Canvas({ folder }: CanvasProps) {
             historyRef.current = nextHistory
           })
           .catch((error: unknown) => console.error('Failed to undo/redo canvas text edit:', error))
+      } else if (result.entry.kind === 'style') {
+        const entry = result.entry
+        const nextHistory = result.history
+        const nextValue = event.shiftKey ? entry.to : entry.from
+        void window.harness.canvas
+          .patchStyle(folder, entry.file, {
+            selector: `[data-id=${JSON.stringify(entry.dataId)}]`,
+            dataId: entry.dataId,
+            property: entry.property,
+            value: nextValue,
+          })
+          .then((patchResult) => {
+            if (patchResult.status === 'error') {
+              showToastError(patchResult.message)
+              return
+            }
+            historyRef.current = nextHistory
+          })
+          .catch((error: unknown) => console.error('Failed to undo/redo canvas style edit:', error))
+      } else if (result.entry.kind === 'delete') {
+        const entry = result.entry
+        const nextHistory = result.history
+        const action = event.shiftKey
+          ? window.harness.canvas.deleteElement(folder, entry.file, {
+              selector: entry.selector,
+              ...(entry.dataId ? { dataId: entry.dataId } : {}),
+            })
+          : window.harness.canvas.restoreElement(folder, entry.file, {
+              offset: entry.offset,
+              html: entry.html,
+              ...(entry.dataId ? { dataId: entry.dataId } : {}),
+            })
+        void action
+          .then((patchResult) => {
+            if (patchResult.status === 'error') {
+              showToastError(patchResult.message)
+              return
+            }
+            historyRef.current = nextHistory
+          })
+          .catch((error: unknown) => console.error('Failed to undo/redo canvas element delete:', error))
       }
     }
     window.addEventListener('keydown', onKeyDown)
@@ -539,6 +591,88 @@ export function Canvas({ folder }: CanvasProps) {
       })
     }
     return true
+  }
+
+  async function applyStyleEdit(
+    frame: CanvasFrame,
+    target: { selector: string; dataId?: string },
+    property: CanvasStyleProperty,
+    nextValue: string | null,
+  ): Promise<boolean> {
+    if (!folder) return false
+    const patchResult = await window.harness.canvas.patchStyle(folder, frame.file, {
+      selector: target.selector,
+      ...(target.dataId ? { dataId: target.dataId } : {}),
+      property,
+      value: nextValue,
+    })
+    if (patchResult.status === 'error') {
+      showToastError(patchResult.message)
+      return false
+    }
+    if (patchResult.status === 'patched') {
+      historyRef.current = pushCanvasHistory(historyRef.current, {
+        kind: 'style',
+        frame: frame.name,
+        file: frame.file,
+        dataId: patchResult.dataId,
+        property: patchResult.property,
+        from: patchResult.previousValue,
+        to: patchResult.value,
+      })
+    }
+    return true
+  }
+
+  async function handleStyleChange(property: CanvasStyleProperty, nextValue: string) {
+    if (!pending || pending.target.kind !== 'element' || submitting) return
+    const gen = popoverGenRef.current
+    const sessionGen = selectSessionGenRef.current
+    setSubmitting(true)
+    try {
+      const ok = await applyStyleEdit(
+        pending.frame,
+        targetForNode(pending.target.selector, pending.target.node),
+        property,
+        nextValue,
+      )
+      if (popoverGenRef.current !== gen || selectSessionGenRef.current !== sessionGen) return
+      if (ok) dismissPending()
+    } finally {
+      if (popoverGenRef.current === gen && selectSessionGenRef.current === sessionGen) {
+        setSubmitting(false)
+      }
+    }
+  }
+
+  async function handleDeleteElement() {
+    if (!pending || pending.target.kind !== 'element' || !folder || submitting) return
+    const gen = popoverGenRef.current
+    const sessionGen = selectSessionGenRef.current
+    const target = targetForNode(pending.target.selector, pending.target.node)
+    setSubmitting(true)
+    try {
+      const patchResult = await window.harness.canvas.deleteElement(folder, pending.frame.file, target)
+      if (popoverGenRef.current !== gen || selectSessionGenRef.current !== sessionGen) return
+      if (patchResult.status === 'error') {
+        showToastError(patchResult.message)
+        return
+      }
+      historyRef.current = pushCanvasHistory(historyRef.current, {
+        kind: 'delete',
+        frame: pending.frame.name,
+        file: pending.frame.file,
+        selector: target.selector,
+        ...(patchResult.dataId ? { dataId: patchResult.dataId } : {}),
+        offset: patchResult.offset,
+        html: patchResult.html,
+      })
+      dismissPending()
+    } finally {
+      if (popoverGenRef.current === gen && selectSessionGenRef.current === sessionGen) {
+        setSubmitting(false)
+      }
+    }
   }
 
   async function submitTextEdit(event: FormEvent) {
@@ -902,6 +1036,7 @@ export function Canvas({ folder }: CanvasProps) {
         >
           {frames.map((frame) => {
             const height = heights[frame.name] ?? DEFAULT_FRAME_HEIGHT
+            const overlap = frameOverlapSummary({ project, panels, sessionNames, sessions }, frame.file)
             return (
               <div
                 key={frame.name}
@@ -921,6 +1056,16 @@ export function Canvas({ folder }: CanvasProps) {
                 >
                   <span className="canvas-frame-title">{frame.name}</span>
                   <div className="canvas-banner-actions">
+                    {overlap && (
+                      <span
+                        className="panel-badge overlap"
+                        role="status"
+                        aria-label={`Overlap: ${overlap}`}
+                        title={overlap}
+                      >
+                        Overlap
+                      </span>
+                    )}
                     {canvasMode === 'select' && (
                       <button
                         type="button"
@@ -1124,8 +1269,14 @@ export function Canvas({ folder }: CanvasProps) {
         <form
           className="canvas-annotation-popover"
           role="dialog"
-          aria-label={popoverTab === 'text' ? 'Edit text' : 'Add annotation'}
-          onSubmit={(event) => void (popoverTab === 'text' ? submitTextEdit(event) : submitAnnotation(event))}
+          aria-label={popoverTab === 'text' ? 'Edit text' : popoverTab === 'colour' ? 'Edit colour' : 'Add annotation'}
+          onSubmit={(event) => {
+            if (popoverTab === 'colour') {
+              event.preventDefault()
+              return
+            }
+            void (popoverTab === 'text' ? submitTextEdit(event) : submitAnnotation(event))
+          }}
         >
           <div className="canvas-annotation-meta">
             <span className="canvas-annotation-kind">{pending.target.kind}</span>
@@ -1151,9 +1302,81 @@ export function Canvas({ folder }: CanvasProps) {
               >
                 Text
               </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={popoverTab === 'colour'}
+                className={`canvas-popover-tab${popoverTab === 'colour' ? ' active' : ''}`}
+                onClick={() => setPopoverTab('colour')}
+              >
+                Colour
+              </button>
             </div>
           )}
-          {popoverTab === 'text' && pending.target.kind === 'element' ? (
+          {popoverTab === 'colour' && pending.target.kind === 'element' ? (
+            <>
+              {(['color', 'background-color'] as const).map((property) => {
+                const label = property === 'color' ? 'Text colour' : 'Background colour'
+                const draftValue = property === 'color' ? colorDraft : bgDraft
+                const setDraftValue = property === 'color' ? setColorDraft : setBgDraft
+                return (
+                  <div key={property} className="canvas-colour-group">
+                    <span className="canvas-colour-label">{label}</span>
+                    {designTokens.length > 0 ? (
+                      <div className="canvas-token-swatches" role="group" aria-label={`${label} tokens`}>
+                        {designTokens.map((token) => (
+                          <button
+                            key={token.name}
+                            type="button"
+                            className="canvas-token-swatch"
+                            style={{ backgroundColor: token.value }}
+                            title={`${token.name}: ${token.value}`}
+                            aria-label={`Set ${label} to ${token.name}`}
+                            disabled={submitting}
+                            onClick={() => void handleStyleChange(property, `var(${token.name})`)}
+                          />
+                        ))}
+                      </div>
+                    ) : (
+                      <div className="canvas-colour-picker-row">
+                        <input
+                          type="color"
+                          className="canvas-colour-picker"
+                          aria-label={label}
+                          value={draftValue}
+                          disabled={submitting}
+                          onChange={(event) => setDraftValue(event.target.value)}
+                        />
+                        <span className="canvas-colour-hex">{draftValue}</span>
+                        <button
+                          type="button"
+                          className="canvas-banner-btn primary"
+                          disabled={submitting}
+                          onClick={() => void handleStyleChange(property, draftValue)}
+                        >
+                          Apply {property === 'color' ? 'text' : 'bg'}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )
+              })}
+              <div className="canvas-annotation-actions">
+                <button
+                  type="button"
+                  className="canvas-banner-btn danger"
+                  aria-label="Delete element"
+                  disabled={submitting}
+                  onClick={() => void handleDeleteElement()}
+                >
+                  Delete
+                </button>
+                <button type="button" className="canvas-banner-btn" onClick={dismissPending}>
+                  Close
+                </button>
+              </div>
+            </>
+          ) : popoverTab === 'text' && pending.target.kind === 'element' ? (
             <>
               <input
                 className="canvas-annotation-input"

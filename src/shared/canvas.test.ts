@@ -6,6 +6,7 @@ import {
   frameUrl,
   injectFrameBridge,
   normalizeStageMode,
+  parseDesignTokens,
   parseFrameWidth,
   pushCanvasHistory,
   redoCanvasHistory,
@@ -230,6 +231,94 @@ describe('CanvasHistory', () => {
     })
     const redone = redoCanvasHistory(undone.history)
     expect(redone.entry).toEqual(undone.entry)
+  })
+
+  it('supports style edit entries and skips no-op style edits', () => {
+    let history = createCanvasHistory()
+    history = pushCanvasHistory(history, {
+      kind: 'style',
+      frame: 'home.html',
+      file: 'design/home.html',
+      dataId: 'el-1',
+      property: 'color',
+      from: 'var(--canvas-fg)',
+      to: 'var(--canvas-fg)',
+    })
+    expect(history.past).toHaveLength(0)
+
+    history = pushCanvasHistory(history, {
+      kind: 'style',
+      frame: 'home.html',
+      file: 'design/home.html',
+      dataId: 'el-1',
+      property: 'color',
+      from: null,
+      to: 'var(--canvas-accent)',
+    })
+    expect(history.past).toHaveLength(1)
+    const undone = undoCanvasHistory(history)
+    expect(undone.entry).toEqual({
+      kind: 'style',
+      frame: 'home.html',
+      file: 'design/home.html',
+      dataId: 'el-1',
+      property: 'color',
+      from: null,
+      to: 'var(--canvas-accent)',
+    })
+    expect(redoCanvasHistory(undone.history).entry).toEqual(undone.entry)
+  })
+
+  it('supports delete entries with exact slice and offset for undo/redo', () => {
+    let history = createCanvasHistory()
+    history = pushCanvasHistory(history, {
+      kind: 'delete',
+      frame: 'home.html',
+      file: 'design/home.html',
+      selector: '[data-id="el-1"]',
+      dataId: 'el-1',
+      offset: 12,
+      html: '<p data-id="el-1">Bye</p>',
+    })
+    expect(history.past).toHaveLength(1)
+    const undone = undoCanvasHistory(history)
+    expect(undone.entry).toEqual({
+      kind: 'delete',
+      frame: 'home.html',
+      file: 'design/home.html',
+      selector: '[data-id="el-1"]',
+      dataId: 'el-1',
+      offset: 12,
+      html: '<p data-id="el-1">Bye</p>',
+    })
+    expect(redoCanvasHistory(undone.history).entry).toEqual(undone.entry)
+  })
+})
+
+describe('parseDesignTokens', () => {
+  it('extracts custom properties from tokens.css, ignores comments, and deduplicates by last value', () => {
+    const css = `
+/* comment --ignored: #000; */
+:root {
+  --canvas-bg: #ffffff;
+  --canvas-fg: #111111;
+  --canvas-accent: #2563eb;
+  --canvas-fg: #000000;
+}
+body {
+  color: var(--canvas-fg);
+}
+`
+    expect(parseDesignTokens(css)).toEqual([
+      { name: '--canvas-bg', value: '#ffffff' },
+      { name: '--canvas-fg', value: '#000000' },
+      { name: '--canvas-accent', value: '#2563eb' },
+    ])
+  })
+
+  it('returns an empty array when no custom properties are present', () => {
+    expect(parseDesignTokens('body { color: red; }')).toEqual([])
+    expect(parseDesignTokens('')).toEqual([])
   })
 })
 

@@ -2,7 +2,14 @@
 // Mutates only the targeted opening tag attribute or text node without disturbing any other byte.
 import { randomBytes } from 'node:crypto'
 import { readFileSync, writeFileSync } from 'node:fs'
-import type { FrameFilePatchResult, FrameTextPatchResult } from '../shared/canvas'
+import type {
+  CanvasStyleProperty,
+  FrameDeletePatchResult,
+  FrameFilePatchResult,
+  FrameRestorePatchResult,
+  FrameStylePatchResult,
+  FrameTextPatchResult,
+} from '../shared/canvas'
 import { DESIGN_DIR_NAME, resolveCanvasAsset } from './canvas'
 
 export interface FramePatchTarget {
@@ -15,6 +22,17 @@ export interface FrameTextPatchTarget extends FramePatchTarget {
   text: string
 }
 
+export interface FrameStylePatchTarget extends FramePatchTarget {
+  property: CanvasStyleProperty
+  value: string | null
+}
+
+export interface FrameRestoreTarget {
+  offset: number
+  html: string
+  dataId?: string
+}
+
 export type FramePatchResult =
   | { status: 'unchanged' | 'patched'; html: string; dataId: string }
   | { status: 'error'; reason: 'missing' | 'duplicate'; message: string }
@@ -23,6 +41,29 @@ export type FrameTextResult =
   | { status: 'unchanged' | 'patched'; html: string; dataId: string; previousText: string; text: string }
   | { status: 'error'; reason: 'missing' | 'duplicate' | 'no-text'; message: string }
 
+export type FrameStyleResult =
+  | { status: 'unchanged' | 'patched'; html: string; dataId: string; property: CanvasStyleProperty; previousValue: string | null; value: string | null }
+  | { status: 'error'; reason: 'missing' | 'duplicate'; message: string }
+
+export type FrameDeleteResult =
+  | { status: 'patched'; html: string; dataId?: string; offset: number; deletedHtml: string }
+  | { status: 'error'; reason: 'missing' | 'duplicate'; message: string }
+
+export type FrameRestoreResult =
+  | { status: 'patched'; html: string }
+  | { status: 'error'; reason: 'missing' | 'invalid-offset'; message: string }
+
+interface StyleAttrSpan {
+  /** Offset including leading whitespace immediately before `style`. */
+  attrStart: number
+  /** Offset immediately after the closing quote (or unquoted value). */
+  attrEnd: number
+  valueStart: number
+  valueEnd: number
+  value: string
+  quoted: boolean
+}
+
 interface ParsedElement {
   tag: string
   id?: string
@@ -30,13 +71,20 @@ interface ParsedElement {
   classes: Set<string>
   parent: ParsedElement | null
   nthOfType: number
+  /** Offset of `<` in the opening tag. */
+  openTagStart: number
   /** Exact offset before `>` or `/>` (preserving whitespace before `/>`). */
   insertAt: number
+  /** Offset immediately after `>` or `/>` of the opening tag. */
+  openTagCloseEnd: number
   /** Offset immediately after `>` for non-void, non-self-closing tags. */
   openTagEnd: number | null
   /** Offset of `<` in the matching closing tag, if explicitly closed. */
   closeTagStart: number | null
+  /** Offset immediately after `>` in the matching closing tag, if explicitly closed. */
+  closeTagEnd: number | null
   selfClosing: boolean
+  styleAttr?: StyleAttrSpan
 }
 
 interface SelectorPart {
@@ -195,6 +243,7 @@ function parseElements(html: string): ParsedElement[] {
       for (let s = stack.length - 1; s >= 0; s--) {
         if (stack[s]!.tag === closeTag) {
           stack[s]!.closeTagStart = lt
+          stack[s]!.closeTagEnd = gt + 1
           stack.length = s
           break
         }
@@ -212,12 +261,14 @@ function parseElements(html: string): ParsedElement[] {
     let cursor = lt + nameMatch[0].length
     let id: string | undefined
     let dataId: string | undefined
+    let styleAttr: StyleAttrSpan | undefined
     const classes = new Set<string>()
     let selfClosing = false
     let tagEnd = -1
     let insertAt = -1
 
     while (cursor < len) {
+      const wsStart = cursor
       while (cursor < len && /\s/.test(html[cursor]!)) cursor++
       if (cursor >= len) break
       if (html[cursor] === '>') {
@@ -239,20 +290,26 @@ function parseElements(html: string): ParsedElement[] {
       const attrName = html.slice(attrStart, cursor).toLowerCase()
       while (cursor < len && /\s/.test(html[cursor]!)) cursor++
       let attrValue = ''
+      let valueStart = cursor
+      let valueEnd = cursor
+      let quoted = false
       if (html[cursor] === '=') {
         cursor++
         while (cursor < len && /\s/.test(html[cursor]!)) cursor++
         const q = html[cursor]
         if (q === '"' || q === "'") {
+          quoted = true
           cursor++
-          const valStart = cursor
+          valueStart = cursor
           while (cursor < len && html[cursor] !== q) cursor++
-          attrValue = html.slice(valStart, cursor)
+          valueEnd = cursor
+          attrValue = html.slice(valueStart, valueEnd)
           if (cursor < len) cursor++
         } else {
-          const valStart = cursor
+          valueStart = cursor
           while (cursor < len && !/[\s>]/.test(html[cursor]!)) cursor++
-          attrValue = html.slice(valStart, cursor)
+          valueEnd = cursor
+          attrValue = html.slice(valueStart, valueEnd)
         }
       } else if (cursor === attrStart) {
         cursor++
@@ -260,7 +317,9 @@ function parseElements(html: string): ParsedElement[] {
 
       if (attrName === 'id') id = attrValue
       else if (attrName === 'data-id') dataId = attrValue
-      else if (attrName === 'class') {
+      else if (attrName === 'style') {
+        styleAttr = { attrStart: wsStart, attrEnd: cursor, valueStart, valueEnd, value: attrValue, quoted }
+      } else if (attrName === 'class') {
         for (const cls of attrValue.split(/\s+/)) {
           if (cls) classes.add(cls)
         }
@@ -282,10 +341,14 @@ function parseElements(html: string): ParsedElement[] {
       classes,
       parent,
       nthOfType,
+      openTagStart: lt,
       insertAt,
+      openTagCloseEnd: tagEnd + 1,
       openTagEnd: isVoidOrSelfClosing ? null : tagEnd + 1,
       closeTagStart: null,
+      closeTagEnd: null,
       selfClosing,
+      styleAttr,
     }
     elements.push(el)
     if (!isVoidOrSelfClosing) stack.push(el)
@@ -297,6 +360,7 @@ function parseElements(html: string): ParsedElement[] {
       const closeMatch = closeRe.exec(html)
       if (closeMatch) {
         el.closeTagStart = closeMatch.index
+        el.closeTagEnd = closeMatch.index + closeMatch[0].length
         i = closeMatch.index + closeMatch[0].length
         stack.pop()
       } else {
@@ -515,5 +579,201 @@ export function patchFrameFileText(
     dataId: result.dataId,
     previousText: result.previousText,
     text: result.text,
+  }
+}
+
+interface StyleDecl {
+  name: string
+  value: string
+  raw: string
+}
+
+function splitStyleDeclarations(raw: string): StyleDecl[] {
+  const decls: StyleDecl[] = []
+  let start = 0
+  let parenDepth = 0
+  let quote: string | null = null
+  const push = (end: number) => {
+    const chunk = raw.slice(start, end).trim()
+    if (!chunk) return
+    const colon = chunk.indexOf(':')
+    if (colon === -1) {
+      decls.push({ name: '', value: '', raw: chunk })
+      return
+    }
+    decls.push({
+      name: chunk.slice(0, colon).trim().toLowerCase(),
+      value: chunk.slice(colon + 1).trim(),
+      raw: chunk,
+    })
+  }
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i]!
+    if (quote) {
+      if (ch === '\\') i++
+      else if (ch === quote) quote = null
+      continue
+    }
+    if (ch === '"' || ch === "'") quote = ch
+    else if (ch === '(') parenDepth++
+    else if (ch === ')' && parenDepth > 0) parenDepth--
+    else if (ch === ';' && parenDepth === 0) {
+      push(i)
+      start = i + 1
+    }
+  }
+  push(raw.length)
+  return decls
+}
+
+function applyStyleDeclaration(
+  rawAttrValue: string,
+  property: CanvasStyleProperty,
+  nextValue: string | null,
+): { previousValue: string | null; nextAttrValue: string } {
+  const decls = splitStyleDeclarations(rawAttrValue)
+  const existingIdx = decls.findLastIndex((d) => d.name === property)
+  const previousValue = existingIdx !== -1 ? decls[existingIdx]!.value : null
+  if (previousValue === nextValue) {
+    return { previousValue, nextAttrValue: rawAttrValue }
+  }
+  if (nextValue === null) {
+    const remaining = decls.filter((d) => d.name !== property).map((d) => d.raw)
+    return { previousValue, nextAttrValue: remaining.join('; ') }
+  }
+  const formatted = `${property}: ${nextValue}`
+  if (existingIdx !== -1) {
+    const nextDecls = decls.map((d, idx) => (idx === existingIdx ? formatted : d.raw))
+    return { previousValue, nextAttrValue: nextDecls.join('; ') }
+  }
+  const trimmed = rawAttrValue.trim()
+  if (!trimmed) return { previousValue, nextAttrValue: formatted }
+  const sep = trimmed.endsWith(';') ? ' ' : '; '
+  return { previousValue, nextAttrValue: `${trimmed}${sep}${formatted}` }
+}
+
+/** Updates a single inline CSS property (and inserts a `data-id` if missing) byte-preservingly. */
+export function patchFrameStyle(html: string, target: FrameStylePatchTarget): FrameStyleResult {
+  const resolved = resolveFrameElement(parseElements(html), target)
+  if (resolved.status === 'error') return resolved
+  const { element, dataIdCounts } = resolved
+
+  const needsDataId = element.dataId === undefined
+  const dataId = needsDataId ? (target.newDataId ?? generateDataId(dataIdCounts)) : element.dataId!
+  if (needsDataId && dataIdCounts.has(dataId)) {
+    return { status: 'error', reason: 'duplicate', message: `data-id="${dataId}" already exists in Frame.` }
+  }
+
+  const normalizedValue = target.value === null ? null : target.value.trim()
+  const value = normalizedValue === '' ? null : normalizedValue
+  const styleAttr = element.styleAttr
+  const decodedExisting = styleAttr ? decodeHtmlEntities(styleAttr.value) : ''
+  const { previousValue, nextAttrValue } = applyStyleDeclaration(decodedExisting, target.property, value)
+  const styleChanged = previousValue !== value
+
+  if (!styleChanged && !needsDataId) {
+    return { status: 'unchanged', html, dataId, property: target.property, previousValue, value }
+  }
+
+  let next = html
+  // Apply data-id first when modifying an existing style attribute because insertAt >= styleAttr.attrEnd.
+  if (styleAttr) {
+    if (needsDataId) next = insertDataId(next, element, dataId)
+    if (styleChanged) {
+      if (!nextAttrValue) {
+        next = `${next.slice(0, styleAttr.attrStart)}${next.slice(styleAttr.attrEnd)}`
+      } else if (styleAttr.quoted) {
+        next = `${next.slice(0, styleAttr.valueStart)}${escapeAttrValue(nextAttrValue)}${next.slice(styleAttr.valueEnd)}`
+      } else {
+        next = `${next.slice(0, styleAttr.valueStart)}"${escapeAttrValue(nextAttrValue)}"${next.slice(styleAttr.valueEnd)}`
+      }
+    }
+  } else {
+    let insertion = needsDataId ? ` data-id="${escapeAttrValue(dataId)}"` : ''
+    if (value !== null) {
+      insertion += ` style="${escapeAttrValue(`${target.property}: ${value}`)}"`
+    }
+    next = `${next.slice(0, element.insertAt)}${insertion}${next.slice(element.insertAt)}`
+  }
+  return { status: 'patched', html: next, dataId, property: target.property, previousValue, value }
+}
+
+/** Deletes the targeted element byte-preservingly, returning the exact deleted slice and offset for undo. */
+export function patchFrameDelete(html: string, target: FramePatchTarget): FrameDeleteResult {
+  const resolved = resolveFrameElement(parseElements(html), target)
+  if (resolved.status === 'error') return resolved
+  const { element } = resolved
+  const start = element.openTagStart
+  const isVoidOrSelfClosing = element.selfClosing || VOID_TAGS.has(element.tag)
+  const end = isVoidOrSelfClosing ? element.openTagCloseEnd : (element.closeTagEnd ?? element.openTagCloseEnd)
+  const deletedHtml = html.slice(start, end)
+  return {
+    status: 'patched',
+    html: `${html.slice(0, start)}${html.slice(end)}`,
+    ...(element.dataId !== undefined ? { dataId: element.dataId } : {}),
+    offset: start,
+    deletedHtml,
+  }
+}
+
+/** Restores a previously deleted HTML slice at its exact byte offset. */
+export function patchFrameRestore(html: string, target: FrameRestoreTarget): FrameRestoreResult {
+  if (!Number.isInteger(target.offset) || target.offset < 0 || target.offset > html.length) {
+    return {
+      status: 'error',
+      reason: 'invalid-offset',
+      message: `Cannot restore element: offset ${target.offset} is outside the current Frame.`,
+    }
+  }
+  return {
+    status: 'patched',
+    html: `${html.slice(0, target.offset)}${target.html}${html.slice(target.offset)}`,
+  }
+}
+
+/** Re-reads the Frame file inside `<project>/design/` and patches a single style property in place. */
+export function patchFrameFileStyle(
+  projectFolder: string,
+  frameFile: string,
+  target: FrameStylePatchTarget,
+): FrameStylePatchResult {
+  const result = withFrameFile(projectFolder, frameFile, (current) => patchFrameStyle(current, target))
+  if (result.status === 'error') return result
+  return {
+    status: result.status,
+    dataId: result.dataId,
+    property: result.property,
+    previousValue: result.previousValue,
+    value: result.value,
+  }
+}
+
+/** Re-reads the Frame file inside `<project>/design/` and deletes the targeted element in place. */
+export function patchFrameFileDelete(
+  projectFolder: string,
+  frameFile: string,
+  target: FramePatchTarget,
+): FrameDeletePatchResult {
+  const result = withFrameFile(projectFolder, frameFile, (current) => patchFrameDelete(current, target))
+  if (result.status === 'error') return result
+  return {
+    status: result.status,
+    ...(result.dataId !== undefined ? { dataId: result.dataId } : {}),
+    offset: result.offset,
+    html: result.deletedHtml,
+  }
+}
+
+/** Re-reads the Frame file inside `<project>/design/` and restores a previously deleted element slice. */
+export function patchFrameFileRestore(
+  projectFolder: string,
+  frameFile: string,
+  target: FrameRestoreTarget,
+): FrameRestorePatchResult {
+  const result = withFrameFile(projectFolder, frameFile, (current) => patchFrameRestore(current, target))
+  if (result.status === 'error') return result
+  return {
+    status: result.status,
+    ...(target.dataId !== undefined ? { dataId: target.dataId } : {}),
   }
 }

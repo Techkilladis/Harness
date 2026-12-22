@@ -28,7 +28,7 @@ export interface Overlap {
 }
 
 /** A changed file as project-relative with forward slashes: Agents name files absolute or relative, with either slash. */
-function relativePath(path: string, project: string): string {
+export function relativePath(path: string, project: string): string {
   const file = path.replaceAll('\\', '/')
   const root = project.replaceAll('\\', '/').replace(/\/$/, '')
   return root && file.toLowerCase().startsWith(`${root.toLowerCase()}/`) ? file.slice(root.length + 1) : file

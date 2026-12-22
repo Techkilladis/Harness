@@ -26,10 +26,21 @@ import {
   findInstructionFilesMissingPointer,
   getCanvasMimeType,
   listCanvasFrames,
+  readDesignTokens,
   resolveCanvasAsset,
   updateBoardPositions,
 } from './canvas'
-import { patchFrameFileDataId, patchFrameFileText, type FramePatchTarget, type FrameTextPatchTarget } from './frame-patch'
+import {
+  patchFrameFileDataId,
+  patchFrameFileDelete,
+  patchFrameFileRestore,
+  patchFrameFileStyle,
+  patchFrameFileText,
+  type FramePatchTarget,
+  type FrameRestoreTarget,
+  type FrameStylePatchTarget,
+  type FrameTextPatchTarget,
+} from './frame-patch'
 import { createProjectStore, projectDir } from './project-store'
 import { buildRecordingEventsScript, REMOVE_RECORDING_EVENTS_SCRIPT } from './recording-events'
 import {
@@ -434,10 +445,11 @@ void app.whenReady().then(() => {
     activeCanvasProject = folder
     const readmeCreated = ensureCanvasReadme(folder)
     const hasTokensCss = existsSync(join(folder, 'design', 'tokens.css'))
+    const tokens = hasTokensCss ? readDesignTokens(folder) : []
     const instructionFiles = findInstructionFilesMissingPointer(folder)
     const frames = listCanvasFrames(folder)
     canvasWatcher.watch(folder)
-    return { frames, readmeCreated, instructionFiles, hasTokensCss }
+    return { frames, readmeCreated, instructionFiles, hasTokensCss, tokens }
   })
   ipcMain.on(IPC.canvasClose, () => {
     activeCanvasProject = null
@@ -469,6 +481,15 @@ void app.whenReady().then(() => {
   )
   ipcMain.handle(IPC.canvasPatchText, (_event, folder: string, frameFile: string, target: FrameTextPatchTarget) =>
     patchFrameFileText(folder, frameFile, target),
+  )
+  ipcMain.handle(IPC.canvasPatchStyle, (_event, folder: string, frameFile: string, target: FrameStylePatchTarget) =>
+    patchFrameFileStyle(folder, frameFile, target),
+  )
+  ipcMain.handle(IPC.canvasDeleteElement, (_event, folder: string, frameFile: string, target: FramePatchTarget) =>
+    patchFrameFileDelete(folder, frameFile, target),
+  )
+  ipcMain.handle(IPC.canvasRestoreElement, (_event, folder: string, frameFile: string, target: FrameRestoreTarget) =>
+    patchFrameFileRestore(folder, frameFile, target),
   )
   window.on('closed', () => canvasWatcher.close())
   const capturesDirFor = (folder: string) => join(projectDir(userData, folder), 'captures')
