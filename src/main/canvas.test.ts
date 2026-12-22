@@ -145,10 +145,8 @@ describe('README and instruction file pointer line', () => {
 describe('updateBoardPositions', () => {
   it('creates design/ and writes rounded integer positions to board.json', () => {
     const root = makeProject()
-    const written = updateBoardPositions(root, { 'home.html': { x: 100.6, y: -0.2 } })
-    const boardPath = join(root, 'design', 'board.json')
-    const raw = readFileSync(boardPath, 'utf8')
-    expect(raw).toBe(written)
+    updateBoardPositions(root, { 'home.html': { x: 100.6, y: -0.2 } })
+    const raw = readFileSync(join(root, 'design', 'board.json'), 'utf8')
     expect(JSON.parse(raw)).toEqual({
       positions: { 'home.html': { x: 101, y: 0 } },
     })

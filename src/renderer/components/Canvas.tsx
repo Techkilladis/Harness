@@ -29,6 +29,10 @@ function isEditableTarget(target: EventTarget | null): boolean {
   return target.isContentEditable || target.matches('input, textarea, select')
 }
 
+function updateFrameCoords(prev: CanvasFrame[], name: string, pos: FramePosition): CanvasFrame[] {
+  return prev.map((f) => (f.name === name ? { ...f, x: pos.x, y: pos.y } : f))
+}
+
 interface CanvasProps {
   folder: string | null
 }
@@ -92,9 +96,11 @@ export function Canvas({ folder }: CanvasProps) {
 
   useEffect(() => {
     if (!folder) return
-    const applyPosition = (frameName: string, pos: FramePosition) => {
-      setFrames((prev) => prev.map((f) => (f.name === frameName ? { ...f, x: pos.x, y: pos.y } : f)))
-      void window.harness.canvas.savePositions(folder, { [frameName]: pos })
+    const moveFrameAndSave = (frameName: string, pos: FramePosition) => {
+      setFrames((prev) => updateFrameCoords(prev, frameName, pos))
+      void window.harness.canvas
+        .savePositions(folder, { [frameName]: pos })
+        .catch((error: unknown) => console.error('Failed to save canvas positions:', error))
     }
     const onKeyDown = (event: KeyboardEvent) => {
       if (!(event.ctrlKey || event.metaKey) || event.altKey) return
@@ -106,7 +112,7 @@ export function Canvas({ folder }: CanvasProps) {
       event.preventDefault()
       historyRef.current = result.history
       if (result.entry.kind === 'move') {
-        applyPosition(result.entry.frame, event.shiftKey ? result.entry.to : result.entry.from)
+        moveFrameAndSave(result.entry.frame, event.shiftKey ? result.entry.to : result.entry.from)
       }
     }
     window.addEventListener('keydown', onKeyDown)
@@ -213,7 +219,7 @@ export function Canvas({ folder }: CanvasProps) {
     })
     drag.currentX = next.x
     drag.currentY = next.y
-    setFrames((prev) => prev.map((f) => (f.name === drag.frame ? { ...f, x: next.x, y: next.y } : f)))
+    setFrames((prev) => updateFrameCoords(prev, drag.frame, next))
   }
 
   function handleFramePointerUp(event: ReactPointerEvent<HTMLDivElement>) {
@@ -233,18 +239,32 @@ export function Canvas({ folder }: CanvasProps) {
         from: { x: drag.originX, y: drag.originY },
         to: { x: drag.currentX, y: drag.currentY },
       })
-      void window.harness.canvas.savePositions(folder, {
-        [drag.frame]: { x: drag.currentX, y: drag.currentY },
-      })
+      void window.harness.canvas
+        .savePositions(folder, { [drag.frame]: { x: drag.currentX, y: drag.currentY } })
+        .catch((error: unknown) => console.error('Failed to save canvas positions:', error))
     }
     if (pendingFramesRef.current) {
       const pending = pendingFramesRef.current
       pendingFramesRef.current = null
-      setFrames(
-        moved
-          ? pending.map((f) => (f.name === drag.frame ? { ...f, x: drag.currentX, y: drag.currentY } : f))
-          : pending,
-      )
+      setFrames(moved ? updateFrameCoords(pending, drag.frame, { x: drag.currentX, y: drag.currentY }) : pending)
+    }
+  }
+
+  function handleFramePointerCancel(event: ReactPointerEvent<HTMLDivElement>) {
+    const drag = frameDragRef.current
+    if (!drag || drag.pointerId !== event.pointerId) return
+    event.stopPropagation()
+    frameDragRef.current = null
+    setDraggingFrame(null)
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId)
+    }
+    const pending = pendingFramesRef.current
+    pendingFramesRef.current = null
+    if (pending) {
+      setFrames(pending)
+    } else {
+      setFrames((prev) => updateFrameCoords(prev, drag.frame, { x: drag.originX, y: drag.originY }))
     }
   }
 
@@ -316,7 +336,7 @@ export function Canvas({ folder }: CanvasProps) {
                   onPointerDown={(event) => handleFramePointerDown(event, frame)}
                   onPointerMove={handleFramePointerMove}
                   onPointerUp={handleFramePointerUp}
-                  onPointerCancel={handleFramePointerUp}
+                  onPointerCancel={handleFramePointerCancel}
                 >
                   <span className="canvas-frame-title">{frame.name}</span>
                   <span className="canvas-frame-meta">{frame.width}px</span>

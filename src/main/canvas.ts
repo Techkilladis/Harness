@@ -6,7 +6,6 @@ import {
   CANVAS_POINTER_LINE,
   parseFrameWidth,
   roundPosition,
-  type CanvasBoard,
   type CanvasFrame,
   type FramePosition,
 } from '../shared/canvas'
@@ -58,44 +57,34 @@ function sanitizePositions(value: unknown): Record<string, FramePosition> {
   return out
 }
 
-function readBoardPositions(designDir: string): Record<string, FramePosition> {
+function readBoardFile(designDir: string): Record<string, unknown> {
   const boardPath = join(designDir, 'board.json')
   if (!existsSync(boardPath)) return {}
   try {
-    const raw = JSON.parse(readFileSync(boardPath, 'utf8')) as CanvasBoard
-    if (!raw || typeof raw !== 'object') return {}
-    return sanitizePositions(raw.positions)
+    const parsed: unknown = JSON.parse(readFileSync(boardPath, 'utf8'))
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>
+    }
   } catch {
-    return {}
+    // Recover cleanly from malformed board.json
   }
+  return {}
+}
+
+function readBoardPositions(designDir: string): Record<string, FramePosition> {
+  return sanitizePositions(readBoardFile(designDir).positions)
 }
 
 /** Merges rounded frame positions into `<project>/design/board.json`, preserving unknown top-level keys. */
-export function updateBoardPositions(projectFolder: string, updates: Record<string, FramePosition>): string {
+export function updateBoardPositions(projectFolder: string, updates: Record<string, FramePosition>): void {
   const designDir = join(projectFolder, DESIGN_DIR_NAME)
-  const boardPath = join(designDir, 'board.json')
   mkdirSync(designDir, { recursive: true })
-
-  let base: Record<string, unknown> = {}
-  if (existsSync(boardPath)) {
-    try {
-      const parsed: unknown = JSON.parse(readFileSync(boardPath, 'utf8'))
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        base = parsed as Record<string, unknown>
-      }
-    } catch {
-      // Recover cleanly from malformed board.json
-    }
-  }
-
+  const base = readBoardFile(designDir)
   const positions = sanitizePositions(base.positions)
   for (const [name, pos] of Object.entries(sanitizePositions(updates))) {
     positions[name] = roundPosition(pos)
   }
-
-  const content = `${JSON.stringify({ ...base, positions }, null, 2)}\n`
-  writeFileSync(boardPath, content, 'utf8')
-  return content
+  writeFileSync(join(designDir, 'board.json'), `${JSON.stringify({ ...base, positions }, null, 2)}\n`, 'utf8')
 }
 
 export function listCanvasFrames(projectFolder: string): CanvasFrame[] {
