@@ -3343,3 +3343,144 @@ details[open] > summary > .disclosure {
   background: var(--hover);
   color: var(--fg);
 }
+
+.canvas-mode-switch {
+  position: absolute;
+  left: 14px;
+  bottom: 14px;
+  z-index: 10;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  border-radius: var(--radius-pill);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-menu);
+  cursor: default;
+}
+
+.canvas-mode-btn {
+  border: 0;
+  background: transparent;
+  color: var(--fg-2);
+  border-radius: var(--radius-pill);
+  padding: 5px 12px;
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.canvas-mode-btn.active {
+  background: var(--fg);
+  color: var(--bg);
+}
+
+.canvas-frame-viewport {
+  position: relative;
+}
+
+.canvas-frame-annotate-btn {
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--fg-2);
+  border-radius: var(--radius-pill);
+  padding: 1px 8px;
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.canvas-frame-annotate-btn:hover {
+  color: var(--fg);
+  border-color: var(--fg-3);
+}
+
+.canvas-frame-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.canvas-select-highlight {
+  position: absolute;
+  border: 2px solid #f85149;
+  background: rgba(248, 81, 73, 0.12);
+  pointer-events: none;
+  box-sizing: border-box;
+}
+
+.canvas-select-region {
+  position: absolute;
+  border: 2px dashed #f85149;
+  background: rgba(248, 81, 73, 0.16);
+  pointer-events: none;
+  box-sizing: border-box;
+}
+
+.canvas-annotation-popover {
+  position: absolute;
+  left: 50%;
+  bottom: 64px;
+  transform: translateX(-50%);
+  z-index: 20;
+  width: min(420px, calc(100% - 28px));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: var(--radius-control-l);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-menu);
+  cursor: default;
+}
+
+.canvas-annotation-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  min-width: 0;
+}
+
+.canvas-annotation-kind {
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
+  color: var(--fg-2);
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.canvas-annotation-target {
+  font-family: var(--font-mono);
+  color: var(--fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.canvas-annotation-input {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--fg);
+  border-radius: var(--radius-control);
+  padding: 8px 10px;
+  font-size: 13px;
+}
+
+.canvas-annotation-error {
+  margin: 0;
+  font-size: 12px;
+  color: #f85149;
+}
+
+.canvas-annotation-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}

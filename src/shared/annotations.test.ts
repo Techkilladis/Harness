@@ -490,3 +490,74 @@ describe('annotation pin lifecycle', () => {
     expect(reconcilePinAttachment(regionPin, null)).toEqual({ x: 40, y: 80, detached: false })
   })
 })
+
+describe('Canvas annotations (frame kind and cross-Frame clamping)', () => {
+  const frameTree = (): FrozenTree => ({
+    url: 'harness-canvas://frame/home.html?v=1',
+    viewport: { width: 390, height: 800 },
+    nodes: [
+      { id: 1, parentId: null, tag: 'main', selector: 'main.card', outerHtml: '<main class="card"></main>', rect: { x: 0, y: 0, width: 390, height: 800 }, depth: 0, order: 0 },
+      { id: 2, parentId: 1, tag: 'button', selector: '[data-id="btn-1"]', dataId: 'btn-1', outerHtml: '<button data-id="btn-1">Continue</button>', rect: { x: 24, y: 120, width: 342, height: 44 }, depth: 1, order: 1 },
+    ],
+  })
+
+  it('resolves a whole-Frame gesture to frame kind covering the viewport', () => {
+    const result = resolveGesture(frameTree(), { type: 'frame', frame: 'design/home.html' })
+    expect(result).toEqual({
+      kind: 'frame',
+      selector: 'design/home.html',
+      rect: { x: 0, y: 0, width: 390, height: 800 },
+    })
+  })
+
+  it('clamps drag regions to the Frame viewport so regions cannot span Frames', () => {
+    const result = resolveGesture(frameTree(), {
+      type: 'drag',
+      start: { x: -40, y: 100 },
+      end: { x: 520, y: 920 },
+    })
+    expect(result.kind).toBe('region')
+    expect(result.rect).toEqual({ x: 0, y: 100, width: 390, height: 700 })
+    expect(result.selector).toBe('region (390×700 at 0,100)')
+    expect(result.elements).toEqual(['[data-id="btn-1"]'])
+  })
+
+  it('formats and parses whole-Frame and Canvas element annotations with Frame as source', () => {
+    const frameAnnotation: Annotation = {
+      id: 1,
+      panelId: 'panel-1',
+      kind: 'frame',
+      frame: 'design/home.html',
+      selector: 'design/home.html',
+      rect: { x: 0, y: 0, width: 390, height: 800 },
+      url: 'harness-canvas://frame/home.html?v=1',
+      viewport: { width: 390, height: 800 },
+      timestamp: 1700000000000,
+      comment: 'Increase vertical rhythm',
+      snapshot: 'data:image/png;base64,AAAA',
+    }
+    const elementAnnotation: Annotation = {
+      id: 2,
+      panelId: 'panel-1',
+      kind: 'element',
+      frame: 'design/home.html',
+      dataId: 'btn-1',
+      selector: '[data-id="btn-1"]',
+      outerHtml: '<button data-id="btn-1">Continue</button>',
+      rect: { x: 24, y: 120, width: 342, height: 44 },
+      url: 'harness-canvas://frame/home.html?v=1',
+      viewport: { width: 390, height: 800 },
+      timestamp: 1700000000001,
+      comment: 'Make button primary',
+      snapshot: 'data:image/png;base64,AAAA',
+    }
+    const output = formatAnnotationsPrompt('', [frameAnnotation, elementAnnotation])
+    expect(output).toContain('#1 [frame] `design/home.html` — "Increase vertical rhythm"')
+    expect(output).toContain('#2 [element] `[data-id="btn-1"]` — design/home.html — "Make button primary"')
+    const parsed = parseAnnotationsPrompt(output)
+    expect(parsed.annotations).toEqual([
+      { id: 1, kind: 'frame', selector: 'design/home.html', comment: 'Increase vertical rhythm' },
+      { id: 2, kind: 'element', selector: '[data-id="btn-1"]', source: 'design/home.html', comment: 'Make button primary' },
+    ])
+  })
+})

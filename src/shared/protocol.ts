@@ -102,6 +102,8 @@ export const IPC = {
   canvasClose: 'canvas:close',
   canvasAddPointers: 'canvas:add-pointers',
   canvasSavePositions: 'canvas:save-positions',
+  canvasCaptureFrame: 'canvas:capture-frame',
+  canvasPatchDataId: 'canvas:patch-data-id',
   canvasChanged: 'canvas:changed',
   loadSessionNames: 'project:load-session-names',
   saveSessionNames: 'project:save-session-names',
@@ -264,6 +266,15 @@ export interface HarnessApi {
     close(): void
     addPointers(folder: string, files: string[]): Promise<string[]>
     savePositions(folder: string, positions: Record<string, FramePosition>): Promise<void>
+    captureFrame(bounds: StageBounds): Promise<string | null>
+    patchDataId(
+      folder: string,
+      frameFile: string,
+      target: { selector: string; dataId?: string },
+    ): Promise<
+      | { status: 'unchanged' | 'patched'; dataId: string }
+      | { status: 'error'; reason: 'missing' | 'duplicate'; message: string }
+    >
     onChanged(listener: (frames: CanvasFrame[]) => void): () => void
   }
   storage: {

@@ -29,6 +29,7 @@ import {
   resolveCanvasAsset,
   updateBoardPositions,
 } from './canvas'
+import { patchFrameFileDataId, type FramePatchTarget } from './frame-patch'
 import { createProjectStore, projectDir } from './project-store'
 import { buildRecordingEventsScript, REMOVE_RECORDING_EVENTS_SCRIPT } from './recording-events'
 import {
@@ -417,7 +418,7 @@ void app.whenReady().then(() => {
     if (!asset) return new Response('Not found', { status: 404 })
     try {
       if (asset.isFrame && asset.frameName) {
-        const html = injectFrameBridge(readFileSync(asset.path, 'utf8'), asset.frameName)
+        const html = injectFrameBridge(readFileSync(asset.path, 'utf8'), asset.frameName, SNAPSHOT_TREE_SCRIPT)
         return new Response(html, {
           headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' },
         })
@@ -448,6 +449,19 @@ void app.whenReady().then(() => {
   ipcMain.handle(IPC.canvasSavePositions, (_event, folder: string, positions: Record<string, FramePosition>) => {
     updateBoardPositions(folder, positions)
   })
+  ipcMain.handle(IPC.canvasCaptureFrame, async (_event, bounds: StageBounds) => {
+    if (window.isDestroyed()) return null
+    const x = Math.max(0, Math.round(bounds.x))
+    const y = Math.max(0, Math.round(bounds.y))
+    const width = Math.round(bounds.width)
+    const height = Math.round(bounds.height)
+    if (width <= 0 || height <= 0) return null
+    const image = await window.webContents.capturePage({ x, y, width, height })
+    return image.isEmpty() ? null : image.toDataURL()
+  })
+  ipcMain.handle(IPC.canvasPatchDataId, (_event, folder: string, frameFile: string, target: FramePatchTarget) =>
+    patchFrameFileDataId(folder, frameFile, target),
+  )
   window.on('closed', () => canvasWatcher.close())
   const capturesDirFor = (folder: string) => join(projectDir(userData, folder), 'captures')
   let activeCaptureId: string | null = null

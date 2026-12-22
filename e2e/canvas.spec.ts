@@ -190,3 +190,103 @@ test('Board layout: drag writes board.json, Agent edits picked up, unpositioned 
     await harness.close()
   }
 })
+
+test('Canvas Annotation tracer: Select freezes frame, annotates element (writes data-id), clamped region, point, whole-Frame, and delivers chips + snapshot', async () => {
+  const userData = tempDir()
+  const folder = tempDir()
+  cpSync(fixtureDesignDir, join(folder, 'design'), { recursive: true })
+  const mobilePath = join(folder, 'design', 'mobile-login.html')
+  expect(readFileSync(mobilePath, 'utf8')).not.toContain('data-id=')
+
+  const { harness, window: win } = await openProject(
+    'test/fixtures/claude/image.jsonl',
+    'Claude',
+    { userData, folder },
+  )
+  try {
+    await win.getByRole('button', { name: 'Canvas' }).click()
+    const canvas = win.getByRole('region', { name: 'Design Canvas' })
+    await expect(canvas).toBeVisible()
+
+    // Position mobile-login.html cleanly inside the visible viewport at 100% zoom
+    const boardPath = join(folder, 'design', 'board.json')
+    writeFileSync(
+      boardPath,
+      JSON.stringify({ positions: { 'mobile-login.html': { x: 0, y: 0 }, 'home.html': { x: 1600, y: 0 }, 'pricing.html': { x: 3200, y: 0 }, 'standalone.html': { x: 4800, y: 0 } } }, null, 2),
+      'utf8',
+    )
+    const mobileCard = canvas.locator('[data-frame-name="mobile-login.html"]')
+    await expect(mobileCard).toHaveCSS('left', '0px', { timeout: 5000 })
+    await canvas.getByRole('button', { name: 'Reset view' }).click()
+    await expect(canvas).toHaveAttribute('data-zoom', '1')
+
+    // Switch Interact -> Select: frame overlay freezes via postMessage SNAPSHOT_TREE_SCRIPT bridge
+    await canvas.getByRole('button', { name: 'Select' }).click()
+    const overlay = canvas.locator('[data-frame-overlay="mobile-login.html"]')
+    await expect(overlay).toBeVisible()
+    await expect(overlay).toHaveAttribute('data-frozen', 'true', { timeout: 5000 })
+
+    // 1. Element annotation: click the "Sign in" heading inside mobile-login.html (no data-id initially)
+    const mobileFrame = mobileCard.locator('iframe').contentFrame()
+    const headingBox = await mobileFrame.locator('h1').boundingBox()
+    expect(headingBox).not.toBeNull()
+    await win.mouse.click(headingBox!.x + headingBox!.width / 2, headingBox!.y + headingBox!.height / 2)
+    const popover = canvas.getByRole('dialog', { name: 'Add annotation' })
+    await expect(popover).toBeVisible()
+    await expect(popover).toContainText('element')
+    await popover.getByRole('textbox', { name: 'Annotation comment' }).fill('Tighten heading')
+    await popover.getByRole('button', { name: 'Add annotation' }).click()
+    await expect(popover).toBeHidden()
+
+    // First annotation wrote a generated data-id back to design/mobile-login.html
+    await expect.poll(() => readFileSync(mobilePath, 'utf8'), { timeout: 5000 }).toMatch(/<h1 data-id="el-[0-9a-f]+">Sign in<\/h1>/)
+
+    const chips = win.getByRole('list', { name: 'Annotations', exact: true })
+    await expect(chips.locator('.annotation-chip')).toHaveCount(1)
+    await expect(chips).toContainText('Tighten heading')
+    await expect(chips).toContainText('[data-id="el-')
+
+    // 2. Region annotation: drag past the right edge of mobile-login.html — clamped to width 390
+    const overlayBox = await overlay.boundingBox()
+    expect(overlayBox).not.toBeNull()
+    await win.mouse.move(overlayBox!.x + 40, overlayBox!.y + 80)
+    await win.mouse.down()
+    await win.mouse.move(overlayBox!.x + overlayBox!.width + 120, overlayBox!.y + 180, { steps: 5 })
+    await win.mouse.up()
+    await expect(popover).toBeVisible()
+    await expect(popover).toContainText('region')
+    await expect(popover).toContainText('350×100 at 40,80')
+    await popover.getByRole('textbox', { name: 'Annotation comment' }).fill('Group inputs')
+    await popover.getByRole('button', { name: 'Add annotation' }).click()
+    await expect(chips.locator('.annotation-chip')).toHaveCount(2)
+
+    // 3. Point annotation: Shift+click
+    await win.keyboard.down('Shift')
+    await win.mouse.click(overlayBox!.x + 120, overlayBox!.y + 200)
+    await win.keyboard.up('Shift')
+    await expect(popover).toBeVisible()
+    await expect(popover).toContainText('point')
+    await popover.getByRole('textbox', { name: 'Annotation comment' }).fill('Check alignment here')
+    await popover.getByRole('button', { name: 'Add annotation' }).click()
+    await expect(chips.locator('.annotation-chip')).toHaveCount(3)
+
+    // 4. Whole-Frame annotation via the Frame button in the frame header
+    await mobileCard.getByRole('button', { name: 'Annotate frame mobile-login.html' }).click()
+    await expect(popover).toBeVisible()
+    await expect(popover).toContainText('frame')
+    await expect(popover).toContainText('design/mobile-login.html')
+    await popover.getByRole('textbox', { name: 'Annotation comment' }).fill('Increase padding')
+    await popover.getByRole('button', { name: 'Add annotation' }).click()
+    await expect(chips.locator('.annotation-chip')).toHaveCount(4)
+
+    // Send delivers all 4 annotations as structured pills + marked-up Snapshot
+    await win.getByRole('button', { name: 'Send' }).click()
+    await expect(chips).toBeHidden({ timeout: 5000 })
+    const sent = win.getByRole('list', { name: 'Sent annotations' })
+    await expect(sent.locator('.message-annotation-pill')).toHaveCount(4, { timeout: 5000 })
+    await expect(sent).toContainText('#1')
+    await expect(sent).toContainText('#4')
+  } finally {
+    await harness.close()
+  }
+})

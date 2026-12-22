@@ -1,6 +1,9 @@
 // Design Canvas (Phase 4.1): standalone HTML frames in `design/` rendered as sandboxed iframes.
 
+import type { FrozenTree } from './annotations'
+
 export type StageMode = 'app' | 'canvas'
+export type CanvasMode = 'interact' | 'select'
 
 export const CANVAS_PROTOCOL = 'harness-canvas'
 export const DEFAULT_FRAME_WIDTH = 1440
@@ -36,10 +39,23 @@ export interface CanvasOpenResult {
   hasTokensCss: boolean
 }
 
-export interface CanvasBridgeMessage {
-  type: 'harness:frame-size'
+export type CanvasBridgeMessage =
+  | {
+      type: 'harness:frame-size'
+      frame: string
+      height: number
+    }
+  | {
+      type: 'harness:frame-tree'
+      frame: string
+      requestId: string
+      tree: FrozenTree
+    }
+
+export interface CanvasFreezeRequest {
+  type: 'harness:freeze-request'
   frame: string
-  height: number
+  requestId: string
 }
 
 // Discriminated union so future edit kinds (text, colour, delete) share the same undo/redo stack.
@@ -117,11 +133,14 @@ export function frameUrl(name: string, version: number): string {
   return `${CANVAS_PROTOCOL}://frame/${encodeURIComponent(name)}?v=${version}`
 }
 
-/** Injects a minimal ResizeObserver + postMessage bridge so the host fits iframe height to content. */
-export function injectFrameBridge(html: string, frameName: string): string {
+/** Injects the height ResizeObserver and optional freeze/hit-test postMessage bridge. */
+export function injectFrameBridge(html: string, frameName: string, snapshotScript?: string): string {
   const escaped = JSON.stringify(frameName)
+  const freezeHandler = snapshotScript
+    ? `window.addEventListener('message',function(e){if(e.source!==parent)return;var d=e.data;if(!d||d.type!=='harness:freeze-request'||d.frame!==n)return;var tree=${snapshotScript};parent.postMessage({type:'harness:frame-tree',frame:n,requestId:d.requestId,tree:tree},'*');});`
+    : ''
   // Measure body (not documentElement, which clamps to the iframe viewport height).
-  const script = `<script>(function(){var n=${escaped},last=0;function report(){var b=document.body;if(!b)return;var h=Math.ceil(Math.max(b.scrollHeight,b.offsetHeight,b.getBoundingClientRect().height));if(h>0&&h!==last){last=h;parent.postMessage({type:'harness:frame-size',frame:n,height:h},'*');}}if(typeof ResizeObserver==='function'){var ro=new ResizeObserver(report);if(document.body)ro.observe(document.body);}window.addEventListener('load',report);report();})();</script>`
+  const script = `<script>(function(){var n=${escaped},last=0;function report(){var b=document.body;if(!b)return;var h=Math.ceil(Math.max(b.scrollHeight,b.offsetHeight,b.getBoundingClientRect().height));if(h>0&&h!==last){last=h;parent.postMessage({type:'harness:frame-size',frame:n,height:h},'*');}}if(typeof ResizeObserver==='function'){var ro=new ResizeObserver(report);if(document.body)ro.observe(document.body);}window.addEventListener('load',report);report();${freezeHandler}})();</script>`
   const lower = html.toLowerCase()
   const bodyClose = lower.lastIndexOf('</body>')
   if (bodyClose !== -1) return `${html.slice(0, bodyClose)}${script}${html.slice(bodyClose)}`
