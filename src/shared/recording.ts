@@ -1,5 +1,10 @@
 // Shared Recording types, keyframe selection, Context Pack markdown, and prompt formatting (P3.1 + P3.5 + P3.6).
-import { formatAndroidSelector, type AndroidElementInfo } from './android-uia'
+import {
+  formatAndroidAncestorPath,
+  formatAndroidElementLabel,
+  formatAndroidSelector,
+  type AndroidElementInfo,
+} from './android-uia'
 import { formatUiaAncestorPath, formatUiaElementLabel, formatUiaSelector, type UiaElementInfo } from './uia'
 
 export type KeyframeReason = 'first' | 'last' | 'scene' | 'event'
@@ -29,8 +34,11 @@ export interface RecordingEvent {
   androidElement?: AndroidElementInfo
 }
 
-/** Input event payload emitted by the injected Stage listener before the renderer stamps `timeSec`. */
-export type CapturedRecordingInputEvent = Omit<RecordingEvent, 'timeSec'>
+/** Input event payload emitted by the Stage input source before the renderer stamps `timeSec`. */
+export type CapturedRecordingInputEvent = Omit<RecordingEvent, 'timeSec'> & {
+  /** Optional wall-clock timestamp (ms) when the input occurred, to prevent async lookup drift. */
+  timestampMs?: number
+}
 
 export interface EventKeyframeSlot {
   timeSec: number
@@ -332,21 +340,19 @@ export function formatEventLabel(event: RecordingEvent): string {
   const uiaSelector = event.element ? formatUiaSelector(event.element) : undefined
   const androidSelector = event.androidElement ? formatAndroidSelector(event.androidElement) : undefined
   const selector = event.selector ?? uiaSelector ?? androidSelector
-  const androidLabel = event.androidElement
-    ? event.androidElement.text.trim()
-      ? `${event.androidElement.text.trim()} (${event.androidElement.className.split('.').pop() || 'View'})`
-      : undefined
-    : undefined
-  const label = event.label ?? (event.element ? formatUiaElementLabel(event.element) : androidLabel)
+  const label =
+    event.label ??
+    (event.element
+      ? formatUiaElementLabel(event.element)
+      : event.androidElement
+        ? formatAndroidElementLabel(event.androidElement)
+        : undefined)
   if (label) parts.push(label)
   if (selector && !label?.includes(selector)) parts.push(`\`${selector}\``)
   if (event.element && event.element.ancestorPath.length > 0) {
     parts.push(`[${formatUiaAncestorPath(event.element.ancestorPath, event.element)}]`)
   } else if (event.androidElement && event.androidElement.ancestorPath.length > 0) {
-    const chain = [...event.androidElement.ancestorPath, event.androidElement]
-      .map((node) => formatAndroidSelector(node))
-      .join(' > ')
-    parts.push(`[${chain}]`)
+    parts.push(`[${formatAndroidAncestorPath(event.androidElement.ancestorPath, event.androidElement)}]`)
   }
   if (event.kind === 'click' && typeof event.x === 'number' && typeof event.y === 'number') {
     parts.push(`at (${Math.round(event.x)}, ${Math.round(event.y)})`)

@@ -841,6 +841,7 @@ void app.whenReady().then(() => {
   void rnDevtools.start()
   const androidStage = createAndroidStageController({
     rnDevtools,
+    isRecordingActive: () => activeCaptureId !== null && activeRecordingMode === 'android' && !activeRecordingPaused,
     onEvent: (event) => {
       if (!window.isDestroyed()) window.webContents.send(IPC.androidStageEvent, event)
     },
@@ -866,9 +867,6 @@ void app.whenReady().then(() => {
   )
   ipcMain.on(IPC.androidStageDetach, () => {
     androidStage.detach()
-    if (activeRecordingMode === 'android') {
-      activeRecordingPaused = true
-    }
   })
   ipcMain.on(IPC.androidStageInput, (_event, input: AndroidInputEvent) => {
     androidStage.sendInput(input)

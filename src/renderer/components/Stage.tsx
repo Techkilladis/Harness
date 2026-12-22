@@ -408,14 +408,15 @@ export function Stage() {
     return window.harness.recording.onInputEvent((inputEvent) => {
       const session = recordSessionRef.current
       if (!session || session.paused || session.hooksFailed) return
+      const { timestampMs, ...eventFields } = inputEvent
       const timeSec =
         computeRecordingElapsedMs({
           startedAt: session.startedAt,
-          now: Date.now(),
+          now: timestampMs ?? Date.now(),
           pausedAt: session.pausedAt,
           totalPausedMs: session.totalPausedMs,
         }) / 1000
-      session.events.push({ timeSec, ...inputEvent })
+      session.events.push({ timeSec, ...eventFields })
       const clickRing: ClickRing | undefined =
         inputEvent.kind === 'click' && typeof inputEvent.x === 'number' && typeof inputEvent.y === 'number'
           ? {

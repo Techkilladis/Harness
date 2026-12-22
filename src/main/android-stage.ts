@@ -29,6 +29,7 @@ import {
   parseAvdList,
   parseLogcatLine,
   parseScrcpyVideoFrameHeader,
+  projectTouchPoint,
   androidKeyCodeLabel,
   SCRCPY_LOCAL_PORT,
   SCRCPY_REMOTE_PATH,
@@ -92,6 +93,7 @@ export interface AndroidStageControllerOptions {
   bootPollMs?: number
   lookupThrottleMs?: number
   now?: () => number
+  isRecordingActive?: () => boolean
   onEvent(event: AndroidStageEvent): void
   onVideoPacket?(packet: ScrcpyVideoPacket): void
   onRecordingInput?(event: CapturedRecordingInputEvent): void
@@ -366,7 +368,8 @@ export function createAndroidStageController(
     activeSerial = null
   }
 
-  const dumpUiTree = async (): Promise<AndroidUiTree | null> => {
+  const dumpUiTree = async (opts: { updateFrozen?: boolean } = {}): Promise<AndroidUiTree | null> => {
+    const updateFrozen = opts.updateFrozen ?? true
     const serial = activeSerial
     if (!serial) return null
     if (inFlightDump) return inFlightDump
@@ -377,15 +380,15 @@ export function createAndroidStageController(
         .catch(() => ({ code: 1, stdout: '', stderr: '' }))
       if (gen !== attachGeneration) return null
       if (res.code !== 0) {
-        frozenTree = 'empty'
+        if (updateFrozen) frozenTree = 'empty'
         return null
       }
       const tree = parseUiAutomatorXml(res.stdout, serial, videoSize)
       if (tree.nodes.length === 0) {
-        frozenTree = 'empty'
+        if (updateFrozen) frozenTree = 'empty'
         return null
       }
-      frozenTree = tree
+      if (updateFrozen) frozenTree = tree
       lastLookupTree = tree
       return tree
     })()
@@ -539,14 +542,11 @@ export function createAndroidStageController(
       scrcpy.sendControl(packet)
 
       const onRecordingInput = options.onRecordingInput
-      if (onRecordingInput) {
+      const recordingActive = options.isRecordingActive ? options.isRecordingActive() : Boolean(onRecordingInput)
+      if (onRecordingInput && recordingActive) {
+        const timestampMs = now()
         if (event.type === 'touch' && event.action === 'down') {
-          const width = Math.max(1, Math.round(event.width))
-          const height = Math.max(1, Math.round(event.height))
-          const nx = Math.max(0, Math.min(1, Number.isFinite(event.nx) ? event.nx : 0))
-          const ny = Math.max(0, Math.min(1, Number.isFinite(event.ny) ? event.ny : 0))
-          const x = Math.round(nx * width)
-          const y = Math.round(ny * height)
+          const { nx, ny, width, height, x, y } = projectTouchPoint(event)
           const gen = attachGeneration
           const emitTouch = (tree: AndroidUiTree | null) => {
             if (gen !== attachGeneration) return
@@ -557,20 +557,20 @@ export function createAndroidStageController(
               y,
               viewportWidth: width,
               viewportHeight: height,
+              timestampMs,
               ...(hit ? { selector: hit.selector, androidElement: hit.element } : {}),
             })
           }
-          const t = now()
-          if (lastLookupAt === 0 || t - lastLookupAt >= lookupThrottleMs) {
-            lastLookupAt = t
-            void dumpUiTree().then(emitTouch)
+          if (lastLookupAt === 0 || timestampMs - lastLookupAt >= lookupThrottleMs) {
+            lastLookupAt = timestampMs
+            void dumpUiTree({ updateFrozen: false }).then(emitTouch)
           } else {
             emitTouch(lastLookupTree)
           }
         } else if (event.type === 'key' && event.action === 'down') {
-          onRecordingInput({ kind: 'key', label: androidKeyCodeLabel(event.keyCode) })
+          onRecordingInput({ kind: 'key', label: androidKeyCodeLabel(event.keyCode), timestampMs })
         } else if (event.type === 'text') {
-          onRecordingInput({ kind: 'key', label: event.text })
+          onRecordingInput({ kind: 'key', label: event.text, timestampMs })
         }
       }
       return true

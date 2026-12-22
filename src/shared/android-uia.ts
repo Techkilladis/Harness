@@ -186,6 +186,21 @@ export function formatAndroidSelector(el: Pick<AndroidElementAncestor, 'resource
   return cls
 }
 
+/** Formats a readable Android element label (e.g. `Increment (Button)`), or undefined when unnamed. */
+export function formatAndroidElementLabel(el: Pick<AndroidElementAncestor, 'className' | 'text'>): string | undefined {
+  const text = el.text.trim()
+  return text ? `${text} (${shortClassName(el.className)})` : undefined
+}
+
+/** Formats the Android ancestor chain from root down to the target element. */
+export function formatAndroidAncestorPath(
+  ancestors: readonly Pick<AndroidElementAncestor, 'resourceId' | 'className' | 'text'>[],
+  target?: Pick<AndroidElementAncestor, 'resourceId' | 'className' | 'text'>,
+): string {
+  const chain = target ? [...ancestors, target] : ancestors
+  return chain.map((node) => formatAndroidSelector(node)).join(' > ')
+}
+
 /** Formats a compact XML element summary capturing resource-id, class, text, and bounds. */
 export function formatAndroidOuterHtml(el: AndroidElementAncestor): string {
   const tag = shortClassName(el.className).replace(/[^A-Za-z0-9_.-]/g, '') || 'View'

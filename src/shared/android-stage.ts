@@ -260,9 +260,32 @@ export function androidKeyCodeLabel(keyCode: number): string {
   return REVERSE_KEY_MAP[keyCode] ?? `keyCode ${keyCode}`
 }
 
-function clamp01(value: number): number {
+export function clamp01(value: number): number {
   if (!Number.isFinite(value)) return 0
   return Math.max(0, Math.min(1, value))
+}
+
+/** Projects a normalized scrcpy touch event into clamped integer device pixel coordinates. */
+export function projectTouchPoint(event: Extract<AndroidInputEvent, { type: 'touch' }>): {
+  nx: number
+  ny: number
+  width: number
+  height: number
+  x: number
+  y: number
+} {
+  const width = Math.max(1, Math.round(event.width))
+  const height = Math.max(1, Math.round(event.height))
+  const nx = clamp01(event.nx)
+  const ny = clamp01(event.ny)
+  return {
+    nx,
+    ny,
+    width,
+    height,
+    x: Math.round(nx * width),
+    y: Math.round(ny * height),
+  }
 }
 
 /** Encodes a scrcpy v3 INJECT_TOUCH_EVENT (type 2, 32 bytes big-endian). */
@@ -270,10 +293,7 @@ export function buildScrcpyTouchPacket(event: Extract<AndroidInputEvent, { type:
   const buf = new ArrayBuffer(32)
   const view = new DataView(buf)
   const actionByte = event.action === 'down' ? 0 : event.action === 'up' ? 1 : 2
-  const width = Math.max(1, Math.round(event.width))
-  const height = Math.max(1, Math.round(event.height))
-  const x = Math.round(clamp01(event.nx) * width)
-  const y = Math.round(clamp01(event.ny) * height)
+  const { width, height, x, y } = projectTouchPoint(event)
   const pressure = event.action === 'up' ? 0 : 0xffff
 
   view.setUint8(0, 2) // SC_CONTROL_MSG_TYPE_INJECT_TOUCH_EVENT

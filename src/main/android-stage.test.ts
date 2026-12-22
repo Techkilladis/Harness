@@ -292,6 +292,7 @@ describe('createAndroidStageController', () => {
     let uiaCalls = 0
     let clock = 1000
     const recorded: CapturedRecordingInputEvent[] = []
+    let recordingActive = false
     const fake = createFakeBridge({
       execAdb: vi.fn(async (args: string[]) => {
         if (args.includes('uiautomator')) {
@@ -307,12 +308,21 @@ describe('createAndroidStageController', () => {
       scrcpyServerPath: '/fake/scrcpy-server.jar',
       lookupThrottleMs: 750,
       now: () => clock,
+      isRecordingActive: () => recordingActive,
       onEvent: () => undefined,
       onRecordingInput: (event) => recorded.push(event),
     })
 
     await ctrl.attach({ id: 'emulator-5554', kind: 'emulator', label: 'Pixel 8', state: 'device' })
     fake.pushVideoMeta(1080, 2400)
+
+    // Touches while NOT recording must not trigger uiautomator dumps or emit events.
+    ctrl.sendInput({ type: 'touch', action: 'down', nx: 0.5, ny: 0.25, width: 1080, height: 2400 })
+    await new Promise((r) => setTimeout(r, 0))
+    expect(uiaCalls).toBe(0)
+    expect(recorded).toHaveLength(0)
+
+    recordingActive = true
 
     // First touch down triggers a uiautomator lookup and enriches the event.
     ctrl.sendInput({ type: 'touch', action: 'down', nx: 0.5, ny: 0.25, width: 1080, height: 2400 })
@@ -350,8 +360,8 @@ describe('createAndroidStageController', () => {
     ctrl.sendInput({ type: 'key', action: 'up', keyCode: 66 })
     ctrl.sendInput({ type: 'text', text: 'a' })
     expect(recorded.slice(3)).toEqual([
-      { kind: 'key', label: 'Enter' },
-      { kind: 'key', label: 'a' },
+      { kind: 'key', label: 'Enter', timestampMs: 2000 },
+      { kind: 'key', label: 'a', timestampMs: 2000 },
     ])
 
     ctrl.detach()
@@ -380,7 +390,7 @@ describe('createAndroidStageController', () => {
     ctrl.sendInput({ type: 'touch', action: 'down', nx: 0.25, ny: 0.5, width: 1080, height: 2400 })
     await new Promise((r) => setTimeout(r, 0))
 
-    expect(recorded).toEqual([
+    expect(recorded).toMatchObject([
       { kind: 'click', x: 270, y: 1200, viewportWidth: 1080, viewportHeight: 2400 },
     ])
     ctrl.detach()
