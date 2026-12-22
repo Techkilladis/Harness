@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
 import {
-  androidTargetUrl,
   buildHeadlessEmulatorArgs,
   buildScrcpyKeyPacket,
   buildScrcpyTextPacket,
@@ -116,7 +115,7 @@ describe('android-stage helpers', () => {
     expect(detectAndroidCrash('E/ActivityManager(500): ANR in com.other.app', 'com.harness.fixture')).toBeNull()
   })
 
-  it('normalizes SavedAndroidTarget and builds android:// URLs', () => {
+  it('normalizes SavedAndroidTarget', () => {
     expect(normalizeSavedAndroidTarget({ deviceId: 'emulator-5554', kind: 'emulator', packageName: 'com.harness.fixture' })).toEqual({
       deviceId: 'emulator-5554',
       kind: 'emulator',
@@ -124,7 +123,6 @@ describe('android-stage helpers', () => {
     })
     expect(normalizeSavedAndroidTarget({ deviceId: '', kind: 'device' })).toBeNull()
     expect(normalizeSavedAndroidTarget({ deviceId: 'x', kind: 'invalid' })).toBeNull()
-    expect(androidTargetUrl({ id: 'emulator-5554', label: 'Pixel 8' })).toBe('android://Pixel%208')
   })
 
   it('encodes scrcpy v3 touch, key, and text control packets', () => {
@@ -145,6 +143,20 @@ describe('android-stage helpers', () => {
     expect(tv.getUint16(18, false)).toBe(1080)
     expect(tv.getUint16(20, false)).toBe(2400)
     expect(tv.getUint16(22, false)).toBe(0xffff)
+    expect(tv.getUint32(24, false)).toBe(1)
+
+    const move = buildScrcpyTouchPacket({
+      type: 'touch',
+      action: 'move',
+      nx: 0.5,
+      ny: 0.5,
+      width: 1080,
+      height: 2400,
+    })
+    const mv = new DataView(move.buffer)
+    expect(mv.getUint8(1)).toBe(2)
+    expect(mv.getUint32(24, false)).toBe(0)
+    expect(mv.getUint32(28, false)).toBe(1)
 
     const key = buildScrcpyKeyPacket({ type: 'key', action: 'up', keyCode: mapBrowserKeyToAndroidKeyCode('Enter')! })
     expect(key.byteLength).toBe(14)

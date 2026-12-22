@@ -308,7 +308,7 @@ export interface HarnessApi {
   }
   androidStage: {
     listDevices(): Promise<AndroidDeviceInfo[]>
-    attach(device: AndroidDeviceInfo, packageName?: string | null): void
+    attach(device: AndroidDeviceInfo, options?: { folder?: string | null; packageName?: string | null }): void
     detach(): void
     sendInput(event: AndroidInputEvent): void
     onVideoPacket(listener: (packet: ScrcpyVideoPacket) => void): () => void

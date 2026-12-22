@@ -827,9 +827,16 @@ void app.whenReady().then(() => {
     },
   })
   ipcMain.handle(IPC.androidStageList, () => androidStage.listDevices())
-  ipcMain.on(IPC.androidStageAttach, (_event, device: AndroidDeviceInfo, packageName?: string | null) => {
-    void androidStage.attach(device, { packageName: packageName ?? null })
-  })
+  ipcMain.on(
+    IPC.androidStageAttach,
+    (_event, device: AndroidDeviceInfo, opts?: { folder?: string | null; packageName?: string | null }) => {
+      void (async () => {
+        const packageName =
+          opts?.packageName ?? (opts?.folder ? await runCommands.detectAndroidPackage(opts.folder) : null)
+        await androidStage.attach(device, { packageName })
+      })()
+    },
+  )
   ipcMain.on(IPC.androidStageDetach, () => {
     androidStage.detach()
   })

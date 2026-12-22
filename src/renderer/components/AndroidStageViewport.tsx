@@ -31,6 +31,13 @@ export function AndroidStageViewport({ device, status, reason, videoSize }: Andr
     if (typeof VideoDecoder === 'undefined') return
     let decoder: VideoDecoder | null = null
     let configured = false
+    let configBytes: Uint8Array | null = null
+
+    const ensureConfigured = (dec: VideoDecoder) => {
+      if (configured) return
+      dec.configure({ codec: 'avc1.42E01F', optimizeForLatency: true })
+      configured = true
+    }
 
     const ensureDecoder = () => {
       if (decoder && decoder.state !== 'closed') return decoder
@@ -59,18 +66,24 @@ export function AndroidStageViewport({ device, status, reason, videoSize }: Andr
       try {
         const dec = ensureDecoder()
         if (packet.isConfig) {
-          dec.configure({ codec: 'avc1.42E01F', optimizeForLatency: true })
-          configured = true
+          // Cache Annex-B SPS/PPS bytes to prepend onto the next keyframe.
+          configBytes = packet.data
+          configured = false
+          ensureConfigured(dec)
           return
         }
-        if (!configured) {
-          dec.configure({ codec: 'avc1.42E01F', optimizeForLatency: true })
-          configured = true
+        ensureConfigured(dec)
+        let payload = packet.data
+        if (packet.isKeyFrame && configBytes && configBytes.length > 0) {
+          const merged = new Uint8Array(configBytes.length + packet.data.length)
+          merged.set(configBytes, 0)
+          merged.set(packet.data, configBytes.length)
+          payload = merged
         }
         const chunk = new EncodedVideoChunk({
           type: packet.isKeyFrame ? 'key' : 'delta',
           timestamp: Number(packet.pts),
-          data: packet.data,
+          data: payload,
         })
         dec.decode(chunk)
       } catch {

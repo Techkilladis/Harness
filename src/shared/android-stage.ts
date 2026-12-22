@@ -246,11 +246,6 @@ export function normalizeSavedAndroidTarget(value: unknown): SavedAndroidTarget 
   }
 }
 
-export function androidTargetUrl(device: Pick<AndroidDeviceInfo, 'id' | 'label'>): string {
-  const name = device.label.trim() || device.id.trim() || 'android'
-  return `android://${encodeURIComponent(name)}`
-}
-
 export function mapBrowserKeyToAndroidKeyCode(key: string): number | null {
   return KEY_MAP[key] ?? null
 }
@@ -279,7 +274,8 @@ export function buildScrcpyTouchPacket(event: Extract<AndroidInputEvent, { type:
   view.setUint16(18, width, false)
   view.setUint16(20, height, false)
   view.setUint16(22, pressure, false)
-  view.setUint32(24, 1, false) // AMOTION_EVENT_BUTTON_PRIMARY
+  // AMOTION_EVENT_BUTTON_PRIMARY only on press/release; move carries actionButton = 0.
+  view.setUint32(24, event.action === 'move' ? 0 : 1, false)
   view.setUint32(28, event.action === 'up' ? 0 : 1, false)
   return new Uint8Array(buf)
 }

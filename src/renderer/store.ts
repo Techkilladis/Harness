@@ -520,14 +520,10 @@ export const useHarness = create<HarnessState>((set, get) => ({
         const match = pickReattachWindow(windows, saved.windowsTarget)
         if (match) get().attachWindowsWindow(match)
       }
-      if (saved.androidTarget && !get().windowsTarget) {
+      if (saved.androidTarget && saved.androidTarget.kind !== 'avd' && !get().windowsTarget) {
         const devices = await window.harness.androidStage.listDevices()
         if (get().project !== folder) return
-        const match = devices.find(
-          (d) =>
-            d.id === saved.androidTarget?.deviceId ||
-            (saved.androidTarget?.avdName && d.avdName === saved.androidTarget.avdName),
-        )
+        const match = devices.find((d) => d.kind !== 'avd' && d.id === saved.androidTarget?.deviceId)
         if (match) get().attachAndroidDevice(match)
       }
     })
@@ -1420,21 +1416,16 @@ export const useHarness = create<HarnessState>((set, get) => ({
         runCommands,
       }
     })
-    window.harness.androidStage.attach(device, packageName ?? null)
+    window.harness.androidStage.attach(device, { folder: project, packageName: packageName ?? null })
   },
 
   detachAndroidDevice() {
-    const project = get().project
-    set((state) => {
-      const runCommands = { ...state.runCommands, androidTarget: null }
-      if (project) void window.harness.project.saveRunCommands(project, runCommands)
-      return {
-        androidDevice: null,
-        androidStageStatus: 'idle',
-        androidStageReason: null,
-        androidVideoSize: null,
-        runCommands,
-      }
+    // Keep runCommands.androidTarget so the last device remains remembered per project.
+    set({
+      androidDevice: null,
+      androidStageStatus: 'idle',
+      androidStageReason: null,
+      androidVideoSize: null,
     })
     window.harness.androidStage.detach()
   },

@@ -89,7 +89,7 @@ const api: HarnessApi = {
   },
   androidStage: {
     listDevices: () => ipcRenderer.invoke(IPC.androidStageList),
-    attach: (device, packageName) => ipcRenderer.send(IPC.androidStageAttach, device, packageName ?? null),
+    attach: (device, options) => ipcRenderer.send(IPC.androidStageAttach, device, options ?? {}),
     detach: () => ipcRenderer.send(IPC.androidStageDetach),
     sendInput: (event) => ipcRenderer.send(IPC.androidStageInput, event),
     onVideoPacket: (listener) => {

@@ -9,7 +9,10 @@ import {
   type RunCommandEvent,
   type RunCommandState,
 } from '../shared/run-commands'
-import { suggestAndroidRunCommands } from '../shared/android-stage'
+import {
+  extractAndroidPackageName,
+  suggestAndroidRunCommands,
+} from '../shared/android-stage'
 import { findLocalUrls } from '../shared/stage-urls'
 import { suggestWindowsRunCommands } from '../shared/windows-stage'
 
@@ -42,6 +45,7 @@ export interface RunCommandManagerOptions {
 
 export interface RunCommandManager {
   suggest(folder: string): Promise<RunCommand[]>
+  detectAndroidPackage(folder: string): Promise<string | null>
   start(folder: string, command: RunCommand): Promise<RunCommandState>
   stop(folder: string, commandId: string): Promise<void>
   attach(folder: string, commandId: string, url: string): Promise<RunCommandState>
@@ -125,6 +129,20 @@ export function createRunCommandManager(options: RunCommandManagerOptions): RunC
         process.platform,
       )
       return [...web, ...windows, ...android]
+    },
+
+    async detectAndroidPackage(folder) {
+      const files = await findFilesMatching(folder, /^build\.gradle(?:\.kts)?$/i)
+      for (const rel of files) {
+        try {
+          const content = await readFile(join(folder, rel), 'utf8')
+          const pkg = extractAndroidPackageName(content)
+          if (pkg) return pkg
+        } catch {
+          // unreadable gradle file
+        }
+      }
+      return null
     },
 
     async start(folder, command) {

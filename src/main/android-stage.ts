@@ -49,7 +49,7 @@ export interface AndroidBridge {
   execAdb(args: string[]): Promise<{ code: number; stdout: string; stderr: string }>
   listAvds(): Promise<string[]>
   /** Spawns a headless emulator and returns a stop callback; Harness only stops emulators it booted. */
-  bootAvdHeadless(avdName: string): { stop(): void }
+  bootAvdHeadless(avdName: string): { stop(serial?: string): void }
   startScrcpy(
     serial: string,
     serverJarPath: string,
@@ -138,7 +138,8 @@ function createSystemAndroidBridge(): AndroidBridge {
         windowsHide: true,
       })
       return {
-        stop() {
+        stop(serial) {
+          if (serial) void runCommand('adb', ['-s', serial, 'emu', 'kill'])
           if (!child.killed) child.kill()
         },
       }
@@ -261,6 +262,7 @@ function createSystemAndroidBridge(): AndroidBridge {
 
       const start = async () => {
         const args = ['-s', serial, 'logcat', '-v', 'brief']
+        // shortcut: binds pidof once at attach; upgrade to re-query PID if app starts/restarts later.
         if (packageName) {
           const pidRes = await runCommand('adb', ['-s', serial, 'shell', 'pidof', packageName])
           const pid = pidRes.stdout.trim().split(/\s+/)[0]
@@ -304,7 +306,7 @@ export function createAndroidStageController(
   let status: AndroidStageStatus = 'idle'
   let scrcpy: AndroidScrcpySession | null = null
   let logcat: AndroidLogcatHandle | null = null
-  const ownedEmulators = new Map<string, { stop(): void }>()
+  const ownedEmulators = new Map<string, { stop(serial?: string): void }>()
   let attachGeneration = 0
 
   const emitStatus = (
@@ -328,7 +330,7 @@ export function createAndroidStageController(
     const handle = ownedEmulators.get(serial)
     if (!handle) return
     ownedEmulators.delete(serial)
-    handle.stop()
+    handle.stop(serial)
   }
 
   const waitForBootedEmulator = async (
@@ -462,7 +464,7 @@ export function createAndroidStageController(
     dispose() {
       attachGeneration += 1
       teardownSession()
-      for (const handle of ownedEmulators.values()) handle.stop()
+      for (const [serial, handle] of ownedEmulators.entries()) handle.stop(serial)
       ownedEmulators.clear()
       active = null
     },

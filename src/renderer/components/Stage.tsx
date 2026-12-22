@@ -16,7 +16,7 @@ import {
   type RecordingEvent,
   type StillFrameInput,
 } from '../../shared/recording'
-import type { RunCommand } from '../../shared/run-commands'
+import type { RunCommand, RunCommandKind } from '../../shared/run-commands'
 import type { StageUrlEntry } from '../../shared/stage-urls'
 import {
   findRestartableWindowsCommand,
@@ -30,6 +30,13 @@ import { Canvas } from './Canvas'
 import { RecordingChip } from './RecordingChip'
 import { Tray } from './Tray'
 import { WindowsMirrorAnnotate } from './WindowsMirrorAnnotate'
+
+const RUN_KIND_LABEL: Record<RunCommandKind, string> = {
+  web: 'Web',
+  service: 'Service',
+  windows: 'Windows',
+  android: 'Android',
+}
 
 /** How often an open dropdown re-checks which servers still answer. */
 const SERVING_POLL_MS = 3000
@@ -1377,9 +1384,7 @@ function RunCommandsMenu(props: {
                   <span className="run-row-name">{cmd.name}</span>
                   <span className="run-row-cmd">{cmd.command}</span>
                 </span>
-                <span className="run-kind-tag">
-                  {cmd.kind === 'service' ? 'Service' : cmd.kind === 'windows' ? 'Windows' : cmd.kind === 'android' ? 'Android' : 'Web'}
-                </span>
+                <span className="run-kind-tag">{RUN_KIND_LABEL[cmd.kind]}</span>
               </label>
             </li>
           ))}
@@ -1436,9 +1441,7 @@ function RunCommandsMenu(props: {
                     {status === 'attached' ? ' · Attached' : status === 'failed' ? ' · Failed' : ''}
                   </span>
                 </span>
-                <span className="run-kind-tag">
-                  {cmd.kind === 'service' ? 'Service' : cmd.kind === 'windows' ? 'Windows' : cmd.kind === 'android' ? 'Android' : 'Web'}
-                </span>
+                <span className="run-kind-tag">{RUN_KIND_LABEL[cmd.kind]}</span>
               </button>
               <div className="run-entry-controls">
                 {isLive ? (
