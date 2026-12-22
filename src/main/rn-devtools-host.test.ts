@@ -4,25 +4,29 @@ import type { Duplex } from 'node:stream'
 import { describe, expect, it } from 'vitest'
 import { createRnDevtoolsHost } from './rn-devtools-host'
 
-function sendMaskedText(socket: Duplex, text: string): void {
-  const payload = Buffer.from(text, 'utf8')
+function sendMaskedFrame(socket: Duplex, fin: boolean, opcode: number, payload: Buffer): void {
   const mask = randomBytes(4)
   const masked = Buffer.from(payload)
   for (let i = 0; i < masked.length; i += 1) {
     masked[i] = masked[i]! ^ mask[i & 3]!
   }
+  const first = (fin ? 0x80 : 0x00) | (opcode & 0x0f)
   let header: Buffer
   if (payload.length < 126) {
     header = Buffer.alloc(2)
-    header[0] = 0x81
+    header[0] = first
     header[1] = 0x80 | payload.length
   } else {
     header = Buffer.alloc(4)
-    header[0] = 0x81
+    header[0] = first
     header[1] = 0x80 | 126
     header.writeUInt16BE(payload.length, 2)
   }
   socket.write(Buffer.concat([header, mask, masked]))
+}
+
+function sendMaskedText(socket: Duplex, text: string): void {
+  sendMaskedFrame(socket, true, 0x1, Buffer.from(text, 'utf8'))
 }
 
 function connectWs(port: number): Promise<Duplex> {
@@ -150,5 +154,57 @@ describe('createRnDevtoolsHost', () => {
 
     await second.stop()
     await first.stop()
+  })
+
+  it('reassembles fragmented text frames, parses operations, sends inspectElement, and preserves parentId', async () => {
+    const host = createRnDevtoolsHost({ port: 0 })
+    const started = await host.start()
+    const socket = await connectWs(started.port)
+    const serverMessages: string[] = []
+    socket.on('data', (chunk: Buffer) => {
+      if (chunk.length >= 2 && (chunk[0]! & 0x0f) === 0x1) {
+        let len = chunk[1]! & 0x7f
+        let offset = 2
+        if (len === 126) {
+          len = chunk.readUInt16BE(2)
+          offset = 4
+        }
+        serverMessages.push(chunk.subarray(offset, offset + len).toString('utf8'))
+      }
+    })
+
+    try {
+      const encode = (s: string) => [s.length, ...[...s].map((ch) => ch.codePointAt(0)!)]
+      const table = encode('App')
+      const opsPayload = JSON.stringify({
+        event: 'operations',
+        payload: [1, 1, table.length, ...table, 1, 1, 11, 1, 0, 1, 0, 1, 2, 5, 1, 0, 1, 0],
+      })
+      const mid = Math.floor(opsPayload.length / 2)
+      sendMaskedFrame(socket, false, 0x1, Buffer.from(opsPayload.slice(0, mid), 'utf8'))
+      sendMaskedFrame(socket, true, 0x0, Buffer.from(opsPayload.slice(mid), 'utf8'))
+
+      await waitFor(() => host.getTree()?.nodes.some((n) => n.id === 2) === true)
+      await waitFor(() => serverMessages.some((m) => m.includes('"event":"inspectElement"')))
+
+      sendMaskedText(
+        socket,
+        JSON.stringify({
+          event: 'inspectedElement',
+          payload: {
+            value: {
+              id: 2,
+              displayName: 'App',
+              source: { fileName: 'App.tsx', lineNumber: 4 },
+            },
+          },
+        }),
+      )
+      await waitFor(() => host.getTree()?.nodes.find((n) => n.id === 2)?.source?.lineNumber === 4)
+      expect(host.getTree()?.nodes.find((n) => n.id === 2)?.parentId).toBe(1)
+    } finally {
+      socket.destroy()
+      await host.stop()
+    }
   })
 })

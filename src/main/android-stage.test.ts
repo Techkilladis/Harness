@@ -252,6 +252,7 @@ describe('createAndroidStageController', () => {
       start: vi.fn(async () => ({ port: 8097, listening: true })),
       stop: vi.fn(async () => undefined),
       getPort: () => 8097,
+      isListening: () => true,
       isConnected: () => true,
       getTree: () => null,
       matchElement: vi.fn(() => ({

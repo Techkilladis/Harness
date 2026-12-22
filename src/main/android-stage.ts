@@ -16,7 +16,6 @@ import {
   buildAdbReverseArgs,
   buildAdbReverseRemoveArgs,
   enrichAndroidHitWithRn,
-  RN_DEVTOOLS_PORT,
 } from '../shared/react-native-devtools'
 import type { RnDevtoolsHost } from './rn-devtools-host'
 import {
@@ -319,7 +318,7 @@ export function createAndroidStageController(
 
   let active: AndroidDeviceInfo | null = null
   let activeSerial: string | null = null
-  let reversedSerial: string | null = null
+  let activeReverse: { serial: string; port: number } | null = null
   let status: AndroidStageStatus = 'idle'
   let scrcpy: AndroidScrcpySession | null = null
   let logcat: AndroidLogcatHandle | null = null
@@ -342,11 +341,10 @@ export function createAndroidStageController(
     logcat = null
     scrcpy?.close()
     scrcpy = null
-    if (reversedSerial) {
-      const serial = reversedSerial
-      const rnPort = options.rnDevtools?.getPort() ?? RN_DEVTOOLS_PORT
-      reversedSerial = null
-      void bridge.execAdb(buildAdbReverseRemoveArgs(serial, rnPort)).catch(() => undefined)
+    if (activeReverse) {
+      const { serial, port: revPort } = activeReverse
+      activeReverse = null
+      void bridge.execAdb(buildAdbReverseRemoveArgs(serial, revPort)).catch(() => undefined)
     }
     options.rnDevtools?.reset()
     frozenTree = null
@@ -457,11 +455,18 @@ export function createAndroidStageController(
       emitStatus('connecting', { device: active })
 
       // Expose Harness's React Native devtools host (port 8097) to physical devices and emulators.
-      const rnPort = options.rnDevtools?.getPort() ?? RN_DEVTOOLS_PORT
-      const revRes = await bridge.execAdb(buildAdbReverseArgs(serial, rnPort)).catch(() => ({ code: 1, stdout: '', stderr: '' }))
-      if (gen !== attachGeneration) return
-      if (revRes.code === 0) {
-        reversedSerial = serial
+      if (options.rnDevtools?.isListening()) {
+        const rnPort = options.rnDevtools.getPort()
+        const revRes = await bridge.execAdb(buildAdbReverseArgs(serial, rnPort)).catch(() => ({ code: 1, stdout: '', stderr: '' }))
+        if (gen !== attachGeneration) {
+          if (revRes.code === 0) {
+            void bridge.execAdb(buildAdbReverseRemoveArgs(serial, rnPort)).catch(() => undefined)
+          }
+          return
+        }
+        if (revRes.code === 0) {
+          activeReverse = { serial, port: rnPort }
+        }
       }
 
       logcat = bridge.startLogcat(serial, packageName, (line) => {

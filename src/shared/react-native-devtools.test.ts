@@ -10,6 +10,7 @@ import {
   formatRnSource,
   matchRnNodeToAndroidElement,
   parseRnDevtoolsMessage,
+  parseRnOperations,
   RN_DEVTOOLS_PORT,
   type RnDevtoolsTree,
 } from './react-native-devtools'
@@ -196,5 +197,36 @@ describe('react-native-devtools', () => {
     expect(hit.source).toBe('test/fixtures/android-rn/App.tsx:17')
     expect(hit.ancestors?.[1]?.reactPath).toEqual(['App', 'Pressable'])
     expect(hit.ancestors?.[1]?.source).toBe('test/fixtures/android-rn/App.tsx:17')
+  })
+
+  it('parses react-devtools-core operations arrays into added and removed nodes', () => {
+    const encode = (s: string) => [s.length, ...[...s].map((ch) => ch.codePointAt(0)!)]
+    const appStr = encode('App')
+    const btnStr = encode('Pressable')
+    const table = [...appStr, ...btnStr]
+    const ops = [
+      1, // rendererId
+      1, // rootId
+      table.length,
+      ...table,
+      // ADD root (id=1, type=11, 4 flags)
+      1, 1, 11, 1, 0, 1, 0,
+      // ADD App (id=2, type=5 function, parent=1, owner=0, nameIdx=1, keyIdx=0)
+      1, 2, 5, 1, 0, 1, 0,
+      // ADD Pressable (id=3, type=5, parent=2, owner=2, nameIdx=2, keyIdx=0)
+      1, 3, 5, 2, 2, 2, 0,
+      // REMOVE count=1 id=99
+      2, 1, 99,
+    ]
+
+    const parsed = parseRnOperations(ops)
+    expect(parsed).toEqual({
+      rendererId: 1,
+      added: [
+        { id: 2, parentId: 1, rendererId: 1, displayName: 'App', key: null },
+        { id: 3, parentId: 2, rendererId: 1, displayName: 'Pressable', key: null },
+      ],
+      removedIds: [99],
+    })
   })
 })

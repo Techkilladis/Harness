@@ -1,8 +1,23 @@
 // React Native devtools-core protocol helpers and Android element enrichment (P2.14).
 import type { Rect } from './annotations'
-import type { AndroidElementHit, AndroidElementInfo, AndroidResolvedTarget } from './android-uia'
+import {
+  shortResourceId,
+  type AndroidElementHit,
+  type AndroidElementInfo,
+  type AndroidResolvedTarget,
+} from './android-uia'
 
 export const RN_DEVTOOLS_PORT = 8097
+
+// React DevTools backend `operations` opcodes (react-devtools-core v4/v5+).
+const TREE_OPERATION_ADD = 1
+const TREE_OPERATION_REMOVE = 2
+const TREE_OPERATION_REORDER_CHILDREN = 3
+const TREE_OPERATION_UPDATE_TREE_BASE_DURATION = 4
+const TREE_OPERATION_UPDATE_ERRORS_OR_WARNINGS = 5
+const TREE_OPERATION_REMOVE_ROOT = 6
+const TREE_OPERATION_SET_SUBTREE_MODE = 7
+const ELEMENT_TYPE_ROOT = 11
 
 export interface RnSourceLocation {
   fileName: string
@@ -13,6 +28,7 @@ export interface RnSourceLocation {
 export interface RnDevtoolsNode {
   id: number
   parentId: number | null
+  rendererId?: number
   displayName: string
   key?: string | null
   testId?: string
@@ -35,6 +51,7 @@ export interface RnComponentMatch {
 
 export type RnDevtoolsParsedEvent =
   | { type: 'tree'; nodes: RnDevtoolsNode[] }
+  | { type: 'operations'; rendererId: number; added: RnDevtoolsNode[]; removedIds: number[] }
   | { type: 'inspected'; node: RnDevtoolsNode; componentPath: string[] }
 
 /** Builds `adb -s <serial> reverse tcp:<port> tcp:<port>` arguments for physical RN devices. */
@@ -56,12 +73,6 @@ export function formatRnSource(source: RnSourceLocation | undefined): string | u
     return `${file}:${Math.round(source.lineNumber)}`
   }
   return file
-}
-
-function shortAndroidResourceId(resourceId: string): string {
-  const trimmed = resourceId.trim()
-  const marker = trimmed.indexOf(':id/')
-  return marker >= 0 ? trimmed.slice(marker + 4) : trimmed
 }
 
 function parseRect(raw: unknown): Rect | undefined {
@@ -102,6 +113,14 @@ function parseSource(raw: unknown): RnSourceLocation | undefined {
   }
 }
 
+function pickTestId(raw: unknown): string | undefined {
+  if (!raw || typeof raw !== 'object') return undefined
+  const obj = raw as Record<string, unknown>
+  if (typeof obj.testID === 'string' && obj.testID.trim()) return obj.testID.trim()
+  if (typeof obj.testId === 'string' && obj.testId.trim()) return obj.testId.trim()
+  return undefined
+}
+
 function parseNode(raw: unknown): RnDevtoolsNode | null {
   if (!raw || typeof raw !== 'object') return null
   const obj = raw as Record<string, unknown>
@@ -109,12 +128,7 @@ function parseNode(raw: unknown): RnDevtoolsNode | null {
   const displayName = typeof obj.displayName === 'string' ? obj.displayName.trim() : ''
   if (!Number.isFinite(id) || !displayName) return null
   const parentId = typeof obj.parentId === 'number' && Number.isFinite(obj.parentId) ? obj.parentId : null
-  const testId =
-    typeof obj.testId === 'string' && obj.testId.trim()
-      ? obj.testId.trim()
-      : typeof obj.testID === 'string' && obj.testID.trim()
-        ? obj.testID.trim()
-        : undefined
+  const testId = pickTestId(obj)
   const source = parseSource(obj.source)
   const bounds = parseRect(obj.bounds ?? obj.rect)
   return {
@@ -128,18 +142,83 @@ function parseNode(raw: unknown): RnDevtoolsNode | null {
   }
 }
 
-function extractTestIdFromProps(props: unknown): string | undefined {
-  if (!props || typeof props !== 'object') return undefined
-  const obj = props as Record<string, unknown>
-  if (typeof obj.testID === 'string' && obj.testID.trim()) return obj.testID.trim()
-  if (typeof obj.testId === 'string' && obj.testId.trim()) return obj.testId.trim()
-  // react-devtools-core inspectedElement wraps props in { data: { testID } }.
-  if (obj.data && typeof obj.data === 'object') {
-    const data = obj.data as Record<string, unknown>
-    if (typeof data.testID === 'string' && data.testID.trim()) return data.testID.trim()
-    if (typeof data.testId === 'string' && data.testId.trim()) return data.testId.trim()
+function decodeStringTable(ops: readonly number[]): { table: string[]; nextIndex: number } {
+  const table: string[] = ['']
+  const tableLength = ops[2] ?? 0
+  let i = 3
+  const end = Math.min(ops.length, 3 + tableLength)
+  while (i < end) {
+    const strLen = ops[i] ?? 0
+    i += 1
+    let value = ''
+    for (let j = 0; j < strLen && i < end; j += 1, i += 1) {
+      value += String.fromCodePoint(ops[i] ?? 0)
+    }
+    table.push(value)
   }
-  return undefined
+  return { table, nextIndex: end }
+}
+
+/** Parses a `react-devtools-core` `operations` array into added/removed nodes. */
+export function parseRnOperations(
+  operations: readonly number[],
+): { rendererId: number; added: RnDevtoolsNode[]; removedIds: number[] } | null {
+  if (operations.length < 3) return null
+  const rendererId = operations[0] ?? 1
+  const { table, nextIndex } = decodeStringTable(operations)
+  const added: RnDevtoolsNode[] = []
+  const removedIds: number[] = []
+
+  let i = nextIndex
+  while (i < operations.length) {
+    const op = operations[i]!
+    i += 1
+    if (op === TREE_OPERATION_ADD) {
+      const id = operations[i++]
+      const type = operations[i++]
+      if (id === undefined || type === undefined) break
+      if (type === ELEMENT_TYPE_ROOT) {
+        // root: isStrictModeCompliant, supportsProfiling, supportsStrictMode, hasOwnerMetadata
+        i += 4
+      } else {
+        const parentId = operations[i++] ?? null
+        const _ownerId = operations[i++]
+        const nameIndex = operations[i++] ?? 0
+        const keyIndex = operations[i++] ?? 0
+        const displayName = table[nameIndex]?.trim() || ''
+        const key = keyIndex > 0 ? (table[keyIndex] ?? null) : null
+        if (displayName) {
+          added.push({
+            id,
+            parentId,
+            rendererId,
+            displayName,
+            key,
+          })
+        }
+      }
+    } else if (op === TREE_OPERATION_REMOVE) {
+      const count = operations[i++] ?? 0
+      for (let j = 0; j < count && i < operations.length; j += 1) {
+        removedIds.push(operations[i++]!)
+      }
+    } else if (op === TREE_OPERATION_REORDER_CHILDREN) {
+      i += 1 // id
+      const count = operations[i++] ?? 0
+      i += count
+    } else if (op === TREE_OPERATION_UPDATE_TREE_BASE_DURATION) {
+      i += 2
+    } else if (op === TREE_OPERATION_UPDATE_ERRORS_OR_WARNINGS) {
+      i += 3
+    } else if (op === TREE_OPERATION_REMOVE_ROOT) {
+      // no extra operands
+    } else if (op === TREE_OPERATION_SET_SUBTREE_MODE) {
+      i += 2
+    } else {
+      break
+    }
+  }
+  return { rendererId, added, removedIds }
 }
 
 /** Parses JSON messages sent by a `react-devtools-core` backend over WebSocket. */
@@ -154,6 +233,11 @@ export function parseRnDevtoolsMessage(raw: string): RnDevtoolsParsedEvent | nul
   const obj = msg as Record<string, unknown>
   const event = typeof obj.event === 'string' ? obj.event : ''
   const payload = obj.payload
+
+  if (event === 'operations' && Array.isArray(payload) && payload.every((n) => typeof n === 'number')) {
+    const parsed = parseRnOperations(payload)
+    return parsed ? { type: 'operations', ...parsed } : null
+  }
 
   if (event === 'harness:rnTree' && payload && typeof payload === 'object') {
     const rawNodes = (payload as Record<string, unknown>).nodes
@@ -175,11 +259,8 @@ export function parseRnDevtoolsMessage(raw: string): RnDevtoolsParsedEvent | nul
           : ''
     if (!Number.isFinite(id) || !displayName) return null
     const source = parseSource(v.source)
-    const testId =
-      (typeof v.testID === 'string' && v.testID.trim()) ||
-      (typeof v.testId === 'string' && v.testId.trim()) ||
-      extractTestIdFromProps(v.props) ||
-      undefined
+    const props = v.props && typeof v.props === 'object' ? (v.props as Record<string, unknown>) : undefined
+    const testId = pickTestId(v) ?? pickTestId(props) ?? pickTestId(props?.data)
     const bounds = parseRect(v.bounds ?? v.rect)
     const ownerNames: string[] = []
     if (Array.isArray(v.owners)) {
@@ -251,9 +332,16 @@ function toMatch(
   }
 }
 
+function rnEnrichmentFields(match: RnComponentMatch): { reactPath?: string[]; source?: string } {
+  return {
+    ...(match.componentPath.length > 0 ? { reactPath: match.componentPath } : {}),
+    ...(match.source ? { source: match.source } : {}),
+  }
+}
+
 /**
  * Matches an Android uiautomator element against the latest React Native devtools tree.
- * Prefers exact `testID` <-> `resource-id` match, then smallest strongly overlapping bounds.
+ * Prefers exact `testID` <-> `resource-id` match, then highest-IoU overlapping bounds.
  */
 export function matchRnNodeToAndroidElement(
   tree: RnDevtoolsTree | null,
@@ -262,7 +350,7 @@ export function matchRnNodeToAndroidElement(
 ): RnComponentMatch | null {
   if (!tree || tree.nodes.length === 0) return null
 
-  const shortResId = shortAndroidResourceId(element.resourceId)
+  const shortResId = shortResourceId(element.resourceId)
   if (shortResId) {
     const byTestId = tree.nodes.find((n) => n.testId === shortResId)
     if (byTestId) return toMatch(tree.nodes, byTestId, pathOverrides?.get(byTestId.id))
@@ -290,10 +378,7 @@ export function matchRnNodeToAndroidElement(
 /** Attaches React Native component path and source to an AndroidElementHit when matched. */
 export function enrichAndroidHitWithRn(hit: AndroidElementHit, match: RnComponentMatch | null): AndroidElementHit {
   if (!match) return hit
-  const extra = {
-    ...(match.componentPath.length > 0 ? { reactPath: match.componentPath } : {}),
-    ...(match.source ? { source: match.source } : {}),
-  }
+  const extra = rnEnrichmentFields(match)
   const ancestors =
     hit.ancestors && hit.ancestors.length > 0
       ? hit.ancestors.map((cand, idx) => (idx === hit.ancestors!.length - 1 ? { ...cand, ...extra } : cand))
@@ -316,7 +401,6 @@ export function enrichAndroidResolvedTargetWithRn(
   if (!match) return resolved
   return {
     ...resolved,
-    ...(match.componentPath.length > 0 ? { reactPath: match.componentPath } : {}),
-    ...(match.source ? { source: match.source } : {}),
+    ...rnEnrichmentFields(match),
   }
 }

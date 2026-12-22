@@ -93,7 +93,7 @@ function shortClassName(className: string): string {
   return dot >= 0 ? trimmed.slice(dot + 1) || 'View' : trimmed
 }
 
-function shortResourceId(resourceId: string): string {
+export function shortResourceId(resourceId: string): string {
   const trimmed = resourceId.trim()
   const marker = trimmed.indexOf(':id/')
   return marker >= 0 ? trimmed.slice(marker + 4) : trimmed

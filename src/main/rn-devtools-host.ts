@@ -15,6 +15,7 @@ import {
 
 const WS_MAGIC_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
 const MAX_PAYLOAD_BYTES = 8 * 1024 * 1024
+const MAX_CONTROL_PAYLOAD_BYTES = 125
 
 export interface RnDevtoolsHostOptions {
   port?: number
@@ -26,6 +27,7 @@ export interface RnDevtoolsHost {
   start(): Promise<{ port: number; listening: boolean }>
   stop(): Promise<void>
   getPort(): number
+  isListening(): boolean
   isConnected(): boolean
   getTree(): RnDevtoolsTree | null
   matchElement(element: AndroidElementInfo): RnComponentMatch | null
@@ -55,12 +57,13 @@ function encodeWsFrame(opcode: number, payload: Buffer): Buffer {
 
 function decodeWsFrames(
   buf: Buffer,
-  onFrame: (opcode: number, payload: Buffer) => void,
+  onFrame: (fin: boolean, opcode: number, payload: Buffer) => void,
 ): { rest: Buffer; overflow: boolean } {
   let offset = 0
   while (offset + 2 <= buf.length) {
     const first = buf[offset]!
     const second = buf[offset + 1]!
+    const fin = (first & 0x80) !== 0
     const opcode = first & 0x0f
     const masked = (second & 0x80) !== 0
     let payloadLen = second & 0x7f
@@ -97,10 +100,19 @@ function decodeWsFrames(
       }
     }
 
-    onFrame(opcode, payload)
+    onFrame(fin, opcode, payload)
     offset = frameEnd
   }
   return { rest: buf.subarray(offset), overflow: false }
+}
+
+function sendText(socket: Duplex, text: string): void {
+  if (socket.destroyed || !socket.writable) return
+  try {
+    socket.write(encodeWsFrame(0x1, Buffer.from(text, 'utf8')))
+  } catch {
+    // socket closing
+  }
 }
 
 /** Creates a local WebSocket server hosting the React Native devtools protocol on port 8097. */
@@ -122,7 +134,7 @@ export function createRnDevtoolsHost(options: RnDevtoolsHostOptions = {}): RnDev
     if (nextConnected !== prevConnected) options.onStatusChange?.(nextConnected)
   }
 
-  const handleMessage = (raw: string) => {
+  const handleMessage = (socket: Duplex, raw: string) => {
     const parsed = parseRnDevtoolsMessage(raw)
     if (!parsed) return
     if (parsed.type === 'tree') {
@@ -134,8 +146,40 @@ export function createRnDevtoolsHost(options: RnDevtoolsHostOptions = {}): RnDev
       tree = { nodes: parsed.nodes, updatedAt: Date.now() }
       return
     }
+    if (parsed.type === 'operations') {
+      for (const removedId of parsed.removedIds) {
+        nodesById.delete(removedId)
+        pathOverrides.delete(removedId)
+      }
+      for (const node of parsed.added) {
+        nodesById.set(node.id, node)
+        sendText(
+          socket,
+          JSON.stringify({
+            event: 'inspectElement',
+            payload: {
+              id: node.id,
+              rendererID: node.rendererId ?? parsed.rendererId,
+              forceFullData: true,
+              requestID: node.id,
+            },
+          }),
+        )
+      }
+      tree = { nodes: [...nodesById.values()], updatedAt: Date.now() }
+      return
+    }
     if (parsed.type === 'inspected') {
-      nodesById.set(parsed.node.id, parsed.node)
+      const prev = nodesById.get(parsed.node.id)
+      nodesById.set(parsed.node.id, {
+        ...prev,
+        ...parsed.node,
+        parentId: prev ? prev.parentId : parsed.node.parentId,
+        displayName: parsed.node.displayName || prev?.displayName || '',
+        ...(parsed.node.source || prev?.source ? { source: parsed.node.source ?? prev?.source } : {}),
+        ...(parsed.node.testId || prev?.testId ? { testId: parsed.node.testId ?? prev?.testId } : {}),
+        ...(parsed.node.bounds || prev?.bounds ? { bounds: parsed.node.bounds ?? prev?.bounds } : {}),
+      })
       if (parsed.componentPath.length > 0) {
         pathOverrides.set(parsed.node.id, parsed.componentPath)
       }
@@ -164,6 +208,9 @@ export function createRnDevtoolsHost(options: RnDevtoolsHostOptions = {}): RnDev
     emitConnectedIfChanged(prevConnected)
 
     let pending: Buffer = head.length > 0 ? Buffer.from(head) : Buffer.alloc(0)
+    let fragChunks: Buffer[] = []
+    let fragBytes = 0
+
     const cleanup = () => {
       if (!sockets.has(socket)) return
       const wasConnected = sockets.size > 0
@@ -173,9 +220,26 @@ export function createRnDevtoolsHost(options: RnDevtoolsHostOptions = {}): RnDev
 
     const onChunk = (chunk: Buffer) => {
       pending = Buffer.concat([pending, chunk])
-      const { rest, overflow } = decodeWsFrames(pending, (opcode, payload) => {
-        if (opcode === 0x1) {
-          handleMessage(payload.toString('utf8'))
+      let shouldDestroy = false
+      const { rest, overflow } = decodeWsFrames(pending, (fin, opcode, payload) => {
+        if (shouldDestroy) return
+        if (opcode === 0x1 || opcode === 0x0) {
+          if (opcode === 0x1) {
+            fragChunks = []
+            fragBytes = 0
+          }
+          fragBytes += payload.length
+          if (fragBytes > MAX_PAYLOAD_BYTES) {
+            shouldDestroy = true
+            return
+          }
+          fragChunks.push(payload)
+          if (fin) {
+            const full = fragChunks.length === 1 ? fragChunks[0]! : Buffer.concat(fragChunks)
+            fragChunks = []
+            fragBytes = 0
+            handleMessage(socket, full.toString('utf8'))
+          }
         } else if (opcode === 0x8) {
           try {
             socket.write(encodeWsFrame(0x8, Buffer.alloc(0)))
@@ -184,6 +248,10 @@ export function createRnDevtoolsHost(options: RnDevtoolsHostOptions = {}): RnDev
           }
           socket.end()
         } else if (opcode === 0x9) {
+          if (payload.length > MAX_CONTROL_PAYLOAD_BYTES) {
+            shouldDestroy = true
+            return
+          }
           try {
             socket.write(encodeWsFrame(0xa, payload))
           } catch {
@@ -191,7 +259,7 @@ export function createRnDevtoolsHost(options: RnDevtoolsHostOptions = {}): RnDev
           }
         }
       })
-      if (overflow) {
+      if (overflow || shouldDestroy) {
         socket.destroy()
         return
       }
@@ -258,6 +326,7 @@ export function createRnDevtoolsHost(options: RnDevtoolsHostOptions = {}): RnDev
     },
 
     getPort: () => actualPort,
+    isListening: () => listening,
     isConnected: () => sockets.size > 0,
     getTree: () => tree,
     matchElement: (element) => matchRnNodeToAndroidElement(tree, element, pathOverrides),
