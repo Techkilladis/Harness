@@ -5,6 +5,7 @@ import {
   pickReattachWindow,
   suggestWindowsRunCommands,
   windowBoundsToScreen,
+  windowsTargetUrl,
   type WindowsWindowInfo,
 } from './windows-stage'
 
@@ -62,5 +63,13 @@ describe('windows-stage helpers', () => {
         { x: 320.4, y: 48.6, width: 879.2, height: 751.4 },
       ),
     ).toEqual({ x: 520, y: 149, width: 879, height: 751 })
+  })
+
+  it('builds a stable windows:// target URL from processName and title', () => {
+    expect(windowsTargetUrl({ processName: 'HarnessFixture', title: 'Harness WPF Fixture' })).toBe(
+      'windows://HarnessFixture',
+    )
+    expect(windowsTargetUrl({ processName: '', title: 'My App Window' })).toBe('windows://My%20App%20Window')
+    expect(windowsTargetUrl({ processName: '  ', title: '' })).toBe('windows://window')
   })
 })

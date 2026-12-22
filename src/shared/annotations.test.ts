@@ -221,6 +221,24 @@ describe('resolveGesture (frozen tree + gesture → target)', () => {
       hintSelector: 'button#save > span',
     })
   })
+
+  it('resolves Windows empty frozen tree drag and click gestures to clamped region targets', () => {
+    const emptyTree: FrozenTree = { url: 'windows://HarnessFixture', viewport: { width: 640, height: 480 }, nodes: [] }
+    const dragged = resolveGesture(emptyTree, { type: 'drag', start: { x: -10, y: 20 }, end: { x: 200, y: 150 } })
+    expect(dragged).toEqual({
+      kind: 'region',
+      selector: 'region (200×130 at 0,20)',
+      rect: { x: 0, y: 20, width: 200, height: 130 },
+      elements: [],
+    })
+    const clicked = resolveGesture(emptyTree, { type: 'click', point: { x: 100, y: 100 } })
+    expect(clicked).toEqual({
+      kind: 'region',
+      selector: 'region (48×48 at 76,76)',
+      rect: { x: 76, y: 76, width: 48, height: 48 },
+      elements: [],
+    })
+  })
 })
 
 describe('resolveRegionElements', () => {

@@ -17,12 +17,13 @@ import {
 } from '../../shared/recording'
 import type { RunCommand } from '../../shared/run-commands'
 import type { StageUrlEntry } from '../../shared/stage-urls'
-import type { WindowsWindowInfo } from '../../shared/windows-stage'
+import { windowsTargetUrl, type WindowsWindowInfo } from '../../shared/windows-stage'
 import { AGENT_NAMES } from '../agents'
 import { panelOptionLabel, useHarness } from '../store'
 import { Canvas } from './Canvas'
 import { RecordingChip } from './RecordingChip'
 import { Tray } from './Tray'
+import { WindowsMirrorAnnotate } from './WindowsMirrorAnnotate'
 
 /** How often an open dropdown re-checks which servers still answer. */
 const SERVING_POLL_MS = 3000
@@ -93,10 +94,14 @@ export function Stage() {
   const windowsStageStatus = useHarness((s) => s.windowsStageStatus)
   const windowsMirrorUrl = useHarness((s) => s.windowsMirrorUrl)
   const windowsStageReason = useHarness((s) => s.windowsStageReason)
+  const windowsRestartNeeded = useHarness((s) => s.windowsRestartNeeded)
   const attachWindowsWindow = useHarness((s) => s.attachWindowsWindow)
   const detachWindowsWindow = useHarness((s) => s.detachWindowsWindow)
+  const restartWindowsTarget = useHarness((s) => s.restartWindowsTarget)
   const [winPickerOpen, setWinPickerOpen] = useState(false)
   const [winList, setWinList] = useState<WindowsWindowInfo[]>([])
+  const [winFrozenMirror, setWinFrozenMirror] = useState<string | null>(null)
+  const winPopoverOpenRef = useRef(false)
   const annotations = useHarness((s) => s.annotations)
   const annotationTargetPanelId = useHarness((s) => s.annotationTargetPanelId)
   const addAnnotation = useHarness((s) => s.addAnnotation)
@@ -265,11 +270,18 @@ export function Stage() {
   async function toggleAnnotate() {
     if (annotating) {
       setAnnotating(false)
-      window.harness.stage.stopAnnotate()
+      setWinFrozenMirror(null)
+      if (!windowsTarget) window.harness.stage.stopAnnotate()
       return
     }
     if (menuOpen) closeMenu()
     if (runMenuOpen) closeRunMenu()
+    if (windowsTarget) {
+      const frozen = await window.harness.windowsStage.freeze().catch(() => null)
+      setWinFrozenMirror(frozen)
+      setAnnotating(true)
+      return
+    }
     const ok = await window.harness.stage.startAnnotate(pins)
     if (ok) setAnnotating(true)
   }
@@ -289,20 +301,21 @@ export function Stage() {
   }, [addAnnotation, setDetachedPins])
 
   useEffect(() => {
-    if (!annotating) return
+    if (!annotating || windowsTarget) return
     window.harness.stage.setAnnotatePins(pins)
-  }, [annotating, annotations])
+  }, [annotating, annotations, windowsTarget])
 
   useEffect(() => {
     if (!annotating) return
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return
+      if (event.key !== 'Escape' || winPopoverOpenRef.current) return
       setAnnotating(false)
-      window.harness.stage.stopAnnotate()
+      setWinFrozenMirror(null)
+      if (!windowsTarget) window.harness.stage.stopAnnotate()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [annotating])
+  }, [annotating, windowsTarget])
 
   useEffect(() => {
     if (!recording) return
@@ -701,6 +714,10 @@ export function Stage() {
   const hasSuggestions = !runCommands.confirmed && runCommandSuggestions.length > 0
   const activeTarget = runCommands.commands.find((c) => c.id === runCommands.activeTargetId)
   const activeTargetStatus = activeTarget ? runCommandStates[activeTarget.id]?.status : undefined
+  const hasWindowsRunCmd = runCommands.commands.some((cmd) => cmd.kind === 'windows')
+  const showWindowsRestart = Boolean(windowsTarget || (hasWindowsRunCmd && activeTarget?.kind === 'windows'))
+  const currentWindowsUrl = windowsTarget ? windowsTargetUrl(windowsTarget) : ''
+  const windowsPins = currentWindowsUrl ? annotations.filter((a) => a.url === currentWindowsUrl) : []
   const resolvedTarget =
     resolveAnnotationTarget(
       annotationTargetPanelId,
@@ -757,13 +774,20 @@ export function Stage() {
         </div>
         <button
           type="button"
-          className="icon-button stage-reload"
-          aria-label="Reload Stage"
-          disabled={!stageUrls.current}
-          title="Reload"
-          onClick={() => window.harness.stage.reload()}
+          className={`icon-button stage-reload${showWindowsRestart && windowsRestartNeeded ? ' lit' : ''}`}
+          aria-label={showWindowsRestart ? 'Restart Stage' : 'Reload Stage'}
+          disabled={showWindowsRestart ? false : !stageUrls.current}
+          title={
+            showWindowsRestart
+              ? windowsRestartNeeded
+                ? 'Changed files: restart to see them'
+                : 'Restart Target App'
+              : 'Reload'
+          }
+          onClick={() => (showWindowsRestart ? void restartWindowsTarget() : window.harness.stage.reload())}
         >
           <RotateCw aria-hidden="true" />
+          {showWindowsRestart && windowsRestartNeeded && <span className="restart-dot" aria-hidden="true" />}
         </button>
         <div className="run-commands-anchor">
           <button
@@ -850,8 +874,14 @@ export function Stage() {
           className={`icon-button annotate-toggle${annotating ? ' active' : ''}`}
           aria-label="Annotate"
           aria-pressed={annotating}
-          disabled={!stageUrls.current || recording}
-          title={annotating ? 'Done annotating (Esc)' : 'Annotate an element'}
+          disabled={(!stageUrls.current && !windowsTarget) || recording}
+          title={
+            annotating
+              ? 'Done annotating (Esc)'
+              : windowsTarget
+                ? 'Annotate a region'
+                : 'Annotate an element'
+          }
           onClick={() => void toggleAnnotate()}
         >
           <MessageSquarePlus aria-hidden="true" />
@@ -981,7 +1011,18 @@ export function Stage() {
           <Canvas folder={project} />
         ) : windowsTarget ? (
           <div className="windows-stage-host" data-status={windowsStageStatus}>
-            {windowsStageStatus === 'too-small' || windowsStageStatus === 'mirror-fallback' ? (
+            {annotating ? (
+              <WindowsMirrorAnnotate
+                snapshot={winFrozenMirror}
+                title={windowsTarget.title}
+                targetUrl={currentWindowsUrl}
+                pins={windowsPins}
+                onAdd={(input) => addAnnotation(input)}
+                onPopoverChange={(open) => {
+                  winPopoverOpenRef.current = open
+                }}
+              />
+            ) : windowsStageStatus === 'too-small' || windowsStageStatus === 'mirror-fallback' ? (
               <>
                 <div className="windows-stage-notice" role="status">
                   {windowsStageStatus === 'too-small'
@@ -1155,6 +1196,7 @@ function RunCommandsMenu(props: {
   const stopRunCommand = useHarness((s) => s.stopRunCommand)
   const attachRunCommand = useHarness((s) => s.attachRunCommand)
   const selectTargetApp = useHarness((s) => s.selectTargetApp)
+  const setAutoRestart = useHarness((s) => s.setAutoRestart)
   const menu = useRef<HTMLDivElement>(null)
   const [selected, setSelected] = useState<string[]>(() => (props.suggestions ?? []).map((s) => s.id))
   const [attachUrl, setAttachUrl] = useState(props.currentUrl)
@@ -1275,6 +1317,14 @@ function RunCommandsMenu(props: {
           )
         })}
       </ul>
+      <label className="run-suggestion-row run-auto-restart">
+        <input
+          type="checkbox"
+          checked={Boolean(runCommands.autoRestart)}
+          onChange={(event) => setAutoRestart(event.target.checked)}
+        />
+        <span className="run-row-name">Auto-restart after Agent turns</span>
+      </label>
       <div className="run-attach-row">
         <input
           className="run-attach-input"

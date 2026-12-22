@@ -98,3 +98,8 @@ export function normalizeSavedWindowsTarget(value: unknown): SavedWindowsTarget 
     title: data.title,
   }
 }
+
+export function windowsTargetUrl(win: Pick<WindowsWindowInfo, 'processName' | 'title'>): string {
+  const name = win.processName.trim() || win.title.trim() || 'window'
+  return `windows://${encodeURIComponent(name)}`
+}

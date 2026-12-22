@@ -30,6 +30,8 @@ export interface SavedRunCommands {
   activeTargetId: string | null
   /** Last attached native Windows Target App for re-attaching after restart. */
   windowsTarget?: SavedWindowsTarget | null
+  /** Per-project opt-in: auto-restart the Windows Target App after an Agent turn changes files. */
+  autoRestart?: boolean
 }
 
 export type RunCommandEvent =
@@ -43,7 +45,14 @@ const WEB_NAME_RE = /^(?:dev|start|serve|preview|storybook|web|app|client|fronte
 const SERVER_VALUE_RE = /\b(?:vite(?!\s+build)|next\s+dev|next\s+start|webpack\s+serve|astro\s+dev|remix\s+dev|nuxt\s+dev|storybook\s+dev|http-server|live-server|parcel|nodemon|tsx\s+watch)\b/i
 
 export function emptySavedRunCommands(): SavedRunCommands {
-  return { confirmed: false, commands: [], autoStartIds: [], activeTargetId: null, windowsTarget: null }
+  return {
+    confirmed: false,
+    commands: [],
+    autoStartIds: [],
+    activeTargetId: null,
+    windowsTarget: null,
+    autoRestart: false,
+  }
 }
 
 export function normalizeSavedRunCommands(value: unknown): SavedRunCommands {
@@ -55,6 +64,7 @@ export function normalizeSavedRunCommands(value: unknown): SavedRunCommands {
     autoStartIds: Array.isArray(data.autoStartIds) ? data.autoStartIds : [],
     activeTargetId: typeof data.activeTargetId === 'string' ? data.activeTargetId : null,
     windowsTarget: normalizeSavedWindowsTarget(data.windowsTarget),
+    autoRestart: Boolean(data.autoRestart),
   }
 }
 

@@ -76,6 +76,7 @@ const api: HarnessApi = {
     attachByPid: (pid) => ipcRenderer.invoke(IPC.windowsStageAttachPid, pid),
     detach: () => ipcRenderer.send(IPC.windowsStageDetach),
     sync: (bounds, visible) => ipcRenderer.send(IPC.windowsStageSync, bounds, visible),
+    freeze: () => ipcRenderer.invoke(IPC.windowsStageFreeze),
     onEvent: (listener) => {
       const handler = (_event: Electron.IpcRendererEvent, payload: WindowsStageEvent) => listener(payload)
       ipcRenderer.on(IPC.windowsStageEvent, handler)

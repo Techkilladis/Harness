@@ -149,6 +149,7 @@ export const IPC = {
   windowsStageAttachPid: 'windows-stage:attach-pid',
   windowsStageDetach: 'windows-stage:detach',
   windowsStageSync: 'windows-stage:sync',
+  windowsStageFreeze: 'windows-stage:freeze',
   windowsStageEvent: 'windows-stage:event',
   recordingStart: 'recording:start',
   recordingCaptureStill: 'recording:capture-still',
@@ -283,6 +284,7 @@ export interface HarnessApi {
     attachByPid(pid: number): Promise<WindowsWindowInfo | null>
     detach(): void
     sync(bounds: StageBounds, visible: boolean): void
+    freeze(): Promise<string | null>
     onEvent(listener: (event: WindowsStageEvent) => void): () => void
   }
   recording: {

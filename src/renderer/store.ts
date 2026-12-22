@@ -107,6 +107,7 @@ interface HarnessState {
   windowsStageStatus: WindowsStageStatus
   windowsMirrorUrl: string | null
   windowsStageReason: string | null
+  windowsRestartNeeded: boolean
   consoleLogs: ConsoleLogEntry[]
   consoleOpen: boolean
   consoleHasError: boolean
@@ -196,6 +197,8 @@ interface HarnessState {
   stopRunCommand(id: string): Promise<void>
   attachRunCommand(id: string, url: string): Promise<void>
   selectTargetApp(id: string): Promise<void>
+  setAutoRestart(enabled: boolean): void
+  restartWindowsTarget(): Promise<void>
   toggleConsole(): void
   clearConsole(): void
   appendConsoleLog(source: string, level: ConsoleLogLevel, text: string): void
@@ -345,6 +348,7 @@ export const useHarness = create<HarnessState>((set, get) => ({
   windowsStageStatus: 'idle',
   windowsMirrorUrl: null,
   windowsStageReason: null,
+  windowsRestartNeeded: false,
   consoleLogs: [],
   consoleOpen: false,
   consoleHasError: false,
@@ -396,6 +400,7 @@ export const useHarness = create<HarnessState>((set, get) => ({
       runCommands: emptySavedRunCommands(),
       runCommandSuggestions: [],
       runCommandStates: {},
+      windowsRestartNeeded: false,
       consoleLogs: [],
       consoleOpen: false,
       consoleHasError: false,
@@ -951,17 +956,29 @@ export const useHarness = create<HarnessState>((set, get) => ({
   confirmRunCommands(selectedIds) {
     const selected = get().runCommandSuggestions.filter((cmd) => selectedIds.includes(cmd.id))
     const activeTargetId = selected.find((cmd) => cmd.kind !== 'service')?.id ?? null
-    set({
-      runCommands: { confirmed: true, commands: selected, autoStartIds: [], activeTargetId },
+    set(({ runCommands: current }) => ({
+      runCommands: {
+        ...current,
+        confirmed: true,
+        commands: selected,
+        autoStartIds: [],
+        activeTargetId,
+      },
       runCommandSuggestions: [],
-    })
+    }))
   },
 
   dismissRunCommandSuggestions() {
-    set({
-      runCommands: { confirmed: true, commands: [], autoStartIds: [], activeTargetId: null },
+    set(({ runCommands: current }) => ({
+      runCommands: {
+        ...current,
+        confirmed: true,
+        commands: [],
+        autoStartIds: [],
+        activeTargetId: null,
+      },
       runCommandSuggestions: [],
-    })
+    }))
   },
 
   async startRunCommand(id) {
@@ -969,12 +986,13 @@ export const useHarness = create<HarnessState>((set, get) => ({
     if (!project) return
     const command = runCommands.commands.find((c) => c.id === id)
     if (!command) return
-    set(({ runCommands: current }) => ({
+    set(({ runCommands: current, windowsRestartNeeded }) => ({
       runCommands: {
         ...current,
         autoStartIds: toggleAutoStartId(current.autoStartIds, id, true),
         activeTargetId: current.activeTargetId ?? (command.kind !== 'service' ? id : current.activeTargetId),
       },
+      windowsRestartNeeded: command.kind === 'windows' ? false : windowsRestartNeeded,
     }))
     await window.harness.runCommands.start(project, command)
   },
@@ -1010,6 +1028,27 @@ export const useHarness = create<HarnessState>((set, get) => ({
     }))
     const url = runCommandStates[id]?.url
     if (url) await get().loadStageUrl(url)
+  },
+
+  setAutoRestart(enabled) {
+    set(({ runCommands: current }) => ({
+      runCommands: { ...current, autoRestart: enabled },
+    }))
+  },
+
+  async restartWindowsTarget() {
+    const { project, runCommands, runCommandStates } = get()
+    if (!project) return
+    const winCmd =
+      runCommands.commands.find((c) => c.id === runCommands.activeTargetId && c.kind === 'windows') ??
+      runCommands.commands.find((c) => c.kind === 'windows')
+    set({ windowsRestartNeeded: false })
+    if (!winCmd) return
+    const status = runCommandStates[winCmd.id]?.status
+    if (status === 'running' || status === 'attached') {
+      await window.harness.runCommands.stop(project, winCmd.id)
+    }
+    await window.harness.runCommands.start(project, winCmd)
   },
 
   toggleConsole() {
@@ -1324,6 +1363,7 @@ export const useHarness = create<HarnessState>((set, get) => ({
       windowsStageStatus: 'idle',
       windowsMirrorUrl: null,
       windowsStageReason: null,
+      windowsRestartNeeded: false,
       runCommands: {
         ...state.runCommands,
         windowsTarget: null,
@@ -1543,8 +1583,20 @@ onHostMessage((message) => {
       ),
       lastChangedPanelId: message.diff.files.length > 0 ? message.panelId : lastChangedPanelId,
     }))
-    if (message.diff.files.length > 0 && useHarness.getState().stageUrls.current) {
-      window.harness.stage.reload()
+    if (message.diff.files.length > 0) {
+      const state = useHarness.getState()
+      if (state.stageUrls.current) {
+        window.harness.stage.reload()
+      }
+      const hasLiveWindowsCmd = state.runCommands.commands.some((cmd) => {
+        if (cmd.kind !== 'windows') return false
+        const status = state.runCommandStates[cmd.id]?.status
+        return status === 'running' || status === 'attached'
+      })
+      if (state.windowsTarget || hasLiveWindowsCmd) {
+        if (state.runCommands.autoRestart) void state.restartWindowsTarget()
+        else useHarness.setState({ windowsRestartNeeded: true })
+      }
     }
     return
   }

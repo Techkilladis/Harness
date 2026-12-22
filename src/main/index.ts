@@ -654,6 +654,7 @@ void app.whenReady().then(() => {
     return found
   })
   ipcMain.on(IPC.windowsStageDetach, () => windowsOverlay.detach())
+  ipcMain.handle(IPC.windowsStageFreeze, () => windowsOverlay.freeze())
   ipcMain.on(IPC.windowsStageSync, (_event, bounds: StageBounds, visible: boolean) => {
     lastWindowsBounds = bounds
     lastWindowsVisible = visible

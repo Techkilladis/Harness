@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { suggestWebRunCommands, toggleAutoStartId, emptySavedRunCommands } from './run-commands'
+import { suggestWebRunCommands, toggleAutoStartId, emptySavedRunCommands, normalizeSavedRunCommands } from './run-commands'
 
 describe('suggestWebRunCommands', () => {
   it('suggests web and service scripts from package.json', () => {
@@ -62,6 +62,14 @@ describe('toggleAutoStartId', () => {
       autoStartIds: [],
       activeTargetId: null,
       windowsTarget: null,
+      autoRestart: false,
     })
+  })
+
+  it('normalizes autoRestart defaulting to false and preserving true', () => {
+    expect(normalizeSavedRunCommands({}).autoRestart).toBe(false)
+    expect(normalizeSavedRunCommands({ autoRestart: false }).autoRestart).toBe(false)
+    expect(normalizeSavedRunCommands({ autoRestart: true }).autoRestart).toBe(true)
+    expect(normalizeSavedRunCommands(null).autoRestart).toBe(false)
   })
 })

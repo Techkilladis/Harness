@@ -149,4 +149,25 @@ describe('createWindowsOverlayController', () => {
       reason: 'SetWindowPos failed',
     })
   })
+
+  it('freeze() captures a mirror of the active window and returns null when idle', async () => {
+    const captureMirror = vi.fn(async () => 'data:image/png;base64,frozen')
+    const controller = createWindowsOverlayController({
+      bridge: {
+        list: vi.fn(async () => []),
+        sync: vi.fn(async () => ({ ok: true as const })),
+        dispose: vi.fn(),
+      },
+      captureMirror,
+      onEvent: () => undefined,
+    })
+
+    expect(await controller.freeze()).toBeNull()
+    expect(captureMirror).not.toHaveBeenCalled()
+
+    const win = sampleWindow()
+    controller.attach(win)
+    expect(await controller.freeze()).toBe('data:image/png;base64,frozen')
+    expect(captureMirror).toHaveBeenCalledWith(win)
+  })
 })

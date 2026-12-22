@@ -43,6 +43,7 @@ export interface WindowsOverlayController {
   attachByPid(pid: number, timeoutMs?: number): Promise<WindowsWindowInfo | null>
   detach(): void
   sync(args: Omit<SyncWindowArgs, 'hwnd'>): Promise<void>
+  freeze(): Promise<string | null>
   getActive(): WindowsWindowInfo | null
   dispose(): void
 }
@@ -322,6 +323,11 @@ export function createWindowsOverlayController(
         lastSyncedBounds = args.bounds
         emitStatus({ type: 'status', status: 'tracking', window: target })
       }
+    },
+
+    async freeze() {
+      if (!active) return null
+      return options.captureMirror(active).catch(() => null)
     },
 
     getActive: () => active,
