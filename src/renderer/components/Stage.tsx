@@ -49,6 +49,7 @@ interface RecordSession {
   captureId: string
   url?: string
   hooksFailed: boolean
+  physicalTouchesNotCaptured: boolean
   startedAt: number
   paused: boolean
   pausedAt: number | null
@@ -425,8 +426,7 @@ export function Stage() {
             }
           : undefined
       const captureEventStill = (atTimeSec: number) => {
-        void window.harness.recording
-          .captureStill()
+        void captureActiveStill()
           .then((dataUrl) => {
             if (!dataUrl || recordSessionRef.current?.captureId !== session.captureId) return
             session.stillFrames.push({
@@ -482,6 +482,17 @@ export function Stage() {
     void window.harness.recording.setPaused(false).catch(() => undefined)
   }
 
+  function captureActiveStill(): Promise<string | null> {
+    if (useHarness.getState().androidDevice && androidCanvasRef.current) {
+      try {
+        return Promise.resolve(androidCanvasRef.current.toDataURL('image/png'))
+      } catch {
+        return Promise.resolve(null)
+      }
+    }
+    return window.harness.recording.captureStill().catch(() => null)
+  }
+
   function discardActiveRecording() {
     const session = recordSessionRef.current
     if (!session) return
@@ -521,7 +532,7 @@ export function Stage() {
             totalPausedMs: session.totalPausedMs,
           }) / 1000,
         )
-        const lastStill = await window.harness.recording.captureStill().catch(() => null)
+        const lastStill = await captureActiveStill()
         if (lastStill) session.stillFrames.push({ timeSec: durationSec, dataUrl: lastStill })
 
         let videoBytes: Uint8Array | undefined
@@ -579,6 +590,7 @@ export function Stage() {
             stillFrames: session.stillFrames,
             ...(session.events.length > 0 ? { events: session.events } : {}),
             ...(session.hooksFailed ? { hooksFailed: true } : {}),
+            ...(session.physicalTouchesNotCaptured ? { physicalTouchesNotCaptured: true } : {}),
           })
           attach.replace(pack)
         } catch (err) {
@@ -593,7 +605,11 @@ export function Stage() {
     }
 
     if (recordingStartingRef.current) return
-    const effectiveUrl = state.windowsTarget ? windowsTargetUrl(state.windowsTarget) : activeUrl
+    const effectiveUrl = state.windowsTarget
+      ? windowsTargetUrl(state.windowsTarget)
+      : state.androidDevice
+        ? androidTargetUrl(state.androidDevice)
+        : activeUrl
     if (!activeProject || !effectiveUrl) return
     if (menuOpen) closeMenu()
     if (runMenuOpen) closeRunMenu()
@@ -616,6 +632,7 @@ export function Stage() {
       captureId: started.captureId,
       url: effectiveUrl,
       hooksFailed: Boolean(started.hooksFailed),
+      physicalTouchesNotCaptured: Boolean(started.physicalTouchesNotCaptured),
       startedAt,
       paused: false,
       pausedAt: null,
@@ -645,7 +662,7 @@ export function Stage() {
     const isCancelled = () => !mountedRef.current || recordSessionRef.current?.captureId !== newSession.captureId
 
     try {
-      const firstStill = await window.harness.recording.captureStill().catch(() => null)
+      const firstStill = await captureActiveStill()
       if (isCancelled()) return
       if (firstStill) newSession.stillFrames.push({ timeSec: 0, dataUrl: firstStill })
 
@@ -755,7 +772,7 @@ export function Stage() {
       newSession.stillTimer = window.setInterval(() => {
         const current = recordSessionRef.current
         if (!current || current.paused || current.captureId !== newSession.captureId) return
-        void window.harness.recording.captureStill().then((dataUrl) => {
+        void captureActiveStill().then((dataUrl) => {
           const live = recordSessionRef.current
           if (dataUrl && live?.captureId === newSession.captureId && !live.paused) {
             live.stillFrames.push({
@@ -1127,7 +1144,7 @@ export function Stage() {
               className="icon-button record-toggle"
               aria-label="Record"
               aria-pressed="false"
-              disabled={(!stageUrls.current && !windowsTarget) || recordingBusy}
+              disabled={(!stageUrls.current && !windowsTarget && !androidDevice) || recordingBusy}
               title={recordingBusy ? 'Building Context Pack…' : 'Record Stage (Ctrl+Shift+R)'}
               onClick={() => void toggleRecording()}
             >

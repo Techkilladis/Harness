@@ -250,6 +250,16 @@ export function mapBrowserKeyToAndroidKeyCode(key: string): number | null {
   return KEY_MAP[key] ?? null
 }
 
+const REVERSE_KEY_MAP = Object.fromEntries(
+  Object.entries(KEY_MAP)
+    .filter(([k]) => k !== ' ')
+    .map(([k, code]) => [code, k]),
+) as Record<number, string>
+
+export function androidKeyCodeLabel(keyCode: number): string {
+  return REVERSE_KEY_MAP[keyCode] ?? `keyCode ${keyCode}`
+}
+
 function clamp01(value: number): number {
   if (!Number.isFinite(value)) return 0
   return Math.max(0, Math.min(1, value))

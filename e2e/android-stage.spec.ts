@@ -400,3 +400,109 @@ test('Android Stage: React Native element Annotation includes component path and
     await harness.close()
   }
 })
+
+test('Android Stage: records scrcpy Stage with forwarded input events and notes physical-device touches', async () => {
+  const userData = tempDir()
+  const folder = tempDir()
+  const { harness, window, panel } = await openProject('test/fixtures/claude/two-turn-text.jsonl', 'Claude', {
+    userData,
+    folder,
+  })
+  try {
+    const fakeDevices = [
+      { id: 'emulator-5554', kind: 'emulator', label: 'Pixel 8', state: 'device', model: 'Pixel 8' },
+    ]
+    await harness.evaluate(
+      ({ ipcMain }, { devices }) => {
+        ipcMain.removeHandler('android-stage:list')
+        ipcMain.handle('android-stage:list', () => devices)
+        ipcMain.removeAllListeners('android-stage:attach')
+        ipcMain.on('android-stage:attach', (event, dev) => {
+          event.sender.send('android-stage:event', {
+            type: 'status',
+            status: 'streaming',
+            device: dev,
+            videoWidth: 360,
+            videoHeight: 640,
+          })
+        })
+        ipcMain.removeAllListeners('android-stage:detach')
+        ipcMain.on('android-stage:detach', () => undefined)
+        ipcMain.removeAllListeners('android-stage:input')
+        ipcMain.on('android-stage:input', (event, input) => {
+          if (input?.type === 'touch' && input.action === 'down') {
+            event.sender.send('recording:input-event', {
+              kind: 'click',
+              x: 180,
+              y: 320,
+              viewportWidth: 360,
+              viewportHeight: 640,
+              selector: '#increment-button',
+              androidElement: {
+                resourceId: 'com.harness.fixture:id/increment-button',
+                className: 'android.widget.Button',
+                text: 'Increment',
+                rect: { x: 40, y: 260, width: 280, height: 120 },
+                ancestorPath: [],
+              },
+            })
+          }
+        })
+        ipcMain.removeHandler('recording:start')
+        ipcMain.handle('recording:start', () => ({
+          captureId: 'cap-android-e2e',
+          sourceId: null,
+          cropBounds: { x: 0, y: 0, width: 360, height: 640 },
+          capturesDir: '',
+          physicalTouchesNotCaptured: true,
+        }))
+        ipcMain.removeHandler('recording:stop')
+        ipcMain.handle('recording:stop', (_event, payload) => {
+          ;(globalThis as Record<string, unknown>).__androidRecordingStop = payload
+          const note = "Touches on the physical device aren't captured"
+          return {
+            id: payload.captureId,
+            dir: '',
+            durationSec: payload.durationSec,
+            url: payload.url,
+            keyframes: [],
+            transcript: [],
+            events: payload.events ?? [],
+            note: payload.physicalTouchesNotCaptured ? note : undefined,
+            contextMd: `# Recording Context Pack\n- **Note:** ${note}\n\n## Timeline\n- \`0:00.0\` **Event** (note) — ${note}\n`,
+            contextMdPath: '/tmp/cap-android-e2e/context.md',
+            createdAt: Date.now(),
+          }
+        })
+      },
+      { devices: fakeDevices },
+    )
+
+    await window.getByRole('button', { name: 'Android device picker' }).click()
+    await window.getByRole('menu', { name: 'Android devices' }).getByRole('menuitem', { name: /Pixel 8/ }).click()
+    const canvas = window.getByLabel('Android screen: Pixel 8')
+    await expect(canvas).toBeVisible()
+
+    const recordBtn = window.getByRole('button', { name: 'Record' })
+    await expect(recordBtn).toBeEnabled()
+    await recordBtn.click()
+    await expect(window.getByRole('button', { name: 'Stop recording' })).toBeVisible()
+
+    const box = (await canvas.boundingBox())!
+    await window.mouse.click(box.x + box.width * 0.5, box.y + box.height * 0.5)
+    await window.waitForTimeout(200)
+
+    await window.getByRole('button', { name: 'Stop recording' }).click()
+    await expect(panel.getByRole('button', { name: /Preview Recording ·/ })).toBeVisible()
+
+    const payload = await harness.evaluate(() => (globalThis as Record<string, unknown>).__androidRecordingStop)
+    expect(payload).toMatchObject({
+      captureId: 'cap-android-e2e',
+      url: 'android://emulator-5554',
+      physicalTouchesNotCaptured: true,
+    })
+    expect((payload as { events?: { selector?: string }[] }).events?.[0]?.selector).toBe('#increment-button')
+  } finally {
+    await harness.close()
+  }
+})

@@ -203,6 +203,7 @@ export interface RecordingStartResult {
   capturesDir: string
   fullSource?: boolean
   hooksFailed?: boolean
+  physicalTouchesNotCaptured?: boolean
 }
 
 export interface RecordingStopPayload {
@@ -215,6 +216,7 @@ export interface RecordingStopPayload {
   stillFrames?: StillFrameInput[]
   events?: RecordingEvent[]
   hooksFailed?: boolean
+  physicalTouchesNotCaptured?: boolean
 }
 
 export interface StorageStats {

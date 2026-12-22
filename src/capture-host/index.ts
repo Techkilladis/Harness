@@ -21,6 +21,7 @@ function serve(port: Electron.MessagePortMain): void {
         ...(message.events ? { events: message.events } : {}),
         ...(message.transcript ? { transcript: message.transcript } : {}),
         ...(message.hooksFailed ? { hooksFailed: message.hooksFailed } : {}),
+        ...(message.physicalTouchesNotCaptured ? { physicalTouchesNotCaptured: message.physicalTouchesNotCaptured } : {}),
       })
       send({ type: 'pack-ready', requestId: message.requestId, pack })
     } catch (error) {

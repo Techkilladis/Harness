@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  ANDROID_PHYSICAL_TOUCH_NOTE,
   buildContextMarkdown,
   computeEventKeyframeTimes,
   computeRecordingElapsedMs,
@@ -323,5 +324,43 @@ describe('recording helpers', () => {
     expect(webMd).toContain('- **Note:** whisper.cpp unavailable; audio saved without transcript')
     expect(webMd.slice(webMd.indexOf('## Timeline'))).not.toContain('whisper.cpp unavailable')
     expect(webMd.slice(webMd.indexOf('## Timeline'))).not.toContain('**Event** (note)')
+  })
+
+  it('formats Android uiautomator element metadata and notes physical-device touches', () => {
+    expect(
+      formatEventLabel({
+        timeSec: 0.8,
+        kind: 'click',
+        x: 540,
+        y: 610,
+        androidElement: {
+          resourceId: 'com.harness.fixture:id/increment-button',
+          className: 'android.widget.Button',
+          text: 'Increment',
+          rect: { x: 96, y: 540, width: 888, height: 140 },
+          ancestorPath: [
+            {
+              resourceId: 'com.harness.fixture:id/root',
+              className: 'android.widget.FrameLayout',
+              text: '',
+              rect: { x: 0, y: 0, width: 1080, height: 2400 },
+            },
+          ],
+        },
+      }),
+    ).toBe('Increment (Button) `#increment-button` [#root > #increment-button] at (540, 610)')
+
+    const md = buildContextMarkdown({
+      id: 'cap-android',
+      durationSec: 2.4,
+      url: 'android://emulator-5554',
+      keyframes: [{ filename: 'keyframe-01.png', path: '/tmp/keyframe-01.png', timeSec: 0, reason: 'first' }],
+      transcript: [],
+      events: [],
+      physicalTouchesNotCaptured: true,
+    })
+
+    expect(md).toContain(`- **Note:** ${ANDROID_PHYSICAL_TOUCH_NOTE}`)
+    expect(md.slice(md.indexOf('## Timeline'))).toContain(`**Event** (note) — ${ANDROID_PHYSICAL_TOUCH_NOTE}`)
   })
 })

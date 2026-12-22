@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { buildContextPack, parseShowinfoTimestamps, type FfmpegRunner } from './context-pack'
-import { WINDOWS_HOOKS_FAILED_NOTE, type RecordingEvent } from '../shared/recording'
+import { ANDROID_PHYSICAL_TOUCH_NOTE, WINDOWS_HOOKS_FAILED_NOTE, type RecordingEvent } from '../shared/recording'
 
 const tempDirs: string[] = []
 function makeTemp(): string {
@@ -364,5 +364,69 @@ describe('buildContextPack', () => {
     expect(pack.contextMd).toContain(`- **Note:** ${WINDOWS_HOOKS_FAILED_NOTE}`)
     const timelineSection = pack.contextMd.slice(pack.contextMd.indexOf('## Timeline'))
     expect(timelineSection).toContain(WINDOWS_HOOKS_FAILED_NOTE)
+  })
+
+  it('builds Android Context Pack from fixture clip + WAV + events and notes physical-device touches', async () => {
+    const capturesDir = makeTemp()
+    const fixtureDir = makeTemp()
+    const pngBase = readFileSync('test/fixtures/images/red-square.png')
+    const frameBase = join(fixtureDir, 'android.png')
+    writeFileSync(frameBase, pngBase)
+    const wavBytes = new Uint8Array(readFileSync('test/fixtures/recording/narration.wav'))
+
+    const runner: FfmpegRunner = {
+      async extract() {
+        return [{ timeSec: 0, reason: 'first', signature: new Uint8Array(16).fill(10), sourcePath: frameBase }]
+      },
+      async extractEventFrames({ slots }) {
+        return slots.map((slot, idx) => ({
+          timeSec: slot.timeSec,
+          reason: 'event' as const,
+          signature: new Uint8Array(16).fill((idx + 1) * 50),
+          sourcePath: frameBase,
+          ...(slot.event.kind === 'click' && typeof slot.event.x === 'number' && typeof slot.event.y === 'number'
+            ? { clickRing: { x: slot.event.x, y: slot.event.y, viewportWidth: 1080, viewportHeight: 2400 } }
+            : {}),
+        }))
+      },
+    }
+
+    const pack = await buildContextPack({
+      captureId: 'cap-android-fixture',
+      capturesDir,
+      durationSec: 2.2,
+      url: 'android://emulator-5554',
+      videoBytes: new Uint8Array([0x1a, 0x45, 0xdf, 0xa3]),
+      wavBytes,
+      physicalTouchesNotCaptured: true,
+      events: [
+        {
+          timeSec: 1.0,
+          kind: 'click',
+          x: 540,
+          y: 600,
+          viewportWidth: 1080,
+          viewportHeight: 2400,
+          selector: '#increment-button',
+          androidElement: {
+            resourceId: 'com.harness.fixture:id/increment-button',
+            className: 'android.widget.Button',
+            text: 'Increment',
+            rect: { x: 96, y: 540, width: 888, height: 140 },
+            ancestorPath: [],
+          },
+        },
+      ],
+      transcript: [{ startSec: 0.3, endSec: 1.6, text: 'Tapping increment on Android' }],
+      ffmpegRunner: runner,
+    })
+
+    expect(pack.keyframes.some((k) => k.reason === 'event')).toBe(true)
+    expect(pack.note).toContain(ANDROID_PHYSICAL_TOUCH_NOTE)
+    expect(pack.contextMd).toContain(`- **Note:** ${ANDROID_PHYSICAL_TOUCH_NOTE}`)
+    expect(pack.contextMd).toContain('#increment-button')
+    expect(pack.contextMd).toContain('Increment (Button)')
+    const timelineSection = pack.contextMd.slice(pack.contextMd.indexOf('## Timeline'))
+    expect(timelineSection).toContain(ANDROID_PHYSICAL_TOUCH_NOTE)
   })
 })

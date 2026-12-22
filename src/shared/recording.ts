@@ -1,4 +1,5 @@
-// Shared Recording types, keyframe selection, Context Pack markdown, and prompt formatting (P3.1 + P3.5).
+// Shared Recording types, keyframe selection, Context Pack markdown, and prompt formatting (P3.1 + P3.5 + P3.6).
+import { formatAndroidSelector, type AndroidElementInfo } from './android-uia'
 import { formatUiaAncestorPath, formatUiaElementLabel, formatUiaSelector, type UiaElementInfo } from './uia'
 
 export type KeyframeReason = 'first' | 'last' | 'scene' | 'event'
@@ -24,6 +25,8 @@ export interface RecordingEvent {
   viewportHeight?: number
   /** Windows UI Automation element metadata attached to native Windows input events. */
   element?: UiaElementInfo
+  /** Android uiautomator element metadata attached to scrcpy-forwarded input events. */
+  androidElement?: AndroidElementInfo
 }
 
 /** Input event payload emitted by the injected Stage listener before the renderer stamps `timeSec`. */
@@ -103,6 +106,7 @@ export const DEFAULT_WHISPER_MODEL = 'ggml-base.en.bin'
 export const DEFAULT_WHISPER_MODEL_URL =
   `https://huggingface.co/ggerganov/whisper.cpp/resolve/main/${DEFAULT_WHISPER_MODEL}`
 export const WINDOWS_HOOKS_FAILED_NOTE = 'Input hooks failed; keyframes come only from scene changes'
+export const ANDROID_PHYSICAL_TOUCH_NOTE = "Touches on the physical device aren't captured"
 
 export type RecordingLimitState = 'ok' | 'warning' | 'max'
 
@@ -322,16 +326,27 @@ export function computeEventKeyframeTimes(
   return slots.sort((a, b) => a.timeSec - b.timeSec || (a.phase === 'before' ? -1 : 1))
 }
 
-/** Formats an input event's human-readable detail (element label/selector + optional UIA path and coordinates). */
+/** Formats an input event's human-readable detail (element label/selector + optional UIA/Android path and coordinates). */
 export function formatEventLabel(event: RecordingEvent): string {
   const parts: string[] = []
   const uiaSelector = event.element ? formatUiaSelector(event.element) : undefined
-  const selector = event.selector ?? uiaSelector
-  const label = event.label ?? (event.element ? formatUiaElementLabel(event.element) : undefined)
+  const androidSelector = event.androidElement ? formatAndroidSelector(event.androidElement) : undefined
+  const selector = event.selector ?? uiaSelector ?? androidSelector
+  const androidLabel = event.androidElement
+    ? event.androidElement.text.trim()
+      ? `${event.androidElement.text.trim()} (${event.androidElement.className.split('.').pop() || 'View'})`
+      : undefined
+    : undefined
+  const label = event.label ?? (event.element ? formatUiaElementLabel(event.element) : androidLabel)
   if (label) parts.push(label)
   if (selector && !label?.includes(selector)) parts.push(`\`${selector}\``)
   if (event.element && event.element.ancestorPath.length > 0) {
     parts.push(`[${formatUiaAncestorPath(event.element.ancestorPath, event.element)}]`)
+  } else if (event.androidElement && event.androidElement.ancestorPath.length > 0) {
+    const chain = [...event.androidElement.ancestorPath, event.androidElement]
+      .map((node) => formatAndroidSelector(node))
+      .join(' > ')
+    parts.push(`[${chain}]`)
   }
   if (event.kind === 'click' && typeof event.x === 'number' && typeof event.y === 'number') {
     parts.push(`at (${Math.round(event.x)}, ${Math.round(event.y)})`)
@@ -348,6 +363,7 @@ export function buildContextMarkdown(input: {
   transcript: readonly TranscriptSegment[]
   events: readonly RecordingEvent[]
   hooksFailed?: boolean
+  physicalTouchesNotCaptured?: boolean
   note?: string
 }): string {
   const lines: string[] = [
@@ -358,7 +374,11 @@ export function buildContextMarkdown(input: {
   ]
   if (input.url) lines.push(`- **URL:** ${input.url}`)
   lines.push(`- **Keyframes:** ${input.keyframes.length}`)
-  const effectiveNote = input.note ?? (input.hooksFailed ? WINDOWS_HOOKS_FAILED_NOTE : undefined)
+  const defaultNotes = [
+    input.hooksFailed ? WINDOWS_HOOKS_FAILED_NOTE : undefined,
+    input.physicalTouchesNotCaptured ? ANDROID_PHYSICAL_TOUCH_NOTE : undefined,
+  ].filter((n): n is string => Boolean(n))
+  const effectiveNote = input.note ?? (defaultNotes.length > 0 ? defaultNotes.join('; ') : undefined)
   if (effectiveNote) lines.push(`- **Note:** ${effectiveNote}`)
 
   type TimelineItem = { timeSec: number; order: number; text: string }
@@ -379,15 +399,14 @@ export function buildContextMarkdown(input: {
       text: `**Event** (${ev.kind})${detail}`,
     })
   }
-  if (
-    input.hooksFailed &&
-    !input.events.some((ev) => ev.kind === 'note' && ev.label?.includes(WINDOWS_HOOKS_FAILED_NOTE))
-  ) {
-    timeline.push({
-      timeSec: 0,
-      order: 1,
-      text: `**Event** (note) — ${WINDOWS_HOOKS_FAILED_NOTE}`,
-    })
+  for (const noteText of defaultNotes) {
+    if (!input.events.some((ev) => ev.kind === 'note' && ev.label?.includes(noteText))) {
+      timeline.push({
+        timeSec: 0,
+        order: 1,
+        text: `**Event** (note) — ${noteText}`,
+      })
+    }
   }
   for (const seg of input.transcript) {
     timeline.push({
@@ -446,6 +465,7 @@ export type MainToCaptureHost = {
   events?: RecordingEvent[]
   transcript?: TranscriptSegment[]
   hooksFailed?: boolean
+  physicalTouchesNotCaptured?: boolean
 }
 
 export type CaptureHostToMain =

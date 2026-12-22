@@ -6,6 +6,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import {
+  ANDROID_PHYSICAL_TOUCH_NOTE,
   buildContextMarkdown,
   computeEventKeyframeTimes,
   KEYFRAME_MAX_WIDTH,
@@ -213,6 +214,7 @@ export interface BuildContextPackOptions {
   whisperTranscriber?: WhisperTranscriber
   createdAt?: number
   hooksFailed?: boolean
+  physicalTouchesNotCaptured?: boolean
 }
 
 /** Builds a Context Pack folder with keyframes (<=20, deduped), `context.md`, and `pack.json`. */
@@ -315,6 +317,7 @@ export async function buildContextPack(options: BuildContextPackOptions): Promis
 
   const notes = [
     options.hooksFailed ? WINDOWS_HOOKS_FAILED_NOTE : undefined,
+    options.physicalTouchesNotCaptured ? ANDROID_PHYSICAL_TOUCH_NOTE : undefined,
     whisperNote,
     ffmpegNote,
   ].filter((n): n is string => Boolean(n))
@@ -328,6 +331,7 @@ export async function buildContextPack(options: BuildContextPackOptions): Promis
     transcript,
     events,
     ...(options.hooksFailed ? { hooksFailed: true } : {}),
+    ...(options.physicalTouchesNotCaptured ? { physicalTouchesNotCaptured: true } : {}),
     ...(note ? { note } : {}),
   })
   const contextMdPath = join(packDir, 'context.md')

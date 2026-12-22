@@ -29,6 +29,7 @@ import {
   parseAvdList,
   parseLogcatLine,
   parseScrcpyVideoFrameHeader,
+  androidKeyCodeLabel,
   SCRCPY_LOCAL_PORT,
   SCRCPY_REMOTE_PATH,
   SCRCPY_SERVER_VERSION,
@@ -38,6 +39,9 @@ import {
   type AndroidStageStatus,
   type ScrcpyVideoPacket,
 } from '../shared/android-stage'
+import type { CapturedRecordingInputEvent } from '../shared/recording'
+
+export const ANDROID_UIA_LOOKUP_THROTTLE_MS = 750
 
 export function resolveScrcpyServerPath(): string {
   const resources = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath
@@ -86,8 +90,11 @@ export interface AndroidStageControllerOptions {
   rnDevtools?: RnDevtoolsHost
   bootTimeoutMs?: number
   bootPollMs?: number
+  lookupThrottleMs?: number
+  now?: () => number
   onEvent(event: AndroidStageEvent): void
   onVideoPacket?(packet: ScrcpyVideoPacket): void
+  onRecordingInput?(event: CapturedRecordingInputEvent): void
 }
 
 export interface AndroidStageController {
@@ -315,6 +322,8 @@ export function createAndroidStageController(
   const port = options.port ?? SCRCPY_LOCAL_PORT
   const bootTimeoutMs = options.bootTimeoutMs ?? 60_000
   const bootPollMs = options.bootPollMs ?? 1_000
+  const lookupThrottleMs = options.lookupThrottleMs ?? ANDROID_UIA_LOOKUP_THROTTLE_MS
+  const now = options.now ?? Date.now
 
   let active: AndroidDeviceInfo | null = null
   let activeSerial: string | null = null
@@ -323,6 +332,8 @@ export function createAndroidStageController(
   let scrcpy: AndroidScrcpySession | null = null
   let logcat: AndroidLogcatHandle | null = null
   let frozenTree: AndroidUiTree | 'empty' | null = null
+  let lastLookupTree: AndroidUiTree | null = null
+  let lastLookupAt = 0
   let inFlightDump: Promise<AndroidUiTree | null> | null = null
   let videoSize: { width: number; height: number } | null = null
   const ownedEmulators = new Map<string, { stop(serial?: string): void }>()
@@ -348,6 +359,8 @@ export function createAndroidStageController(
     }
     options.rnDevtools?.reset()
     frozenTree = null
+    lastLookupTree = null
+    lastLookupAt = 0
     inFlightDump = null
     videoSize = null
     activeSerial = null
@@ -373,6 +386,7 @@ export function createAndroidStageController(
         return null
       }
       frozenTree = tree
+      lastLookupTree = tree
       return tree
     })()
     inFlightDump = job
@@ -523,6 +537,42 @@ export function createAndroidStageController(
             ? buildScrcpyKeyPacket(event)
             : buildScrcpyTextPacket(event)
       scrcpy.sendControl(packet)
+
+      const onRecordingInput = options.onRecordingInput
+      if (onRecordingInput) {
+        if (event.type === 'touch' && event.action === 'down') {
+          const width = Math.max(1, Math.round(event.width))
+          const height = Math.max(1, Math.round(event.height))
+          const nx = Math.max(0, Math.min(1, Number.isFinite(event.nx) ? event.nx : 0))
+          const ny = Math.max(0, Math.min(1, Number.isFinite(event.ny) ? event.ny : 0))
+          const x = Math.round(nx * width)
+          const y = Math.round(ny * height)
+          const gen = attachGeneration
+          const emitTouch = (tree: AndroidUiTree | null) => {
+            if (gen !== attachGeneration) return
+            const hit = tree ? hitTestAndroidUiTree(tree, nx, ny) : null
+            onRecordingInput({
+              kind: 'click',
+              x,
+              y,
+              viewportWidth: width,
+              viewportHeight: height,
+              ...(hit ? { selector: hit.selector, androidElement: hit.element } : {}),
+            })
+          }
+          const t = now()
+          if (lastLookupAt === 0 || t - lastLookupAt >= lookupThrottleMs) {
+            lastLookupAt = t
+            void dumpUiTree().then(emitTouch)
+          } else {
+            emitTouch(lastLookupTree)
+          }
+        } else if (event.type === 'key' && event.action === 'down') {
+          onRecordingInput({ kind: 'key', label: androidKeyCodeLabel(event.keyCode) })
+        } else if (event.type === 'text') {
+          onRecordingInput({ kind: 'key', label: event.text })
+        }
+      }
       return true
     },
 

@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import type { AndroidStageEvent } from '../shared/android-stage'
+import type { CapturedRecordingInputEvent } from '../shared/recording'
 import { createAndroidStageController, type AndroidBridge } from './android-stage'
 
 function createFakeBridge(overrides: Partial<AndroidBridge> = {}) {
@@ -281,5 +282,107 @@ describe('createAndroidStageController', () => {
     ctrl.detach()
     expect(adbCalls).toContainEqual(['-s', 'RZ8M12345', 'reverse', '--remove', 'tcp:8097'])
     expect(rnDevtools.reset).toHaveBeenCalled()
+  })
+
+  it('emits recording input events from scrcpy-forwarded input with throttled uiautomator lookups', async () => {
+    const fixtureXml = readFileSync(
+      join(process.cwd(), 'test/fixtures/android/uiautomator-fixture.xml'),
+      'utf8',
+    )
+    let uiaCalls = 0
+    let clock = 1000
+    const recorded: CapturedRecordingInputEvent[] = []
+    const fake = createFakeBridge({
+      execAdb: vi.fn(async (args: string[]) => {
+        if (args.includes('uiautomator')) {
+          uiaCalls += 1
+          return { code: 0, stdout: fixtureXml, stderr: '' }
+        }
+        return { code: 0, stdout: '', stderr: '' }
+      }),
+    })
+
+    const ctrl = createAndroidStageController({
+      bridge: fake.bridge,
+      scrcpyServerPath: '/fake/scrcpy-server.jar',
+      lookupThrottleMs: 750,
+      now: () => clock,
+      onEvent: () => undefined,
+      onRecordingInput: (event) => recorded.push(event),
+    })
+
+    await ctrl.attach({ id: 'emulator-5554', kind: 'emulator', label: 'Pixel 8', state: 'device' })
+    fake.pushVideoMeta(1080, 2400)
+
+    // First touch down triggers a uiautomator lookup and enriches the event.
+    ctrl.sendInput({ type: 'touch', action: 'down', nx: 0.5, ny: 0.25, width: 1080, height: 2400 })
+    // Move and up are ignored for recording events.
+    ctrl.sendInput({ type: 'touch', action: 'move', nx: 0.5, ny: 0.26, width: 1080, height: 2400 })
+    ctrl.sendInput({ type: 'touch', action: 'up', nx: 0.5, ny: 0.26, width: 1080, height: 2400 })
+    await new Promise((r) => setTimeout(r, 0))
+
+    expect(uiaCalls).toBe(1)
+    expect(recorded).toHaveLength(1)
+    expect(recorded[0]).toMatchObject({
+      kind: 'click',
+      x: 540,
+      y: 600,
+      viewportWidth: 1080,
+      viewportHeight: 2400,
+      selector: '#submit_button',
+    })
+
+    // Rapid second touch within the throttle window reuses cached tree without another dump.
+    clock += 200
+    ctrl.sendInput({ type: 'touch', action: 'down', nx: 0.5, ny: 0.25, width: 1080, height: 2400 })
+    expect(uiaCalls).toBe(1)
+    expect(recorded).toHaveLength(2)
+
+    // After throttle window passes, a new lookup runs.
+    clock += 800
+    ctrl.sendInput({ type: 'touch', action: 'down', nx: 0.5, ny: 0.25, width: 1080, height: 2400 })
+    await new Promise((r) => setTimeout(r, 0))
+    expect(uiaCalls).toBe(2)
+    expect(recorded).toHaveLength(3)
+
+    // Key down and text emit immediately; key up is ignored.
+    ctrl.sendInput({ type: 'key', action: 'down', keyCode: 66 })
+    ctrl.sendInput({ type: 'key', action: 'up', keyCode: 66 })
+    ctrl.sendInput({ type: 'text', text: 'a' })
+    expect(recorded.slice(3)).toEqual([
+      { kind: 'key', label: 'Enter' },
+      { kind: 'key', label: 'a' },
+    ])
+
+    ctrl.detach()
+  })
+
+  it('still emits click coordinates when uiautomator dump fails during recording', async () => {
+    const recorded: CapturedRecordingInputEvent[] = []
+    const fake = createFakeBridge({
+      execAdb: vi.fn(async (args: string[]) => {
+        if (args.includes('uiautomator')) {
+          return { code: 1, stdout: '', stderr: 'ERROR: could not get idle state' }
+        }
+        return { code: 0, stdout: '', stderr: '' }
+      }),
+    })
+
+    const ctrl = createAndroidStageController({
+      bridge: fake.bridge,
+      scrcpyServerPath: '/fake/scrcpy-server.jar',
+      onEvent: () => undefined,
+      onRecordingInput: (event) => recorded.push(event),
+    })
+
+    await ctrl.attach({ id: 'emulator-5554', kind: 'emulator', label: 'Pixel 8', state: 'device' })
+    fake.pushVideoMeta(1080, 2400)
+    ctrl.sendInput({ type: 'touch', action: 'down', nx: 0.25, ny: 0.5, width: 1080, height: 2400 })
+    await new Promise((r) => setTimeout(r, 0))
+
+    expect(recorded).toEqual([
+      { kind: 'click', x: 270, y: 1200, viewportWidth: 1080, viewportHeight: 2400 },
+    ])
+    ctrl.detach()
   })
 })

@@ -521,7 +521,8 @@ void app.whenReady().then(() => {
   window.on('closed', () => canvasWatcher.close())
   const capturesDirFor = (folder: string) => join(projectDir(userData, folder), 'captures')
   let activeCaptureId: string | null = null
-  let activeRecordingMode: 'web' | 'windows' | null = null
+  let activeRecordingMode: 'web' | 'windows' | 'android' | null = null
+  let activeRecordingPaused = false
   let activeWindowsHooksFailed = false
   let windowsHooksActive = false
   let windowsHooksPending = false
@@ -564,6 +565,7 @@ void app.whenReady().then(() => {
     const seq = ++windowsRecordingSeq
     const captureId = `cap-${Date.now()}-${randomBytes(3).toString('hex')}`
     activeCaptureId = captureId
+    activeRecordingPaused = false
     activeWindowsHooksFailed = false
     const activeWin = windowsOverlay.getActive()
     if (activeWin) {
@@ -625,6 +627,17 @@ void app.whenReady().then(() => {
     }
 
     await stopWindowsHooks()
+    if (androidStage.getActive()) {
+      activeRecordingMode = 'android'
+      setRecordingActive(false)
+      return {
+        captureId,
+        sourceId: window.getMediaSourceId(),
+        cropBounds: getStageViewport(),
+        capturesDir: capturesDirFor(folder),
+        physicalTouchesNotCaptured: true,
+      }
+    }
     activeRecordingMode = 'web'
     setRecordingActive(true)
     return {
@@ -640,7 +653,9 @@ void app.whenReady().then(() => {
   })
   ipcMain.handle(IPC.recordingSetPaused, async (_event, paused: boolean) => {
     const seq = ++windowsRecordingSeq
-    if (activeCaptureId === null || activeRecordingMode !== 'windows') return
+    if (activeCaptureId === null) return
+    activeRecordingPaused = paused
+    if (activeRecordingMode !== 'windows') return
     if (paused) {
       await stopWindowsHooks()
       return
@@ -667,6 +682,7 @@ void app.whenReady().then(() => {
       windowsRecordingSeq++
       activeCaptureId = null
       activeRecordingMode = null
+      activeRecordingPaused = false
       activeWindowsHooksFailed = false
     }
     setRecordingActive(false)
@@ -682,6 +698,7 @@ void app.whenReady().then(() => {
       ...(payload.stillFrames ? { stillFrames: payload.stillFrames } : {}),
       ...(payload.events ? { events: payload.events } : {}),
       ...(payload.hooksFailed ? { hooksFailed: payload.hooksFailed } : {}),
+      ...(payload.physicalTouchesNotCaptured ? { physicalTouchesNotCaptured: payload.physicalTouchesNotCaptured } : {}),
     })
   })
   ipcMain.handle(IPC.recordingDiscard, async (_event, folder: string, captureId: string) => {
@@ -689,6 +706,7 @@ void app.whenReady().then(() => {
       windowsRecordingSeq++
       activeCaptureId = null
       activeRecordingMode = null
+      activeRecordingPaused = false
       activeWindowsHooksFailed = false
       setRecordingActive(false)
       await stopWindowsHooks()
@@ -829,6 +847,11 @@ void app.whenReady().then(() => {
     onVideoPacket: (packet) => {
       if (!window.isDestroyed()) window.webContents.send(IPC.androidStageVideo, packet)
     },
+    onRecordingInput: (inputEvent) => {
+      if (activeCaptureId === null || activeRecordingMode !== 'android' || activeRecordingPaused) return
+      if (window.isDestroyed() || !androidStage.getActive()) return
+      window.webContents.send(IPC.recordingInputEvent, inputEvent)
+    },
   })
   ipcMain.handle(IPC.androidStageList, () => androidStage.listDevices())
   ipcMain.on(
@@ -843,6 +866,9 @@ void app.whenReady().then(() => {
   )
   ipcMain.on(IPC.androidStageDetach, () => {
     androidStage.detach()
+    if (activeRecordingMode === 'android') {
+      activeRecordingPaused = true
+    }
   })
   ipcMain.on(IPC.androidStageInput, (_event, input: AndroidInputEvent) => {
     androidStage.sendInput(input)
