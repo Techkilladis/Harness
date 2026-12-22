@@ -62,13 +62,26 @@ export type FrameFilePatchResult =
   | { status: 'unchanged' | 'patched'; dataId: string }
   | { status: 'error'; reason: 'missing' | 'duplicate'; message: string }
 
+export type FrameTextPatchResult =
+  | { status: 'unchanged' | 'patched'; dataId: string; previousText: string; text: string }
+  | { status: 'error'; reason: 'missing' | 'duplicate' | 'no-text'; message: string }
+
 // Discriminated union so future edit kinds (text, colour, delete) share the same undo/redo stack.
-export type CanvasHistoryEntry = {
-  kind: 'move'
-  frame: string
-  from: FramePosition
-  to: FramePosition
-}
+export type CanvasHistoryEntry =
+  | {
+      kind: 'move'
+      frame: string
+      from: FramePosition
+      to: FramePosition
+    }
+  | {
+      kind: 'text'
+      frame: string
+      file: string
+      dataId: string
+      from: string
+      to: string
+    }
 
 export interface CanvasHistory {
   past: CanvasHistoryEntry[]
@@ -85,6 +98,9 @@ export function createCanvasHistory(): CanvasHistory {
 
 export function pushCanvasHistory(history: CanvasHistory, entry: CanvasHistoryEntry): CanvasHistory {
   if (entry.kind === 'move' && entry.from.x === entry.to.x && entry.from.y === entry.to.y) {
+    return history
+  }
+  if (entry.kind === 'text' && entry.from === entry.to) {
     return history
   }
   return { past: [...history.past, entry], future: [] }

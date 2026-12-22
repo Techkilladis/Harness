@@ -196,6 +196,41 @@ describe('CanvasHistory', () => {
     expect(pushed.future).toHaveLength(0)
     expect(pushed.past).toHaveLength(1)
   })
+
+  it('supports text edit entries and skips no-op text edits', () => {
+    let history = createCanvasHistory()
+    history = pushCanvasHistory(history, {
+      kind: 'text',
+      frame: 'home.html',
+      file: 'design/home.html',
+      dataId: 'el-1',
+      from: 'Same',
+      to: 'Same',
+    })
+    expect(history.past).toHaveLength(0)
+
+    history = pushCanvasHistory(history, {
+      kind: 'text',
+      frame: 'home.html',
+      file: 'design/home.html',
+      dataId: 'el-1',
+      from: 'Old',
+      to: 'New',
+    })
+    expect(history.past).toHaveLength(1)
+
+    const undone = undoCanvasHistory(history)
+    expect(undone.entry).toEqual({
+      kind: 'text',
+      frame: 'home.html',
+      file: 'design/home.html',
+      dataId: 'el-1',
+      from: 'Old',
+      to: 'New',
+    })
+    const redone = redoCanvasHistory(undone.history)
+    expect(redone.entry).toEqual(undone.entry)
+  })
 })
 
 describe('frameUrl', () => {

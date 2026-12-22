@@ -1,8 +1,8 @@
-// Minimal byte-preserving HTML Frame patcher for Canvas data-id write-back (P4.3).
-// Inserts ` data-id="..."` inside the target opening tag without disturbing any other byte.
+// Minimal byte-preserving HTML Frame patcher for Canvas data-id and text write-back (P4.3, P4.5).
+// Mutates only the targeted opening tag attribute or text node without disturbing any other byte.
 import { randomBytes } from 'node:crypto'
 import { readFileSync, writeFileSync } from 'node:fs'
-import type { FrameFilePatchResult } from '../shared/canvas'
+import type { FrameFilePatchResult, FrameTextPatchResult } from '../shared/canvas'
 import { DESIGN_DIR_NAME, resolveCanvasAsset } from './canvas'
 
 export interface FramePatchTarget {
@@ -11,9 +11,17 @@ export interface FramePatchTarget {
   newDataId?: string
 }
 
+export interface FrameTextPatchTarget extends FramePatchTarget {
+  text: string
+}
+
 export type FramePatchResult =
   | { status: 'unchanged' | 'patched'; html: string; dataId: string }
   | { status: 'error'; reason: 'missing' | 'duplicate'; message: string }
+
+export type FrameTextResult =
+  | { status: 'unchanged' | 'patched'; html: string; dataId: string; previousText: string; text: string }
+  | { status: 'error'; reason: 'missing' | 'duplicate' | 'no-text'; message: string }
 
 interface ParsedElement {
   tag: string
@@ -24,6 +32,11 @@ interface ParsedElement {
   nthOfType: number
   /** Exact offset before `>` or `/>` (preserving whitespace before `/>`). */
   insertAt: number
+  /** Offset immediately after `>` for non-void, non-self-closing tags. */
+  openTagEnd: number | null
+  /** Offset of `<` in the matching closing tag, if explicitly closed. */
+  closeTagStart: number | null
+  selfClosing: boolean
 }
 
 interface SelectorPart {
@@ -51,6 +64,33 @@ function unescapeCssIdent(value: string): string {
 
 function escapeAttrValue(value: string): string {
   return value.replace(/&/g, '&amp;').replace(/"/g, '&quot;')
+}
+
+function escapeTextContent(value: string): string {
+  return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+}
+
+const NAMED_ENTITIES: Record<string, string> = {
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  apos: "'",
+  nbsp: '\u00a0',
+}
+
+function decodeHtmlEntities(value: string): string {
+  return value.replace(/&(#x[0-9a-fA-F]+|#[0-9]+|[a-zA-Z]+);/g, (match, entity: string) => {
+    if (entity.startsWith('#x') || entity.startsWith('#X')) {
+      const code = Number.parseInt(entity.slice(2), 16)
+      return Number.isFinite(code) ? String.fromCodePoint(code) : match
+    }
+    if (entity.startsWith('#')) {
+      const code = Number.parseInt(entity.slice(1), 10)
+      return Number.isFinite(code) ? String.fromCodePoint(code) : match
+    }
+    return NAMED_ENTITIES[entity.toLowerCase()] ?? match
+  })
 }
 
 function splitSelectorChain(selector: string): string[] {
@@ -154,6 +194,7 @@ function parseElements(html: string): ParsedElement[] {
       const closeTag = html.slice(lt + 2, gt).trim().toLowerCase()
       for (let s = stack.length - 1; s >= 0; s--) {
         if (stack[s]!.tag === closeTag) {
+          stack[s]!.closeTagStart = lt
           stack.length = s
           break
         }
@@ -233,9 +274,21 @@ function parseElements(html: string): ParsedElement[] {
     const nthOfType = (counts.get(tag) ?? 0) + 1
     counts.set(tag, nthOfType)
 
-    const el: ParsedElement = { tag, id, dataId, classes, parent, nthOfType, insertAt }
+    const isVoidOrSelfClosing = selfClosing || VOID_TAGS.has(tag)
+    const el: ParsedElement = {
+      tag,
+      id,
+      dataId,
+      classes,
+      parent,
+      nthOfType,
+      insertAt,
+      openTagEnd: isVoidOrSelfClosing ? null : tagEnd + 1,
+      closeTagStart: null,
+      selfClosing,
+    }
     elements.push(el)
-    if (!selfClosing && !VOID_TAGS.has(tag)) stack.push(el)
+    if (!isVoidOrSelfClosing) stack.push(el)
 
     i = tagEnd + 1
     if (!selfClosing && RAW_TEXT_TAGS.has(tag)) {
@@ -243,6 +296,7 @@ function parseElements(html: string): ParsedElement[] {
       closeRe.lastIndex = i
       const closeMatch = closeRe.exec(html)
       if (closeMatch) {
+        el.closeTagStart = closeMatch.index
         i = closeMatch.index + closeMatch[0].length
         stack.pop()
       } else {
@@ -269,9 +323,11 @@ function generateDataId(existing: ReadonlyMap<string, number>): string {
   return `el-${Date.now()}`
 }
 
-/** Ensures the targeted element has a unique `data-id`, inserting one byte-preservingly if missing. */
-export function patchFrameAddDataId(html: string, target: FramePatchTarget): FramePatchResult {
-  const elements = parseElements(html)
+type ResolvedElementResult =
+  | { status: 'ok'; element: ParsedElement; dataIdCounts: Map<string, number> }
+  | { status: 'error'; reason: 'missing' | 'duplicate'; message: string }
+
+function resolveFrameElement(elements: readonly ParsedElement[], target: FramePatchTarget): ResolvedElementResult {
   const dataIdCounts = countDataIds(elements)
 
   if (target.dataId !== undefined) {
@@ -282,7 +338,8 @@ export function patchFrameAddDataId(html: string, target: FramePatchTarget): Fra
     if (count > 1) {
       return { status: 'error', reason: 'duplicate', message: `Duplicate data-id="${target.dataId}" found (${count} elements).` }
     }
-    return { status: 'unchanged', html, dataId: target.dataId }
+    const element = elements.find((el) => el.dataId === target.dataId)!
+    return { status: 'ok', element, dataIdCounts }
   }
 
   const chain = splitSelectorChain(target.selector).map(parseSimpleSelector)
@@ -298,7 +355,59 @@ export function patchFrameAddDataId(html: string, target: FramePatchTarget): Fra
     if (count > 1) {
       return { status: 'error', reason: 'duplicate', message: `Duplicate data-id="${matched.dataId}" found (${count} elements).` }
     }
-    return { status: 'unchanged', html, dataId: matched.dataId }
+  }
+  return { status: 'ok', element: matched, dataIdCounts }
+}
+
+/** Finds the byte range of the first non-whitespace direct text node (or empty inner span if no child tags). */
+function findFirstTextRange(html: string, el: ParsedElement): { start: number; end: number } | null {
+  if (el.selfClosing || VOID_TAGS.has(el.tag) || el.openTagEnd === null) return null
+  const limit = el.closeTagStart ?? html.length
+  let cursor = el.openTagEnd
+  let sawChildTag = false
+
+  while (cursor < limit) {
+    const lt = html.indexOf('<', cursor)
+    const segEnd = lt === -1 || lt > limit ? limit : lt
+    if (segEnd > cursor) {
+      const seg = html.slice(cursor, segEnd)
+      if (/\S/.test(seg)) {
+        const leading = seg.search(/\S/)
+        const trailing = seg.length - seg.trimEnd().length
+        return { start: cursor + leading, end: segEnd - trailing }
+      }
+    }
+    if (lt === -1 || lt >= limit) break
+    if (html.startsWith('<!--', lt)) {
+      const commentEnd = html.indexOf('-->', lt + 4)
+      cursor = commentEnd === -1 || commentEnd + 3 > limit ? limit : commentEnd + 3
+      continue
+    }
+    sawChildTag = true
+    break
+  }
+
+  if (!sawChildTag && el.closeTagStart !== null) {
+    return { start: el.openTagEnd, end: el.closeTagStart }
+  }
+  return null
+}
+
+function resolveFrameFilePath(projectFolder: string, frameFile: string): string | null {
+  const relative = frameFile.replace(/\\/g, '/').replace(/^\/+/, '')
+  const assetPath = relative.startsWith(`${DESIGN_DIR_NAME}/`) ? relative.slice(DESIGN_DIR_NAME.length + 1) : relative
+  const asset = resolveCanvasAsset(projectFolder, `/${assetPath}`)
+  if (!asset || !asset.isFrame) return null
+  return asset.path
+}
+
+/** Ensures the targeted element has a unique `data-id`, inserting one byte-preservingly if missing. */
+export function patchFrameAddDataId(html: string, target: FramePatchTarget): FramePatchResult {
+  const resolved = resolveFrameElement(parseElements(html), target)
+  if (resolved.status === 'error') return resolved
+  const { element, dataIdCounts } = resolved
+  if (element.dataId !== undefined) {
+    return { status: 'unchanged', html, dataId: element.dataId }
   }
 
   const dataId = target.newDataId ?? generateDataId(dataIdCounts)
@@ -308,9 +417,44 @@ export function patchFrameAddDataId(html: string, target: FramePatchTarget): Fra
   const insertion = ` data-id="${escapeAttrValue(dataId)}"`
   return {
     status: 'patched',
-    html: `${html.slice(0, matched.insertAt)}${insertion}${html.slice(matched.insertAt)}`,
+    html: `${html.slice(0, element.insertAt)}${insertion}${html.slice(element.insertAt)}`,
     dataId,
   }
+}
+
+/** Replaces the targeted element's direct text node (and inserts a `data-id` if missing) byte-preservingly. */
+export function patchFrameText(html: string, target: FrameTextPatchTarget): FrameTextResult {
+  const resolved = resolveFrameElement(parseElements(html), target)
+  if (resolved.status === 'error') return resolved
+  const { element, dataIdCounts } = resolved
+  const range = findFirstTextRange(html, element)
+  if (!range) {
+    return { status: 'error', reason: 'no-text', message: `Element <${element.tag}> has no editable text node.` }
+  }
+
+  const needsDataId = element.dataId === undefined
+  const dataId = needsDataId ? (target.newDataId ?? generateDataId(dataIdCounts)) : element.dataId!
+  if (needsDataId && dataIdCounts.has(dataId)) {
+    return { status: 'error', reason: 'duplicate', message: `data-id="${dataId}" already exists in Frame.` }
+  }
+
+  const rawPrevious = html.slice(range.start, range.end)
+  const previousText = decodeHtmlEntities(rawPrevious)
+  const textChanged = previousText !== target.text
+
+  if (!textChanged && !needsDataId) {
+    return { status: 'unchanged', html, dataId, previousText, text: target.text }
+  }
+
+  // Apply the text edit first (higher offset) so element.insertAt remains exact for data-id insertion.
+  let next = textChanged
+    ? `${html.slice(0, range.start)}${escapeTextContent(target.text)}${html.slice(range.end)}`
+    : html
+  if (needsDataId) {
+    const insertion = ` data-id="${escapeAttrValue(dataId)}"`
+    next = `${next.slice(0, element.insertAt)}${insertion}${next.slice(element.insertAt)}`
+  }
+  return { status: 'patched', html: next, dataId, previousText, text: target.text }
 }
 
 /** Re-reads the Frame file inside `<project>/design/` and patches a `data-id` in place if missing. */
@@ -319,15 +463,35 @@ export function patchFrameFileDataId(
   frameFile: string,
   target: FramePatchTarget,
 ): FrameFilePatchResult {
-  const relative = frameFile.replace(/\\/g, '/').replace(/^\/+/, '')
-  const assetPath = relative.startsWith(`${DESIGN_DIR_NAME}/`) ? relative.slice(DESIGN_DIR_NAME.length + 1) : relative
-  const asset = resolveCanvasAsset(projectFolder, `/${assetPath}`)
-  if (!asset || !asset.isFrame) {
+  const framePath = resolveFrameFilePath(projectFolder, frameFile)
+  if (!framePath) {
     return { status: 'error', reason: 'missing', message: `Frame "${frameFile}" not found in design/.` }
   }
-  const current = readFileSync(asset.path, 'utf8')
+  const current = readFileSync(framePath, 'utf8')
   const result = patchFrameAddDataId(current, target)
   if (result.status === 'error') return result
-  if (result.status === 'patched') writeFileSync(asset.path, result.html, 'utf8')
+  if (result.status === 'patched') writeFileSync(framePath, result.html, 'utf8')
   return { status: result.status, dataId: result.dataId }
+}
+
+/** Re-reads the Frame file inside `<project>/design/` and patches the targeted element's text in place. */
+export function patchFrameFileText(
+  projectFolder: string,
+  frameFile: string,
+  target: FrameTextPatchTarget,
+): FrameTextPatchResult {
+  const framePath = resolveFrameFilePath(projectFolder, frameFile)
+  if (!framePath) {
+    return { status: 'error', reason: 'missing', message: `Frame "${frameFile}" not found in design/.` }
+  }
+  const current = readFileSync(framePath, 'utf8')
+  const result = patchFrameText(current, target)
+  if (result.status === 'error') return result
+  if (result.status === 'patched') writeFileSync(framePath, result.html, 'utf8')
+  return {
+    status: result.status,
+    dataId: result.dataId,
+    previousText: result.previousText,
+    text: result.text,
+  }
 }

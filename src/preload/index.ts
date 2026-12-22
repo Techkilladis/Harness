@@ -93,6 +93,7 @@ const api: HarnessApi = {
     savePositions: (folder, positions) => ipcRenderer.invoke(IPC.canvasSavePositions, folder, positions),
     captureFrame: (bounds) => ipcRenderer.invoke(IPC.canvasCaptureFrame, bounds),
     patchDataId: (folder, frameFile, target) => ipcRenderer.invoke(IPC.canvasPatchDataId, folder, frameFile, target),
+    patchText: (folder, frameFile, target) => ipcRenderer.invoke(IPC.canvasPatchText, folder, frameFile, target),
     onChanged: (listener) => {
       const handler = (_event: Electron.IpcRendererEvent, frames: CanvasFrame[]) => listener(frames)
       ipcRenderer.on(IPC.canvasChanged, handler)

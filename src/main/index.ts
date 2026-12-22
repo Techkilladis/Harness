@@ -29,7 +29,7 @@ import {
   resolveCanvasAsset,
   updateBoardPositions,
 } from './canvas'
-import { patchFrameFileDataId, type FramePatchTarget } from './frame-patch'
+import { patchFrameFileDataId, patchFrameFileText, type FramePatchTarget, type FrameTextPatchTarget } from './frame-patch'
 import { createProjectStore, projectDir } from './project-store'
 import { buildRecordingEventsScript, REMOVE_RECORDING_EVENTS_SCRIPT } from './recording-events'
 import {
@@ -466,6 +466,9 @@ void app.whenReady().then(() => {
   })
   ipcMain.handle(IPC.canvasPatchDataId, (_event, folder: string, frameFile: string, target: FramePatchTarget) =>
     patchFrameFileDataId(folder, frameFile, target),
+  )
+  ipcMain.handle(IPC.canvasPatchText, (_event, folder: string, frameFile: string, target: FrameTextPatchTarget) =>
+    patchFrameFileText(folder, frameFile, target),
   )
   window.on('closed', () => canvasWatcher.close())
   const capturesDirFor = (folder: string) => join(projectDir(userData, folder), 'captures')

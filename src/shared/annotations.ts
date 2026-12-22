@@ -30,6 +30,8 @@ export interface TreeNode {
   tag: string
   selector: string
   dataId?: string
+  /** First non-empty direct text child node, trimmed, when present. */
+  text?: string
   outerHtml: string
   rect: Rect
   depth: number

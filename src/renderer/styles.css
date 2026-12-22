@@ -3579,6 +3579,47 @@ button.canvas-pin {
   gap: 8px;
 }
 
+.canvas-popover-tabs {
+  display: flex;
+  gap: 4px;
+  padding: 2px;
+  border-radius: var(--radius-control);
+  background: var(--surface-2);
+  width: fit-content;
+}
+
+.canvas-popover-tab {
+  border: none;
+  background: transparent;
+  color: var(--fg-2);
+  border-radius: calc(var(--radius-control) - 2px);
+  padding: 4px 10px;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.canvas-popover-tab.active {
+  background: var(--bg);
+  color: var(--fg);
+  box-shadow: var(--shadow-xs);
+}
+
+.canvas-inline-text-editor {
+  position: absolute;
+  z-index: 25;
+  box-sizing: border-box;
+  border: 2px solid var(--accent);
+  border-radius: 3px;
+  background: var(--bg);
+  color: var(--fg);
+  padding: 2px 6px;
+  font-size: 14px;
+  font-family: inherit;
+  outline: none;
+  box-shadow: var(--shadow-menu);
+}
+
 .canvas-toast {
   position: absolute;
   top: 14px;

@@ -40,6 +40,16 @@ export const SNAPSHOT_TREE_SCRIPT = `(() => {
     return parts.join(' > ')
   }
 
+  function directText(el) {
+    for (const child of el.childNodes) {
+      if (child.nodeType === 3) {
+        const value = child.nodeValue && child.nodeValue.trim()
+        if (value) return value
+      }
+    }
+    return undefined
+  }
+
   const nodes = []
   let order = 0
   let nextId = 1
@@ -53,6 +63,7 @@ export const SNAPSHOT_TREE_SCRIPT = `(() => {
     if (rect.width > 0 && rect.height > 0) {
       const id = nextId++
       const dataId = el.getAttribute('data-id')
+      const text = directText(el)
       const node = {
         id,
         parentId,
@@ -69,6 +80,7 @@ export const SNAPSHOT_TREE_SCRIPT = `(() => {
         order: order++,
       }
       if (dataId) node.dataId = dataId
+      if (text !== undefined) node.text = text
       nodes.push(node)
       currentParentId = id
     }

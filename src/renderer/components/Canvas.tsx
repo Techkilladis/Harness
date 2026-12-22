@@ -9,6 +9,7 @@ import {
   type Point,
   type Rect,
   type ResolvedTarget,
+  type TreeNode,
 } from '../../shared/annotations'
 import {
   createCanvasHistory,
@@ -99,6 +100,13 @@ interface PendingCanvasAnnotation {
   url: string
 }
 
+interface InlineTextEdit {
+  frame: CanvasFrame
+  node: TreeNode
+  rect: Rect
+  value: string
+}
+
 /** Pan/zoom board displaying `<project>/design/*.html` as sandboxed iframes (opaque origin, scripts on). */
 export function Canvas({ folder }: CanvasProps) {
   const annotations = useHarness((s) => s.annotations)
@@ -117,6 +125,9 @@ export function Canvas({ folder }: CanvasProps) {
   const [hoverHighlight, setHoverHighlight] = useState<{ frame: string; rect: Rect; label: string } | null>(null)
   const [regionDrag, setRegionDrag] = useState<RegionDragState | null>(null)
   const [pending, setPending] = useState<PendingCanvasAnnotation | null>(null)
+  const [popoverTab, setPopoverTab] = useState<'comment' | 'text'>('comment')
+  const [textDraft, setTextDraft] = useState('')
+  const [inlineEdit, setInlineEdit] = useState<InlineTextEdit | null>(null)
   const [activePinId, setActivePinId] = useState<number | null>(null)
   const [comment, setComment] = useState('')
   const [toastError, setToastError] = useState<string | null>(null)
@@ -162,6 +173,8 @@ export function Canvas({ folder }: CanvasProps) {
   const dismissPending = useCallback(() => {
     popoverGenRef.current += 1
     setPending(null)
+    setPopoverTab('comment')
+    setTextDraft('')
     setComment('')
     setSubmitting(false)
   }, [])
@@ -209,6 +222,9 @@ export function Canvas({ folder }: CanvasProps) {
     setHoverHighlight(null)
     setRegionDrag(null)
     setPending(null)
+    setPopoverTab('comment')
+    setTextDraft('')
+    setInlineEdit(null)
     setActivePinId(null)
     setComment('')
     clearToastError()
@@ -248,6 +264,9 @@ export function Canvas({ folder }: CanvasProps) {
       setHoverHighlight(null)
       setRegionDrag(null)
       setPending(null)
+      setPopoverTab('comment')
+      setTextDraft('')
+      setInlineEdit(null)
       setComment('')
       setSubmitting(false)
       clearToastError()
@@ -341,6 +360,11 @@ export function Canvas({ folder }: CanvasProps) {
         .catch((error: unknown) => console.error('Failed to save canvas positions:', error))
     }
     const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && inlineEdit) {
+        event.preventDefault()
+        setInlineEdit(null)
+        return
+      }
       if (event.key === 'Escape' && activePinId !== null) {
         event.preventDefault()
         setActivePinId(null)
@@ -361,11 +385,24 @@ export function Canvas({ folder }: CanvasProps) {
       historyRef.current = result.history
       if (result.entry.kind === 'move') {
         moveFrameAndSave(result.entry.frame, event.shiftKey ? result.entry.to : result.entry.from)
+      } else if (result.entry.kind === 'text') {
+        const entry = result.entry
+        const nextText = event.shiftKey ? entry.to : entry.from
+        void window.harness.canvas
+          .patchText(folder, entry.file, {
+            selector: `[data-id=${JSON.stringify(entry.dataId)}]`,
+            dataId: entry.dataId,
+            text: nextText,
+          })
+          .then((patchResult) => {
+            if (patchResult.status === 'error') showToastError(patchResult.message)
+          })
+          .catch((error: unknown) => console.error('Failed to undo/redo canvas text edit:', error))
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [activePinId, dismissPending, folder, pending])
+  }, [activePinId, dismissPending, folder, inlineEdit, pending, showToastError])
 
   useEffect(() => {
     const onMessage = (event: MessageEvent<unknown>) => {
@@ -455,6 +492,9 @@ export function Canvas({ folder }: CanvasProps) {
       if (snapshot) frozenSnapshotsRef.current.set(frame.name, snapshot)
     }
     setComment('')
+    setPopoverTab('comment')
+    setTextDraft(target.kind === 'element' ? (target.node?.text ?? '') : '')
+    setInlineEdit(null)
     setPending({
       frame,
       target,
@@ -462,6 +502,71 @@ export function Canvas({ folder }: CanvasProps) {
       viewport: tree.viewport,
       url: tree.url,
     })
+  }
+
+  async function applyTextEdit(
+    frame: CanvasFrame,
+    target: { selector: string; dataId?: string },
+    nextText: string,
+  ): Promise<boolean> {
+    if (!folder) return false
+    const patchResult = await window.harness.canvas.patchText(folder, frame.file, {
+      selector: target.selector,
+      ...(target.dataId ? { dataId: target.dataId } : {}),
+      text: nextText,
+    })
+    if (patchResult.status === 'error') {
+      showToastError(patchResult.message)
+      return false
+    }
+    if (patchResult.status === 'patched') {
+      historyRef.current = pushCanvasHistory(historyRef.current, {
+        kind: 'text',
+        frame: frame.name,
+        file: frame.file,
+        dataId: patchResult.dataId,
+        from: patchResult.previousText,
+        to: patchResult.text,
+      })
+    }
+    return true
+  }
+
+  async function submitTextEdit(event: FormEvent) {
+    event.preventDefault()
+    if (!pending || pending.target.kind !== 'element' || submitting) return
+    const gen = popoverGenRef.current
+    const sessionGen = selectSessionGenRef.current
+    setSubmitting(true)
+    try {
+      const ok = await applyTextEdit(
+        pending.frame,
+        { selector: pending.target.selector, ...(pending.target.node?.dataId ? { dataId: pending.target.node.dataId } : {}) },
+        textDraft,
+      )
+      if (popoverGenRef.current !== gen || selectSessionGenRef.current !== sessionGen) return
+      if (ok) dismissPending()
+    } finally {
+      if (popoverGenRef.current === gen && selectSessionGenRef.current === sessionGen) {
+        setSubmitting(false)
+      }
+    }
+  }
+
+  async function commitInlineEdit() {
+    if (!inlineEdit || submitting) return
+    const current = inlineEdit
+    setSubmitting(true)
+    try {
+      const ok = await applyTextEdit(
+        current.frame,
+        { selector: current.node.selector, ...(current.node.dataId ? { dataId: current.node.dataId } : {}) },
+        current.value,
+      )
+      if (ok) setInlineEdit(null)
+    } finally {
+      setSubmitting(false)
+    }
   }
 
   async function submitAnnotation(event: FormEvent) {
@@ -562,6 +667,10 @@ export function Canvas({ folder }: CanvasProps) {
   }
 
   function handleOverlayPointerDown(event: ReactPointerEvent<HTMLDivElement>, frame: CanvasFrame, height: number) {
+    if (inlineEdit) {
+      setInlineEdit(null)
+      return
+    }
     if (event.button !== 0 || pending) return
     event.stopPropagation()
     event.currentTarget.setPointerCapture(event.pointerId)
@@ -609,6 +718,22 @@ export function Canvas({ folder }: CanvasProps) {
     altScrollRef.current = { frame: frame.name, point, steps: nextSteps }
     const hit = resolveGesture(treeForFrame(frame, height), { type: 'click', point, altScrollSteps: nextSteps })
     setHoverHighlight({ frame: frame.name, rect: hit.rect, label: hit.selector })
+  }
+
+  function handleOverlayDoubleClick(event: React.MouseEvent<HTMLDivElement>, frame: CanvasFrame, height: number) {
+    event.preventDefault()
+    event.stopPropagation()
+    const point = frameLocalPoint(event, frame, height)
+    const tree = treeForFrame(frame, height)
+    const target = resolveGesture(tree, { type: 'click', point })
+    if (target.kind !== 'element' || !target.node || target.node.text === undefined) return
+    dismissPending()
+    setInlineEdit({
+      frame,
+      node: target.node,
+      rect: target.rect,
+      value: target.node.text,
+    })
   }
 
   function handlePointerDown(event: ReactPointerEvent<HTMLDivElement>) {
@@ -844,12 +969,13 @@ export function Canvas({ folder }: CanvasProps) {
                       onPointerDown={(event) => handleOverlayPointerDown(event, frame, height)}
                       onPointerMove={(event) => handleOverlayPointerMove(event, frame, height)}
                       onPointerUp={(event) => handleOverlayPointerUp(event, frame, height)}
+                      onDoubleClick={(event) => handleOverlayDoubleClick(event, frame, height)}
                       onPointerLeave={() => {
                         if (!regionDragRef.current) setHoverHighlight((prev) => (prev?.frame === frame.name ? null : prev))
                       }}
                       onWheel={(event) => handleOverlayWheel(event, frame, height)}
                     >
-                      {hoverHighlight?.frame === frame.name && !regionDrag && (
+                      {hoverHighlight?.frame === frame.name && !regionDrag && !inlineEdit && (
                         <div
                           className="canvas-select-highlight"
                           style={{
@@ -857,6 +983,39 @@ export function Canvas({ folder }: CanvasProps) {
                             top: hoverHighlight.rect.y,
                             width: hoverHighlight.rect.width,
                             height: hoverHighlight.rect.height,
+                          }}
+                        />
+                      )}
+                      {inlineEdit?.frame.name === frame.name && (
+                        <input
+                          type="text"
+                          className="canvas-inline-text-editor"
+                          aria-label="Edit element text inline"
+                          value={inlineEdit.value}
+                          autoFocus
+                          disabled={submitting}
+                          style={{
+                            left: inlineEdit.rect.x,
+                            top: inlineEdit.rect.y,
+                            width: Math.max(80, inlineEdit.rect.width),
+                            height: Math.max(24, inlineEdit.rect.height),
+                          }}
+                          onFocus={(event) => event.currentTarget.select()}
+                          onChange={(event) =>
+                            setInlineEdit((prev) => (prev ? { ...prev, value: event.target.value } : null))
+                          }
+                          onPointerDown={(event) => event.stopPropagation()}
+                          onPointerUp={(event) => event.stopPropagation()}
+                          onClick={(event) => event.stopPropagation()}
+                          onDoubleClick={(event) => event.stopPropagation()}
+                          onKeyDown={(event) => {
+                            if (event.key === 'Enter') {
+                              event.preventDefault()
+                              void commitInlineEdit()
+                            } else if (event.key === 'Escape') {
+                              event.preventDefault()
+                              setInlineEdit(null)
+                            }
                           }}
                         />
                       )}
@@ -957,28 +1116,79 @@ export function Canvas({ folder }: CanvasProps) {
       )}
 
       {pending && (
-        <form className="canvas-annotation-popover" role="dialog" aria-label="Add annotation" onSubmit={(event) => void submitAnnotation(event)}>
+        <form
+          className="canvas-annotation-popover"
+          role="dialog"
+          aria-label={popoverTab === 'text' ? 'Edit text' : 'Add annotation'}
+          onSubmit={(event) => void (popoverTab === 'text' ? submitTextEdit(event) : submitAnnotation(event))}
+        >
           <div className="canvas-annotation-meta">
             <span className="canvas-annotation-kind">{pending.target.kind}</span>
             <span className="canvas-annotation-target" title={pending.target.selector}>{pending.target.selector}</span>
           </div>
-          <input
-            className="canvas-annotation-input"
-            type="text"
-            aria-label="Annotation comment"
-            placeholder="Describe what to change…"
-            value={comment}
-            autoFocus
-            onChange={(event) => setComment(event.target.value)}
-          />
-          <div className="canvas-annotation-actions">
-            <button type="button" className="canvas-banner-btn" onClick={dismissPending}>
-              Cancel
-            </button>
-            <button type="submit" className="canvas-banner-btn primary" disabled={!comment.trim() || submitting}>
-              Add annotation
-            </button>
-          </div>
+          {pending.target.kind === 'element' && (
+            <div className="canvas-popover-tabs" role="tablist" aria-label="Element action">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={popoverTab === 'comment'}
+                className={`canvas-popover-tab${popoverTab === 'comment' ? ' active' : ''}`}
+                onClick={() => setPopoverTab('comment')}
+              >
+                Comment
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={popoverTab === 'text'}
+                className={`canvas-popover-tab${popoverTab === 'text' ? ' active' : ''}`}
+                onClick={() => setPopoverTab('text')}
+              >
+                Text
+              </button>
+            </div>
+          )}
+          {popoverTab === 'text' && pending.target.kind === 'element' ? (
+            <>
+              <input
+                className="canvas-annotation-input"
+                type="text"
+                aria-label="Element text"
+                placeholder="Element text…"
+                value={textDraft}
+                autoFocus
+                onChange={(event) => setTextDraft(event.target.value)}
+              />
+              <div className="canvas-annotation-actions">
+                <button type="button" className="canvas-banner-btn" onClick={dismissPending}>
+                  Cancel
+                </button>
+                <button type="submit" className="canvas-banner-btn primary" disabled={submitting}>
+                  Save text
+                </button>
+              </div>
+            </>
+          ) : (
+            <>
+              <input
+                className="canvas-annotation-input"
+                type="text"
+                aria-label="Annotation comment"
+                placeholder="Describe what to change…"
+                value={comment}
+                autoFocus
+                onChange={(event) => setComment(event.target.value)}
+              />
+              <div className="canvas-annotation-actions">
+                <button type="button" className="canvas-banner-btn" onClick={dismissPending}>
+                  Cancel
+                </button>
+                <button type="submit" className="canvas-banner-btn primary" disabled={!comment.trim() || submitting}>
+                  Add annotation
+                </button>
+              </div>
+            </>
+          )}
         </form>
       )}
 

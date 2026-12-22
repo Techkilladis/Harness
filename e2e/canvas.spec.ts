@@ -408,3 +408,112 @@ test('Canvas pin lifecycle: persists across restart, becomes Detached when ancho
     await second.harness.close()
   }
 })
+
+test('Canvas text edit and patch engine: popover edit, double-click inline edit, undo/redo, duplicate data-id and missing element toasts', async () => {
+  const userData = tempDir()
+  const folder = tempDir()
+  cpSync(fixtureDesignDir, join(folder, 'design'), { recursive: true })
+  const mobilePath = join(folder, 'design', 'mobile-login.html')
+  const originalHtml = readFileSync(mobilePath, 'utf8')
+  expect(originalHtml).toContain('<h1>Sign in</h1>')
+  writeFileSync(
+    join(folder, 'design', 'board.json'),
+    JSON.stringify({
+      positions: {
+        'mobile-login.html': { x: 0, y: 0 },
+        'home.html': { x: 1600, y: 0 },
+        'pricing.html': { x: 3200, y: 0 },
+        'standalone.html': { x: 4800, y: 0 },
+      },
+    }),
+    'utf8',
+  )
+
+  const { harness, window: win } = await openProject(undefined, 'Claude', { userData, folder })
+  try {
+    await win.getByRole('button', { name: 'Canvas' }).click()
+    const canvas = win.getByRole('region', { name: 'Design Canvas' })
+    await expect(canvas).toBeVisible()
+    await canvas.getByRole('button', { name: 'Reset view' }).click()
+    await canvas.getByRole('button', { name: 'Select' }).click()
+    const overlay = canvas.locator('[data-frame-overlay="mobile-login.html"]')
+    await expect(overlay).toHaveAttribute('data-frozen', 'true', { timeout: 5000 })
+
+    const mobileCard = canvas.locator('[data-frame-name="mobile-login.html"]')
+    const mobileFrame = mobileCard.locator('iframe').contentFrame()
+    const headingBox = await mobileFrame.locator('h1').boundingBox()
+    expect(headingBox).not.toBeNull()
+
+    // 1. Popover text edit writes text + generated data-id in one byte-preserving patch
+    await win.mouse.click(headingBox!.x + headingBox!.width / 2, headingBox!.y + headingBox!.height / 2)
+    const commentDialog = canvas.getByRole('dialog', { name: 'Add annotation' })
+    await expect(commentDialog).toBeVisible()
+    await commentDialog.getByRole('tab', { name: 'Text' }).click()
+    const textDialog = canvas.getByRole('dialog', { name: 'Edit text' })
+    const textInput = textDialog.getByRole('textbox', { name: 'Element text' })
+    await expect(textInput).toHaveValue('Sign in')
+    await textInput.fill('Welcome back')
+    await textDialog.getByRole('button', { name: 'Save text' }).click()
+    await expect(textDialog).toBeHidden()
+
+    await expect
+      .poll(() => readFileSync(mobilePath, 'utf8'), { timeout: 5000 })
+      .toMatch(/<h1 data-id="el-[0-9a-f]+">Welcome back<\/h1>/)
+    const afterFirstEdit = readFileSync(mobilePath, 'utf8')
+    const dataIdMatch = afterFirstEdit.match(/data-id="(el-[0-9a-f]+)"/)
+    expect(dataIdMatch).not.toBeNull()
+    const generatedId = dataIdMatch![1]!
+    // Rest of the file is byte-identical.
+    expect(afterFirstEdit).toBe(originalHtml.replace('<h1>Sign in</h1>', `<h1 data-id="${generatedId}">Welcome back</h1>`))
+    await expect(mobileFrame.locator('h1')).toHaveText('Welcome back', { timeout: 5000 })
+    await expect(overlay).toHaveAttribute('data-frozen', 'true', { timeout: 5000 })
+
+    // 2. Double-click inline text edit
+    const updatedBox = await mobileFrame.locator('h1').boundingBox()
+    expect(updatedBox).not.toBeNull()
+    await new Promise((r) => setTimeout(r, 1100))
+    await win.mouse.dblclick(updatedBox!.x + updatedBox!.width / 2, updatedBox!.y + updatedBox!.height / 2)
+    const inlineInput = overlay.getByRole('textbox', { name: 'Edit element text inline' })
+    await expect(inlineInput).toBeVisible()
+    await expect(inlineInput).toHaveValue('Welcome back')
+    await inlineInput.fill('Log in now')
+    await inlineInput.press('Enter')
+    await expect(inlineInput).toBeHidden()
+    await expect
+      .poll(() => readFileSync(mobilePath, 'utf8'), { timeout: 5000 })
+      .toContain(`<h1 data-id="${generatedId}">Log in now</h1>`)
+
+    // 3. Undo/Redo text edits with Ctrl+Z / Ctrl+Shift+Z
+    await new Promise((r) => setTimeout(r, 1100))
+    await win.keyboard.press('Control+z')
+    await expect
+      .poll(() => readFileSync(mobilePath, 'utf8'), { timeout: 5000 })
+      .toContain(`<h1 data-id="${generatedId}">Welcome back</h1>`)
+
+    await new Promise((r) => setTimeout(r, 1100))
+    await win.keyboard.press('Control+Shift+Z')
+    await expect
+      .poll(() => readFileSync(mobilePath, 'utf8'), { timeout: 5000 })
+      .toContain(`<h1 data-id="${generatedId}">Log in now</h1>`)
+
+    // 4. Duplicate data-id on disk refuses patch with a toast
+    const withDup = readFileSync(mobilePath, 'utf8').replace(
+      '</body>',
+      `<span data-id="${generatedId}">Dup</span></body>`,
+    )
+    writeFileSync(mobilePath, withDup, 'utf8')
+    await win.keyboard.press('Control+z')
+    const toast = canvas.getByRole('alert')
+    await expect(toast).toBeVisible({ timeout: 5000 })
+    await expect(toast).toContainText(/duplicate/i)
+    await toast.getByRole('button', { name: 'Dismiss' }).click()
+
+    // 5. Missing element on disk shows a toast on undo/redo
+    writeFileSync(mobilePath, readFileSync(mobilePath, 'utf8').replaceAll(`data-id="${generatedId}"`, ''), 'utf8')
+    await win.keyboard.press('Control+Shift+Z')
+    await expect(toast).toBeVisible({ timeout: 5000 })
+    await expect(toast).toContainText(/not found/i)
+  } finally {
+    await harness.close()
+  }
+})

@@ -13,7 +13,7 @@ import type {
 } from './agent'
 import type { AgentStatus, SetupAction } from './agent-setup'
 import type { Annotation, AnnotationRecord, LiveAnnotateEvent, OverlayPin, StageFreezeResult } from './annotations'
-import type { CanvasFrame, CanvasOpenResult, FrameFilePatchResult, FramePosition, StageMode } from './canvas'
+import type { CanvasFrame, CanvasOpenResult, FrameFilePatchResult, FramePosition, FrameTextPatchResult, StageMode } from './canvas'
 import type { ConsoleLogLevel } from './console'
 import type { DockLayout } from './dock-layout'
 import type { LoggedEvent, TurnDiffEvent } from './event-log'
@@ -104,6 +104,7 @@ export const IPC = {
   canvasSavePositions: 'canvas:save-positions',
   canvasCaptureFrame: 'canvas:capture-frame',
   canvasPatchDataId: 'canvas:patch-data-id',
+  canvasPatchText: 'canvas:patch-text',
   canvasChanged: 'canvas:changed',
   loadSessionNames: 'project:load-session-names',
   saveSessionNames: 'project:save-session-names',
@@ -272,6 +273,11 @@ export interface HarnessApi {
       frameFile: string,
       target: { selector: string; dataId?: string },
     ): Promise<FrameFilePatchResult>
+    patchText(
+      folder: string,
+      frameFile: string,
+      target: { selector: string; dataId?: string; text: string },
+    ): Promise<FrameTextPatchResult>
     onChanged(listener: (frames: CanvasFrame[]) => void): () => void
   }
   storage: {
