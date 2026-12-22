@@ -3872,7 +3872,8 @@ button.canvas-pin {
   white-space: nowrap;
 }
 
-.windows-picker-anchor {
+.windows-picker-anchor,
+.android-picker-anchor {
   position: relative;
 }
 
@@ -3961,6 +3962,41 @@ button.canvas-pin {
   color: var(--fg-2);
   font-size: 14px;
   text-align: center;
+}
+
+.android-stage-host {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: var(--bg);
+}
+
+.android-stage-notice {
+  position: absolute;
+  top: 12px;
+  z-index: 20;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--fg);
+  font-size: 12.5px;
+}
+
+.android-stage-canvas {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  border-radius: var(--radius-control);
+  background: #111;
+  outline: none;
+}
+
+.android-stage-canvas:focus-visible {
+  box-shadow: 0 0 0 2px var(--accent);
 }
 
 .tray[data-windows-stage='true'] {

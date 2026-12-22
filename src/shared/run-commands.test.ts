@@ -62,6 +62,7 @@ describe('toggleAutoStartId', () => {
       autoStartIds: [],
       activeTargetId: null,
       windowsTarget: null,
+      androidTarget: null,
       autoRestart: false,
     })
   })

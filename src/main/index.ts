@@ -11,10 +11,12 @@ import { browserConsoleLevel, isUncaughtPageError } from '../shared/console'
 import type { DockLayout } from '../shared/dock-layout'
 import { AGENT_PORT_MESSAGE, IPC, type RecordingStopPayload, type StageBounds } from '../shared/protocol'
 import type { CapturedRecordingInputEvent, CaptureHostToMain, ContextPack, MainToCaptureHost } from '../shared/recording'
+import type { AndroidDeviceInfo, AndroidInputEvent } from '../shared/android-stage'
 import type { RunCommand, SavedRunCommands } from '../shared/run-commands'
 import type { StageUrlEntry } from '../shared/stage-urls'
 import { uiaElementToHit } from '../shared/uia'
 import { findWindowsCaptureSource, findWindowsCaptureSourceId, windowBoundsToScreen, type WindowsWindowInfo } from '../shared/windows-stage'
+import { createAndroidStageController } from './android-stage'
 import { createUiaSidecar, toWindowsRecordingInputEvent } from './uia-sidecar'
 import { createWindowsOverlayController } from './windows-overlay'
 import {
@@ -816,6 +818,25 @@ void app.whenReady().then(() => {
     syncWindowsOverlay()
   })
 
+  const androidStage = createAndroidStageController({
+    onEvent: (event) => {
+      if (!window.isDestroyed()) window.webContents.send(IPC.androidStageEvent, event)
+    },
+    onVideoPacket: (packet) => {
+      if (!window.isDestroyed()) window.webContents.send(IPC.androidStageVideo, packet)
+    },
+  })
+  ipcMain.handle(IPC.androidStageList, () => androidStage.listDevices())
+  ipcMain.on(IPC.androidStageAttach, (_event, device: AndroidDeviceInfo, packageName?: string | null) => {
+    void androidStage.attach(device, { packageName: packageName ?? null })
+  })
+  ipcMain.on(IPC.androidStageDetach, () => {
+    androidStage.detach()
+  })
+  ipcMain.on(IPC.androidStageInput, (_event, input: AndroidInputEvent) => {
+    androidStage.sendInput(input)
+  })
+
   let pendingUpdate: string | null = null
   const updater = setupUpdater({
     isPackaged: app.isPackaged,
@@ -839,6 +860,7 @@ void app.whenReady().then(() => {
     void runCommands.stopAll().finally(() => {
       uiaSidecar.dispose()
       windowsOverlay.dispose()
+      androidStage.dispose()
       captureHost.kill()
       agentHost.kill()
       app.quit()

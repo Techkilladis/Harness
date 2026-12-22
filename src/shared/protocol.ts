@@ -12,6 +12,12 @@ import type {
   SlashCommand,
 } from './agent'
 import type { AgentStatus, SetupAction } from './agent-setup'
+import type {
+  AndroidDeviceInfo,
+  AndroidInputEvent,
+  AndroidStageEvent,
+  ScrcpyVideoPacket,
+} from './android-stage'
 import type { Annotation, AnnotationRecord, LiveAnnotateEvent, OverlayPin, StageFreezeResult } from './annotations'
 import type {
   CanvasFrame,
@@ -153,6 +159,12 @@ export const IPC = {
   windowsStageFreeze: 'windows-stage:freeze',
   windowsStageElementAt: 'windows-stage:element-at',
   windowsStageEvent: 'windows-stage:event',
+  androidStageList: 'android-stage:list',
+  androidStageAttach: 'android-stage:attach',
+  androidStageDetach: 'android-stage:detach',
+  androidStageInput: 'android-stage:input',
+  androidStageVideo: 'android-stage:video',
+  androidStageEvent: 'android-stage:event',
   recordingStart: 'recording:start',
   recordingCaptureStill: 'recording:capture-still',
   recordingSetPaused: 'recording:set-paused',
@@ -293,6 +305,14 @@ export interface HarnessApi {
     freeze(): Promise<string | null>
     elementAt(nx: number, ny: number): Promise<WindowsElementHit | null>
     onEvent(listener: (event: WindowsStageEvent) => void): () => void
+  }
+  androidStage: {
+    listDevices(): Promise<AndroidDeviceInfo[]>
+    attach(device: AndroidDeviceInfo, packageName?: string | null): void
+    detach(): void
+    sendInput(event: AndroidInputEvent): void
+    onVideoPacket(listener: (packet: ScrcpyVideoPacket) => void): () => void
+    onEvent(listener: (event: AndroidStageEvent) => void): () => void
   }
   recording: {
     start(folder: string): Promise<RecordingStartResult>

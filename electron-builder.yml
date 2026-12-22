@@ -12,6 +12,8 @@ extraResources:
     to: bin/whisper-cli.exe
   - from: resources/bin/harness-uia.exe
     to: bin/harness-uia.exe
+  - from: resources/bin/scrcpy-server.jar
+    to: bin/scrcpy-server.jar
 win:
   target: nsis
   signAndEditExecutable: false

@@ -1,5 +1,6 @@
-import { ChevronDown, Circle, Globe, Link2, MessageSquarePlus, Mic, MicOff, Monitor, PanelLeft, PanelRight, Paperclip, Pause, Play, RotateCw, Square, Terminal, Trash2, X } from 'lucide-react'
+import { ChevronDown, Circle, Globe, Link2, MessageSquarePlus, Mic, MicOff, Monitor, PanelLeft, PanelRight, Paperclip, Pause, Play, RotateCw, Smartphone, Square, Terminal, Trash2, X } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
+import type { AndroidDeviceInfo } from '../../shared/android-stage'
 import { resolveAnnotationTarget, type OverlayPin } from '../../shared/annotations'
 import {
   computeRecordingElapsedMs,
@@ -24,6 +25,7 @@ import {
 } from '../../shared/windows-stage'
 import { AGENT_NAMES } from '../agents'
 import { panelOptionLabel, useHarness } from '../store'
+import { AndroidStageViewport } from './AndroidStageViewport'
 import { Canvas } from './Canvas'
 import { RecordingChip } from './RecordingChip'
 import { Tray } from './Tray'
@@ -108,6 +110,14 @@ export function Stage() {
   const [winList, setWinList] = useState<WindowsWindowInfo[]>([])
   const [winFrozenMirror, setWinFrozenMirror] = useState<string | null>(null)
   const winPopoverOpenRef = useRef(false)
+  const androidDevice = useHarness((s) => s.androidDevice)
+  const androidStageStatus = useHarness((s) => s.androidStageStatus)
+  const androidStageReason = useHarness((s) => s.androidStageReason)
+  const androidVideoSize = useHarness((s) => s.androidVideoSize)
+  const attachAndroidDevice = useHarness((s) => s.attachAndroidDevice)
+  const detachAndroidDevice = useHarness((s) => s.detachAndroidDevice)
+  const [androidPickerOpen, setAndroidPickerOpen] = useState(false)
+  const [androidList, setAndroidList] = useState<AndroidDeviceInfo[]>([])
   const annotations = useHarness((s) => s.annotations)
   const annotationTargetPanelId = useHarness((s) => s.annotationTargetPanelId)
   const addAnnotation = useHarness((s) => s.addAnnotation)
@@ -203,7 +213,9 @@ export function Stage() {
       const { x, y, width, height } = element.getBoundingClientRect()
       if (windowsTarget) {
         window.harness.stage.setBounds({ x: 0, y: 0, width: 0, height: 0 })
-        window.harness.windowsStage.sync({ x, y, width, height }, !annotating && !winPickerOpen && !runMenuOpen && !menuOpen)
+        window.harness.windowsStage.sync({ x, y, width, height }, !annotating && !winPickerOpen && !androidPickerOpen && !runMenuOpen && !menuOpen)
+      } else if (androidDevice) {
+        window.harness.stage.setBounds({ x: 0, y: 0, width: 0, height: 0 })
       } else {
         window.harness.stage.setBounds({ x, y, width, height })
       }
@@ -218,7 +230,7 @@ export function Stage() {
       window.harness.stage.setBounds({ x: 0, y: 0, width: 0, height: 0 })
       window.harness.windowsStage.sync({ x: 0, y: 0, width: 0, height: 0 }, false)
     }
-  }, [stageMode, windowsTarget, annotating, winPickerOpen, runMenuOpen, menuOpen])
+  }, [stageMode, windowsTarget, androidDevice, annotating, winPickerOpen, androidPickerOpen, runMenuOpen, menuOpen])
 
   // An auto-loaded URL shows in the pill too.
   useEffect(() => {
@@ -935,6 +947,65 @@ export function Stage() {
             </div>
           )}
         </div>
+        <div className="android-picker-anchor">
+          <button
+            type="button"
+            className={`icon-button android-picker-toggle${androidDevice ? ' active' : ''}`}
+            aria-label="Android device picker"
+            aria-expanded={androidPickerOpen}
+            title={androidDevice ? `Android: ${androidDevice.label}` : 'Attach an Android device or AVD'}
+            onClick={async () => {
+              if (androidPickerOpen) {
+                setAndroidPickerOpen(false)
+                return
+              }
+              setWinPickerOpen(false)
+              const list = await window.harness.androidStage.listDevices()
+              setAndroidList(list)
+              setAndroidPickerOpen(true)
+            }}
+          >
+            <Smartphone aria-hidden="true" />
+          </button>
+          {androidPickerOpen && (
+            <div className="windows-picker-menu android-picker-menu" role="menu" aria-label="Android devices">
+              {androidDevice && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="windows-picker-item detach"
+                  onClick={() => {
+                    detachAndroidDevice()
+                    setAndroidPickerOpen(false)
+                  }}
+                >
+                  Detach “{androidDevice.label}”
+                </button>
+              )}
+              {androidList.length === 0 ? (
+                <div className="windows-picker-empty">No adb devices or AVDs found</div>
+              ) : (
+                androidList.map((dev) => (
+                  <button
+                    key={dev.id}
+                    type="button"
+                    role="menuitem"
+                    className="windows-picker-item"
+                    onClick={() => {
+                      attachAndroidDevice(dev)
+                      setAndroidPickerOpen(false)
+                    }}
+                  >
+                    <span className="windows-picker-title">{dev.label}</span>
+                    <span className="windows-picker-meta">
+                      {dev.kind === 'avd' ? 'AVD · headless' : `${dev.id} · ${dev.state}`}
+                    </span>
+                  </button>
+                ))
+              )}
+            </div>
+          )}
+        </div>
         {error && <span className="stage-error">{error}</span>}
         <button
           type="button"
@@ -1105,6 +1176,13 @@ export function Stage() {
               </p>
             )}
           </div>
+        ) : androidDevice ? (
+          <AndroidStageViewport
+            device={androidDevice}
+            status={androidStageStatus}
+            reason={androidStageReason}
+            videoSize={androidVideoSize}
+          />
         ) : (
           <>
             {still && <img className="stage-still" src={still} alt="" />}
@@ -1289,7 +1367,7 @@ function RunCommandsMenu(props: {
       setSelected((prev) => (prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]))
     return (
       <div ref={menu} className="url-menu run-menu" role="dialog" aria-label="Suggested Run Commands">
-        <p className="run-menu-title">Suggested from package.json / *.csproj</p>
+        <p className="run-menu-title">Suggested from package.json / *.csproj / build.gradle</p>
         <ul>
           {props.suggestions.map((cmd) => (
             <li key={cmd.id}>
@@ -1299,7 +1377,9 @@ function RunCommandsMenu(props: {
                   <span className="run-row-name">{cmd.name}</span>
                   <span className="run-row-cmd">{cmd.command}</span>
                 </span>
-                <span className="run-kind-tag">{cmd.kind === 'service' ? 'Service' : cmd.kind === 'windows' ? 'Windows' : 'Web'}</span>
+                <span className="run-kind-tag">
+                  {cmd.kind === 'service' ? 'Service' : cmd.kind === 'windows' ? 'Windows' : cmd.kind === 'android' ? 'Android' : 'Web'}
+                </span>
               </label>
             </li>
           ))}
@@ -1356,7 +1436,9 @@ function RunCommandsMenu(props: {
                     {status === 'attached' ? ' · Attached' : status === 'failed' ? ' · Failed' : ''}
                   </span>
                 </span>
-                <span className="run-kind-tag">{cmd.kind === 'service' ? 'Service' : cmd.kind === 'windows' ? 'Windows' : 'Web'}</span>
+                <span className="run-kind-tag">
+                  {cmd.kind === 'service' ? 'Service' : cmd.kind === 'windows' ? 'Windows' : cmd.kind === 'android' ? 'Android' : 'Web'}
+                </span>
               </button>
               <div className="run-entry-controls">
                 {isLive ? (

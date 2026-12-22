@@ -9,12 +9,13 @@ import {
   type RunCommandEvent,
   type RunCommandState,
 } from '../shared/run-commands'
+import { suggestAndroidRunCommands } from '../shared/android-stage'
 import { findLocalUrls } from '../shared/stage-urls'
 import { suggestWindowsRunCommands } from '../shared/windows-stage'
 
-const IGNORED_DIRS = new Set(['node_modules', '.git', 'bin', 'obj', 'dist', 'out'])
+const IGNORED_DIRS = new Set(['node_modules', '.git', 'bin', 'obj', 'dist', 'out', '.gradle', 'build'])
 
-async function findCsprojFiles(root: string, dir = root, depth = 0): Promise<string[]> {
+async function findFilesMatching(root: string, pattern: RegExp, dir = root, depth = 0): Promise<string[]> {
   if (depth > 2) return []
   let entries
   try {
@@ -26,8 +27,8 @@ async function findCsprojFiles(root: string, dir = root, depth = 0): Promise<str
   for (const entry of entries) {
     if (entry.isDirectory()) {
       if (IGNORED_DIRS.has(entry.name)) continue
-      found.push(...(await findCsprojFiles(root, join(dir, entry.name), depth + 1)))
-    } else if (entry.isFile() && /\.csproj$/i.test(entry.name)) {
+      found.push(...(await findFilesMatching(root, pattern, join(dir, entry.name), depth + 1)))
+    } else if (entry.isFile() && pattern.test(entry.name)) {
       found.push(relative(root, join(dir, entry.name)))
     }
   }
@@ -118,8 +119,12 @@ export function createRunCommandManager(options: RunCommandManagerOptions): RunC
       } catch {
         // no package.json or invalid JSON
       }
-      const windows = suggestWindowsRunCommands(await findCsprojFiles(folder))
-      return [...web, ...windows]
+      const windows = suggestWindowsRunCommands(await findFilesMatching(folder, /\.csproj$/i))
+      const android = suggestAndroidRunCommands(
+        await findFilesMatching(folder, /^build\.gradle(?:\.kts)?$/i),
+        process.platform,
+      )
+      return [...web, ...windows, ...android]
     },
 
     async start(folder, command) {

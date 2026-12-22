@@ -1,9 +1,10 @@
 // Per-project Run Commands (P2.6): suggested from package.json, confirmed once, started/stopped by Harness,
 // or attached to an already-running Target App.
 
+import { normalizeSavedAndroidTarget, type SavedAndroidTarget } from './android-stage'
 import { normalizeSavedWindowsTarget, type SavedWindowsTarget } from './windows-stage'
 
-export type RunCommandKind = 'web' | 'service' | 'windows'
+export type RunCommandKind = 'web' | 'service' | 'windows' | 'android'
 
 export interface RunCommand {
   id: string
@@ -30,6 +31,8 @@ export interface SavedRunCommands {
   activeTargetId: string | null
   /** Last attached native Windows Target App for re-attaching after restart. */
   windowsTarget?: SavedWindowsTarget | null
+  /** Last attached Android device/AVD for remembering per project. */
+  androidTarget?: SavedAndroidTarget | null
   /** Per-project opt-in: auto-restart the Windows Target App after an Agent turn changes files. */
   autoRestart?: boolean
 }
@@ -51,6 +54,7 @@ export function emptySavedRunCommands(): SavedRunCommands {
     autoStartIds: [],
     activeTargetId: null,
     windowsTarget: null,
+    androidTarget: null,
     autoRestart: false,
   }
 }
@@ -64,6 +68,7 @@ export function normalizeSavedRunCommands(value: unknown): SavedRunCommands {
     autoStartIds: Array.isArray(data.autoStartIds) ? data.autoStartIds : [],
     activeTargetId: typeof data.activeTargetId === 'string' ? data.activeTargetId : null,
     windowsTarget: normalizeSavedWindowsTarget(data.windowsTarget),
+    androidTarget: normalizeSavedAndroidTarget(data.androidTarget),
     autoRestart: Boolean(data.autoRestart),
   }
 }

@@ -27,6 +27,7 @@ import {
 } from '../shared/dock-layout'
 import { cancelQueued, editQueued, enqueue, takeNext } from '../shared/prompt-queue'
 import type { ManualCanvasEdit, StageMode } from '../shared/canvas'
+import type { AndroidDeviceInfo, AndroidStageStatus } from '../shared/android-stage'
 import { findLocalUrls, markAllSeen, recordDetectedUrl, selectStageUrl, shouldAutoSwitch, type StageUrls } from '../shared/stage-urls'
 import {
   decideWindowsRestartAction,
@@ -114,6 +115,10 @@ interface HarnessState {
   windowsMirrorUrl: string | null
   windowsStageReason: string | null
   windowsRestartNeeded: boolean
+  androidDevice: AndroidDeviceInfo | null
+  androidStageStatus: AndroidStageStatus
+  androidStageReason: string | null
+  androidVideoSize: { width: number; height: number } | null
   consoleLogs: ConsoleLogEntry[]
   consoleOpen: boolean
   consoleHasError: boolean
@@ -233,6 +238,8 @@ interface HarnessState {
   removeAttachedFrame(frameFile: string): void
   attachWindowsWindow(win: WindowsWindowInfo): void
   detachWindowsWindow(): void
+  attachAndroidDevice(device: AndroidDeviceInfo): void
+  detachAndroidDevice(): void
 }
 
 const DEFAULT_AGENT_SETTINGS: Record<AgentId, AgentSettings> = {
@@ -355,6 +362,10 @@ export const useHarness = create<HarnessState>((set, get) => ({
   windowsMirrorUrl: null,
   windowsStageReason: null,
   windowsRestartNeeded: false,
+  androidDevice: null,
+  androidStageStatus: 'idle',
+  androidStageReason: null,
+  androidVideoSize: null,
   consoleLogs: [],
   consoleOpen: false,
   consoleHasError: false,
@@ -508,6 +519,16 @@ export const useHarness = create<HarnessState>((set, get) => ({
         if (get().project !== folder) return
         const match = pickReattachWindow(windows, saved.windowsTarget)
         if (match) get().attachWindowsWindow(match)
+      }
+      if (saved.androidTarget && !get().windowsTarget) {
+        const devices = await window.harness.androidStage.listDevices()
+        if (get().project !== folder) return
+        const match = devices.find(
+          (d) =>
+            d.id === saved.androidTarget?.deviceId ||
+            (saved.androidTarget?.avdName && d.avdName === saved.androidTarget.avdName),
+        )
+        if (match) get().attachAndroidDevice(match)
       }
     })
   },
@@ -1349,6 +1370,7 @@ export const useHarness = create<HarnessState>((set, get) => ({
   },
 
   attachWindowsWindow(win) {
+    if (get().androidDevice) get().detachAndroidDevice()
     set((state) => ({
       windowsTarget: win,
       windowsStageStatus: 'tracking',
@@ -1375,6 +1397,46 @@ export const useHarness = create<HarnessState>((set, get) => ({
       },
     }))
     window.harness.windowsStage.detach()
+  },
+
+  attachAndroidDevice(device) {
+    if (get().windowsTarget) get().detachWindowsWindow()
+    const project = get().project
+    const packageName = get().runCommands.androidTarget?.packageName
+    const nextSavedTarget = {
+      deviceId: device.id,
+      kind: device.kind,
+      ...(device.avdName ? { avdName: device.avdName } : {}),
+      ...(packageName ? { packageName } : {}),
+    }
+    set((state) => {
+      const runCommands = { ...state.runCommands, androidTarget: nextSavedTarget }
+      if (project) void window.harness.project.saveRunCommands(project, runCommands)
+      return {
+        androidDevice: device,
+        androidStageStatus: device.kind === 'avd' ? 'booting' : 'connecting',
+        androidStageReason: null,
+        androidVideoSize: null,
+        runCommands,
+      }
+    })
+    window.harness.androidStage.attach(device, packageName ?? null)
+  },
+
+  detachAndroidDevice() {
+    const project = get().project
+    set((state) => {
+      const runCommands = { ...state.runCommands, androidTarget: null }
+      if (project) void window.harness.project.saveRunCommands(project, runCommands)
+      return {
+        androidDevice: null,
+        androidStageStatus: 'idle',
+        androidStageReason: null,
+        androidVideoSize: null,
+        runCommands,
+      }
+    })
+    window.harness.androidStage.detach()
   },
 
   renameAttachedFrame(oldFile, newFile) {
@@ -1739,5 +1801,28 @@ window.harness.windowsStage.onEvent((event) => {
     windowsMirrorUrl: event.mirrorDataUrl ?? null,
     windowsStageReason: event.reason ?? null,
     ...(event.window ? { windowsTarget: event.window } : {}),
+  })
+})
+
+window.harness.androidStage.onEvent((event) => {
+  const state = useHarness.getState()
+  if (event.type === 'log') {
+    const source = event.tag ? `logcat:${event.tag}` : 'logcat'
+    state.appendConsoleLog(source, event.level, event.text)
+    return
+  }
+  if (event.type === 'crash') {
+    const source = event.packageName ? `logcat:${event.packageName}` : 'logcat'
+    state.appendConsoleLog(source, 'error', event.error)
+    state.reportCrash(source, event.error)
+    return
+  }
+  useHarness.setState({
+    androidStageStatus: event.status,
+    androidStageReason: event.reason ?? null,
+    ...(event.device ? { androidDevice: event.device } : {}),
+    ...(event.videoWidth && event.videoHeight
+      ? { androidVideoSize: { width: event.videoWidth, height: event.videoHeight } }
+      : {}),
   })
 })

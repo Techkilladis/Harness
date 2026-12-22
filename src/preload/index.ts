@@ -1,5 +1,6 @@
 /// <reference lib="dom" />
 import { contextBridge, ipcRenderer } from 'electron'
+import type { AndroidStageEvent, ScrcpyVideoPacket } from '../shared/android-stage'
 import type { LiveAnnotateEvent } from '../shared/annotations'
 import type { CanvasFrame, DesignToken } from '../shared/canvas'
 import { AGENT_PORT_MESSAGE, IPC, type HarnessApi, type StageConsoleEvent } from '../shared/protocol'
@@ -83,6 +84,26 @@ const api: HarnessApi = {
       ipcRenderer.on(IPC.windowsStageEvent, handler)
       return () => {
         ipcRenderer.removeListener(IPC.windowsStageEvent, handler)
+      }
+    },
+  },
+  androidStage: {
+    listDevices: () => ipcRenderer.invoke(IPC.androidStageList),
+    attach: (device, packageName) => ipcRenderer.send(IPC.androidStageAttach, device, packageName ?? null),
+    detach: () => ipcRenderer.send(IPC.androidStageDetach),
+    sendInput: (event) => ipcRenderer.send(IPC.androidStageInput, event),
+    onVideoPacket: (listener) => {
+      const handler = (_event: Electron.IpcRendererEvent, payload: ScrcpyVideoPacket) => listener(payload)
+      ipcRenderer.on(IPC.androidStageVideo, handler)
+      return () => {
+        ipcRenderer.removeListener(IPC.androidStageVideo, handler)
+      }
+    },
+    onEvent: (listener) => {
+      const handler = (_event: Electron.IpcRendererEvent, payload: AndroidStageEvent) => listener(payload)
+      ipcRenderer.on(IPC.androidStageEvent, handler)
+      return () => {
+        ipcRenderer.removeListener(IPC.androidStageEvent, handler)
       }
     },
   },
