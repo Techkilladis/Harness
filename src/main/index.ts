@@ -20,6 +20,12 @@ import {
 } from './annotate-overlay'
 import { createProjectStore, projectDir } from './project-store'
 import { buildRecordingEventsScript, REMOVE_RECORDING_EVENTS_SCRIPT } from './recording-events'
+import {
+  clearRawVideoNow,
+  getStorageStats,
+  setRecordingKept,
+  sweepRecordingRetention,
+} from './recording-retention'
 import { createRunCommandManager } from './run-commands'
 import { listProjectFiles } from './project-files'
 import { isServing } from './server-probe'
@@ -345,6 +351,8 @@ ipcMain.handle(IPC.stageIsServing, (_event, urls: string[]) => Promise.all(urls.
 
 void app.whenReady().then(() => {
   const userData = app.getPath('userData')
+  // Sweep expired raw media (14+ days) and leftover unsent/never-sent packs before the renderer starts new drafts.
+  sweepRecordingRetention(userData, { deleteUnsentPacks: true })
   const projects = createProjectStore(userData)
   ipcMain.handle(IPC.loadRecentProjects, () => projects.loadRecentProjects())
   ipcMain.handle(IPC.addRecentProject, (_event, folder: string) => projects.addRecentProject(folder))
@@ -422,6 +430,11 @@ void app.whenReady().then(() => {
     if (existsSync(source)) cpSync(source, dest, { recursive: true })
     return `.harness/tmp/${captureId}/context.md`
   })
+  ipcMain.handle(IPC.recordingSetKept, (_event, folder: string, captureId: string, kept: boolean) => {
+    setRecordingKept(capturesDirFor(folder), captureId, kept)
+  })
+  ipcMain.handle(IPC.storageGetStats, () => getStorageStats(userData))
+  ipcMain.handle(IPC.storageClearRawVideo, () => clearRawVideoNow(userData))
   const runCommands = createRunCommandManager({
     onEvent: (event) => {
       if (!window.isDestroyed()) window.webContents.send(IPC.runCommandsEvent, event)

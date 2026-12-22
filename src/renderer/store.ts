@@ -146,6 +146,7 @@ interface HarnessState {
     prompt: string,
     images?: readonly ImageAttachment[],
     annotations?: readonly AnnotationRecord[],
+    recordings?: readonly ContextPack[],
   ): void
   /** Stop / Esc: the Agent interrupts the open turn natively. */
   interruptTurn(panelId: string): void
@@ -191,6 +192,7 @@ interface HarnessState {
   replaceUnassignedRecording(captureId: string, pack: ContextPack): void
   discardRecording(panelId: string, captureId: string): Promise<void>
   discardUnassignedRecording(captureId: string): Promise<void>
+  setRecordingKept(captureId: string, kept: boolean): Promise<void>
   clearAttachedRecordings(panelId: string): void
   clearAttachedLogs(panelId: string): void
 }
@@ -228,15 +230,23 @@ function startTurn(
   prompt: string,
   images: readonly ImageAttachment[] = [],
   annotations: readonly AnnotationRecord[] = [],
+  recordings: readonly ContextPack[] = [],
 ): void {
   const attached = images.length > 0 ? { images } : {}
   const attachedAnnotations = annotations.length > 0 ? { annotations } : {}
+  const attachedRecordings = recordings.length > 0 ? { recordings } : {}
   updatePanel(panelId, (panel) => ({
     ...panel,
     working: true,
-    items: [...panel.items, { kind: 'user', id: `user-local-${nextLocalPrompt++}`, text: prompt, ...attached }],
+    items: [
+      ...panel.items,
+      ...(recordings.length > 0
+        ? [{ kind: 'recordings' as const, id: `recordings-local-${nextLocalPrompt}`, recordings: [...recordings] }]
+        : []),
+      { kind: 'user', id: `user-local-${nextLocalPrompt++}`, text: prompt, ...attached },
+    ],
   }))
-  sendToHost({ type: 'start-turn', panelId, prompt, ...attached, ...attachedAnnotations })
+  sendToHost({ type: 'start-turn', panelId, prompt, ...attached, ...attachedAnnotations, ...attachedRecordings })
 }
 
 /** Once a turn has settled, the oldest pending prompt goes out, unless that turn failed. */
@@ -246,7 +256,7 @@ function sendNextQueued(panelId: string): void {
   const [next, rest] = takeNext(panel.queue)
   if (!next) return
   updatePanel(panelId, (p) => ({ ...p, queue: rest }))
-  startTurn(panelId, next.text, next.images, next.annotations)
+  startTurn(panelId, next.text, next.images, next.annotations, next.recordings)
 }
 
 function syncNextPanelId(panelIds: string[]): void {
@@ -682,7 +692,7 @@ export const useHarness = create<HarnessState>((set, get) => ({
     if (project) void window.harness.project.saveAgentSettings(project, next)
   },
 
-  sendPrompt(panelId, prompt, images = [], annotations = []) {
+  sendPrompt(panelId, prompt, images = [], annotations = [], recordings = []) {
     const panel = get().panels.find((p) => p.id === panelId)
     if (!panel) return
     if (panel.working) {
@@ -691,11 +701,12 @@ export const useHarness = create<HarnessState>((set, get) => ({
         text: prompt,
         ...(images.length > 0 ? { images } : {}),
         ...(annotations.length > 0 ? { annotations } : {}),
+        ...(recordings.length > 0 ? { recordings } : {}),
       }
       updatePanel(panelId, (p) => ({ ...p, queue: enqueue(p.queue, queued) }))
       return
     }
-    startTurn(panelId, prompt, images, annotations)
+    startTurn(panelId, prompt, images, annotations, recordings)
   },
 
   interruptTurn(panelId) {
@@ -1067,6 +1078,29 @@ export const useHarness = create<HarnessState>((set, get) => ({
       unassignedRecordings: current.unassignedRecordings.filter((pack) => pack.id !== captureId),
     }))
     if (project) await window.harness.recording.discard(project, captureId)
+  },
+
+  async setRecordingKept(captureId, kept) {
+    const project = get().project
+    if (project) await window.harness.recording.setKept(project, captureId, kept)
+    set((current) => {
+      const updatePack = (pack: ContextPack) => (pack.id === captureId ? { ...pack, kept } : pack)
+      const attachedRecordings: Record<string, ContextPack[]> = {}
+      for (const [panelId, list] of Object.entries(current.attachedRecordings)) {
+        attachedRecordings[panelId] = list.map(updatePack)
+      }
+      const panels = current.panels.map((panel) => ({
+        ...panel,
+        items: panel.items.map((item) =>
+          item.kind === 'recordings' ? { ...item, recordings: item.recordings.map(updatePack) } : item,
+        ),
+      }))
+      return {
+        attachedRecordings,
+        unassignedRecordings: current.unassignedRecordings.map(updatePack),
+        panels,
+      }
+    })
   },
 
   clearAttachedRecordings(panelId) {

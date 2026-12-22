@@ -197,6 +197,29 @@ describe('a replayed Session', () => {
     const ids = panel.items.map((item) => item.id)
     expect(new Set(ids).size).toBe(ids.length)
   })
+
+  it('replays recording-batch events as recordings chat items with unique IDs', () => {
+    const pack = {
+      id: 'cap-1',
+      dir: 'C:\\captures\\cap-1',
+      durationSec: 4.5,
+      keyframes: [{ filename: 'keyframe-01.png', path: 'C:\\captures\\cap-1\\keyframe-01.png', timeSec: 0, reason: 'first' as const }],
+      transcript: [{ startSec: 0, endSec: 2, text: 'hello world' }],
+      events: [],
+      contextMd: '# Recording Context Pack\n',
+      contextMdPath: 'C:\\captures\\cap-1\\context.md',
+      createdAt: 1000,
+    }
+    const panel = replaySession(newPanel('panel-1', 'claude'), [
+      { type: 'recording-batch', id: 'recordings-0', recordings: [pack] },
+      { type: 'user-prompt', id: 'user-0', text: 'Check this recording' },
+      { type: 'recording-batch', id: 'recordings-0', recordings: [pack] },
+    ])
+    expect(panel.items.map((item) => item.kind)).toEqual(['recordings', 'user', 'recordings'])
+    expect(panel.items[0]).toEqual({ kind: 'recordings', id: 'recordings-0', recordings: [pack] })
+    const ids = panel.items.map((item) => item.id)
+    expect(new Set(ids).size).toBe(ids.length)
+  })
 })
 
 describe('a turn refused at the usage limit', () => {

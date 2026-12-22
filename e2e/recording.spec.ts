@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
@@ -347,5 +347,99 @@ test('Recording targets last-focused panel in Tray (with badge) and waits on too
     await expect(waiting).toHaveCount(0)
   } finally {
     await harness.close()
+  }
+})
+
+test('Recordings replay in Event Log; Keep holds raw media; Settings → Storage shows size and clears unkept raw video', async () => {
+  const userData = tempDir()
+  const folder = tempDir()
+  const first = await openProject('test/fixtures/claude/two-turn-text.jsonl', 'Claude', {
+    userData,
+    folder,
+  })
+  try {
+    const urlInput = first.window.getByRole('textbox', { name: 'Stage URL' })
+    await urlInput.fill(fixtureUrl)
+    await urlInput.press('Enter')
+    await expect(first.window.getByRole('button', { name: 'Record' })).toBeEnabled()
+
+    // Record clip 1, mark Keep, and send.
+    await first.window.getByRole('button', { name: 'Record' }).click()
+    await first.window.waitForTimeout(300)
+    await first.window.getByRole('button', { name: 'Stop recording' }).click()
+    const chip1 = first.panel.getByRole('list', { name: 'Recordings' }).locator('.recording-chip')
+    await expect(chip1).toBeVisible()
+    await expect(chip1).toContainText('Recording ·')
+
+    await chip1.getByRole('button', { name: /Keep recording/ }).click()
+    await expect(chip1.getByRole('button', { name: /Release keep for recording/ })).toHaveAttribute('aria-pressed', 'true')
+
+    const promptBox = first.panel.getByRole('textbox', { name: 'Prompt' })
+    await promptBox.fill('Kept clip')
+    await promptBox.press('Enter')
+    await expect(chip1).toHaveCount(0)
+    await expect(first.panel.getByRole('list', { name: 'Sent clips' }).first()).toContainText('Recording ·')
+
+    // Record clip 2 (unkept) and send.
+    await first.window.getByRole('button', { name: 'Record', exact: true }).click()
+    await first.window.waitForTimeout(300)
+    await first.window.getByRole('button', { name: 'Stop recording' }).click()
+    const chip2 = first.panel.getByRole('list', { name: 'Recordings' }).locator('.recording-chip')
+    await expect(chip2).toBeVisible()
+    await expect(chip2).toContainText('Recording ·')
+
+    await promptBox.fill('Unkept clip')
+    await promptBox.press('Enter')
+    await expect(chip2).toHaveCount(0)
+    await expect(first.panel.getByRole('list', { name: 'Sent clips' })).toHaveCount(2)
+    await expect.poll(() => readLastUserPrompt(userData)?.text ?? '').toContain('Unkept clip')
+
+    // Ensure both capture directories have deterministic raw media files for retention verification.
+    const dirs = findCaptureDirs(userData)
+    expect(dirs).toHaveLength(2)
+    for (const dir of dirs) {
+      writeFileSync(join(dir, 'raw.webm'), Buffer.alloc(4096, 1))
+    }
+    const keptDir = dirs.find((d) => existsSync(join(d, 'retention.json')))!
+    const unkeptDir = dirs.find((d) => d !== keptDir)!
+    expect(keptDir).toBeTruthy()
+    expect(unkeptDir).toBeTruthy()
+
+    // Open Settings → Storage and verify totals + Clear raw video now.
+    await first.window.getByRole('button', { name: 'Settings' }).click()
+    const settings = first.window.getByRole('dialog', { name: 'Settings' })
+    await settings.getByRole('tab', { name: 'Storage' }).click()
+
+    await expect(settings.getByTestId('storage-pack-count')).toHaveText('2')
+    await expect(settings.getByTestId('storage-kept-count')).toHaveText('1')
+    const rawBefore = await settings.getByTestId('storage-raw-size').textContent()
+    expect(rawBefore).toMatch(/\d+(\.\d+)?\s+(B|KB|MB|GB)/)
+
+    await settings.getByRole('button', { name: 'Clear raw video now' }).click()
+    await expect(settings.getByRole('status')).toContainText('Cleared')
+    expect(existsSync(join(keptDir, 'raw.webm'))).toBe(true)
+    expect(existsSync(join(unkeptDir, 'raw.webm'))).toBe(false)
+    expect(existsSync(join(unkeptDir, 'context.md'))).toBe(true)
+
+    const rawAfter = await settings.getByTestId('storage-raw-size').textContent()
+    expect(rawAfter).not.toBe(rawBefore)
+    await settings.getByRole('button', { name: 'Close settings' }).click()
+  } finally {
+    await first.harness.close()
+  }
+
+  // Reopen the project (resuming the saved Session) and confirm recordings replay from the Event Log.
+  const second = await openProject('test/fixtures/claude/two-turn-text.jsonl', 'Claude', {
+    userData,
+    folder,
+  })
+  try {
+    const logged = second.panel.getByRole('list', { name: 'Sent clips' })
+    await expect(logged).toHaveCount(2)
+    await expect(logged.first()).toContainText('Recording ·')
+    await logged.first().locator('.recording-chip-trigger').click()
+    await expect(logged.first().getByRole('region', { name: 'Recording preview' })).toBeVisible()
+  } finally {
+    await second.harness.close()
   }
 })
