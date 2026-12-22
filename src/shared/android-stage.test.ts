@@ -1,11 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import {
+  androidTargetUrl,
   buildHeadlessEmulatorArgs,
   buildScrcpyKeyPacket,
   buildScrcpyTextPacket,
   buildScrcpyTouchPacket,
+  decideAndroidRestartAction,
   detectAndroidCrash,
   extractAndroidPackageName,
+  findRestartableAndroidCommand,
   mapBrowserKeyToAndroidKeyCode,
   mergeAndroidDevices,
   normalizeSavedAndroidTarget,
@@ -195,5 +198,26 @@ describe('android-stage helpers', () => {
     })
 
     expect(() => parseScrcpyVideoFrameHeader(new Uint8Array(4))).toThrow(RangeError)
+  })
+
+  it('formats android target URLs and decides restart action for live Android Run Commands', () => {
+    expect(androidTargetUrl({ id: 'emulator-5554', label: 'Pixel 8' })).toBe('android://emulator-5554')
+    expect(androidTargetUrl({ id: 'avd:Medium Phone', label: 'Medium Phone' })).toBe('android://avd%3AMedium%20Phone')
+
+    const commands = [
+      { id: 'web:dev', name: 'Web', command: 'npm run dev', kind: 'web' as const },
+      { id: 'android:app', name: 'Android', command: './gradlew installDebug', kind: 'android' as const },
+    ]
+    expect(findRestartableAndroidCommand(commands, { 'android:app': { status: 'stopped' } }, 'android:app')).toBeNull()
+    expect(decideAndroidRestartAction(commands, { 'android:app': { status: 'stopped' } }, 'android:app', false)).toBe('none')
+
+    const running = { 'android:app': { status: 'running' } }
+    expect(findRestartableAndroidCommand(commands, running, 'android:app')?.id).toBe('android:app')
+    expect(decideAndroidRestartAction(commands, running, 'android:app', false)).toBe('notify')
+    expect(decideAndroidRestartAction(commands, running, 'android:app', true)).toBe('restart')
+
+    const attached = { 'android:app': { status: 'attached' } }
+    expect(findRestartableAndroidCommand(commands, attached, null)?.id).toBe('android:app')
+    expect(decideAndroidRestartAction(commands, attached, null, false)).toBe('notify')
   })
 })

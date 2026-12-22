@@ -321,3 +321,35 @@ export function parseScrcpyVideoFrameHeader(header: Uint8Array): {
   const packetSize = view.getUint32(8, false)
   return { pts, packetSize, isConfig, isKeyFrame }
 }
+
+export function androidTargetUrl(device: Pick<AndroidDeviceInfo, 'id' | 'label'>): string {
+  const name = device.id.trim() || device.label.trim() || 'android'
+  return `android://${encodeURIComponent(name)}`
+}
+
+export type AndroidRestartAction = 'none' | 'notify' | 'restart'
+
+export function findRestartableAndroidCommand(
+  commands: readonly RunCommand[],
+  states: Record<string, { status: string } | undefined>,
+  activeTargetId: string | null,
+): RunCommand | null {
+  const isLive = (cmd: RunCommand) => {
+    const status = states[cmd.id]?.status
+    return status === 'running' || status === 'attached'
+  }
+  const active = activeTargetId
+    ? commands.find((cmd) => cmd.id === activeTargetId && cmd.kind === 'android' && isLive(cmd))
+    : undefined
+  return active ?? commands.find((cmd) => cmd.kind === 'android' && isLive(cmd)) ?? null
+}
+
+export function decideAndroidRestartAction(
+  commands: readonly RunCommand[],
+  states: Record<string, { status: string } | undefined>,
+  activeTargetId: string | null,
+  autoRestart: boolean | undefined,
+): AndroidRestartAction {
+  if (!findRestartableAndroidCommand(commands, states, activeTargetId)) return 'none'
+  return autoRestart ? 'restart' : 'notify'
+}

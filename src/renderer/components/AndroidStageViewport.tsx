@@ -1,4 +1,4 @@
-import { useEffect, useRef, type KeyboardEvent, type PointerEvent } from 'react'
+import { useEffect, useRef, type KeyboardEvent, type PointerEvent, type RefObject } from 'react'
 import {
   mapBrowserKeyToAndroidKeyCode,
   type AndroidDeviceInfo,
@@ -10,14 +10,22 @@ interface AndroidStageViewportProps {
   status: AndroidStageStatus
   reason: string | null
   videoSize: { width: number; height: number } | null
+  canvasRef?: RefObject<HTMLCanvasElement | null>
 }
 
 /**
  * Renders the Android scrcpy H.264 stream onto a canvas using WebCodecs VideoDecoder
  * and forwards pointer/keyboard input back to the device control socket (P2.11).
  */
-export function AndroidStageViewport({ device, status, reason, videoSize }: AndroidStageViewportProps) {
-  const canvasRef = useRef<HTMLCanvasElement>(null)
+export function AndroidStageViewport({
+  device,
+  status,
+  reason,
+  videoSize,
+  canvasRef: externalCanvasRef,
+}: AndroidStageViewportProps) {
+  const internalCanvasRef = useRef<HTMLCanvasElement>(null)
+  const canvasRef = externalCanvasRef ?? internalCanvasRef
   const pointerDownRef = useRef(false)
   const sizeRef = useRef({ width: videoSize?.width ?? 1080, height: videoSize?.height ?? 2400 })
 

@@ -1,6 +1,10 @@
 import { ChevronDown, Circle, Globe, Link2, MessageSquarePlus, Mic, MicOff, Monitor, PanelLeft, PanelRight, Paperclip, Pause, Play, RotateCw, Smartphone, Square, Terminal, Trash2, X } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
-import type { AndroidDeviceInfo } from '../../shared/android-stage'
+import {
+  androidTargetUrl,
+  findRestartableAndroidCommand,
+  type AndroidDeviceInfo,
+} from '../../shared/android-stage'
 import { resolveAnnotationTarget, type OverlayPin } from '../../shared/annotations'
 import {
   computeRecordingElapsedMs,
@@ -121,10 +125,14 @@ export function Stage() {
   const androidStageStatus = useHarness((s) => s.androidStageStatus)
   const androidStageReason = useHarness((s) => s.androidStageReason)
   const androidVideoSize = useHarness((s) => s.androidVideoSize)
+  const androidRestartNeeded = useHarness((s) => s.androidRestartNeeded)
   const attachAndroidDevice = useHarness((s) => s.attachAndroidDevice)
   const detachAndroidDevice = useHarness((s) => s.detachAndroidDevice)
+  const restartAndroidTarget = useHarness((s) => s.restartAndroidTarget)
   const [androidPickerOpen, setAndroidPickerOpen] = useState(false)
   const [androidList, setAndroidList] = useState<AndroidDeviceInfo[]>([])
+  const [androidFrozenFrame, setAndroidFrozenFrame] = useState<string | null>(null)
+  const androidCanvasRef = useRef<HTMLCanvasElement>(null)
   const annotations = useHarness((s) => s.annotations)
   const annotationTargetPanelId = useHarness((s) => s.annotationTargetPanelId)
   const addAnnotation = useHarness((s) => s.addAnnotation)
@@ -297,7 +305,8 @@ export function Stage() {
   function exitAnnotate() {
     setAnnotating(false)
     setWinFrozenMirror(null)
-    if (!windowsTarget) window.harness.stage.stopAnnotate()
+    setAndroidFrozenFrame(null)
+    if (!windowsTarget && !androidDevice) window.harness.stage.stopAnnotate()
   }
 
   async function toggleAnnotate() {
@@ -310,6 +319,17 @@ export function Stage() {
     if (windowsTarget) {
       const frozen = await window.harness.windowsStage.freeze().catch(() => null)
       setWinFrozenMirror(frozen)
+      setAnnotating(true)
+      return
+    }
+    if (androidDevice) {
+      let frozen: string | null = null
+      try {
+        frozen = androidCanvasRef.current?.toDataURL('image/png') ?? null
+      } catch {
+        frozen = null
+      }
+      setAndroidFrozenFrame(frozen)
       setAnnotating(true)
       return
     }
@@ -332,9 +352,9 @@ export function Stage() {
   }, [addAnnotation, setDetachedPins])
 
   useEffect(() => {
-    if (!annotating || windowsTarget) return
+    if (!annotating || windowsTarget || androidDevice) return
     window.harness.stage.setAnnotatePins(pins)
-  }, [annotating, annotations, windowsTarget])
+  }, [annotating, annotations, windowsTarget, androidDevice])
 
   useEffect(() => {
     if (!annotating) return
@@ -802,8 +822,15 @@ export function Stage() {
   const activeTargetStatus = activeTarget ? runCommandStates[activeTarget.id]?.status : undefined
   const showWindowsRestart =
     findRestartableWindowsCommand(runCommands.commands, runCommandStates, runCommands.activeTargetId) !== null
+  const showAndroidRestart =
+    !showWindowsRestart &&
+    findRestartableAndroidCommand(runCommands.commands, runCommandStates, runCommands.activeTargetId) !== null
+  const showRestart = showWindowsRestart || showAndroidRestart
+  const restartNeeded = showWindowsRestart ? windowsRestartNeeded : showAndroidRestart && androidRestartNeeded
   const currentWindowsUrl = windowsTarget ? windowsTargetUrl(windowsTarget) : ''
   const windowsPins = currentWindowsUrl ? annotations.filter((a) => a.url === currentWindowsUrl) : []
+  const currentAndroidUrl = androidDevice ? androidTargetUrl(androidDevice) : ''
+  const androidPins = currentAndroidUrl ? annotations.filter((a) => a.url === currentAndroidUrl) : []
   const resolvedTarget =
     resolveAnnotationTarget(
       annotationTargetPanelId,
@@ -860,20 +887,26 @@ export function Stage() {
         </div>
         <button
           type="button"
-          className={`icon-button stage-reload${showWindowsRestart && windowsRestartNeeded ? ' restart-needed' : ''}`}
-          aria-label={showWindowsRestart ? 'Restart Stage' : 'Reload Stage'}
-          disabled={showWindowsRestart ? false : !stageUrls.current}
+          className={`icon-button stage-reload${showRestart && restartNeeded ? ' restart-needed' : ''}`}
+          aria-label={showRestart ? 'Restart Stage' : 'Reload Stage'}
+          disabled={showRestart ? false : !stageUrls.current}
           title={
-            showWindowsRestart
-              ? windowsRestartNeeded
+            showRestart
+              ? restartNeeded
                 ? 'Changed files: restart to see them'
                 : 'Restart Target App'
               : 'Reload'
           }
-          onClick={() => (showWindowsRestart ? void restartWindowsTarget() : window.harness.stage.reload())}
+          onClick={() =>
+            showWindowsRestart
+              ? void restartWindowsTarget()
+              : showAndroidRestart
+                ? void restartAndroidTarget()
+                : window.harness.stage.reload()
+          }
         >
           <RotateCw aria-hidden="true" />
-          {showWindowsRestart && windowsRestartNeeded && <span className="restart-dot" aria-hidden="true" />}
+          {showRestart && restartNeeded && <span className="restart-dot" aria-hidden="true" />}
         </button>
         <div className="run-commands-anchor">
           <button
@@ -1019,11 +1052,11 @@ export function Stage() {
           className={`icon-button annotate-toggle${annotating ? ' active' : ''}`}
           aria-label="Annotate"
           aria-pressed={annotating}
-          disabled={(!stageUrls.current && !windowsTarget) || recording}
+          disabled={(!stageUrls.current && !windowsTarget && !androidDevice) || recording}
           title={
             annotating
               ? 'Done annotating (Esc)'
-              : windowsTarget
+              : windowsTarget || androidDevice
                 ? 'Annotate a region'
                 : 'Annotate an element'
           }
@@ -1184,12 +1217,30 @@ export function Stage() {
             )}
           </div>
         ) : androidDevice ? (
-          <AndroidStageViewport
-            device={androidDevice}
-            status={androidStageStatus}
-            reason={androidStageReason}
-            videoSize={androidVideoSize}
-          />
+          annotating ? (
+            <div className="android-stage-host" data-status={androidStageStatus}>
+              <WindowsMirrorAnnotate
+                label="Android region annotation overlay"
+                emptyMessage="Frozen Android frame unavailable — drag to annotate a region"
+                snapshot={androidFrozenFrame}
+                title={androidDevice.label}
+                targetUrl={currentAndroidUrl}
+                pins={androidPins}
+                onAdd={(input) => addAnnotation(input)}
+                onPopoverChange={(open) => {
+                  winPopoverOpenRef.current = open
+                }}
+              />
+            </div>
+          ) : (
+            <AndroidStageViewport
+              device={androidDevice}
+              status={androidStageStatus}
+              reason={androidStageReason}
+              videoSize={androidVideoSize}
+              canvasRef={androidCanvasRef}
+            />
+          )
         ) : (
           <>
             {still && <img className="stage-still" src={still} alt="" />}

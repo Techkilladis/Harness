@@ -103,3 +103,107 @@ test('Android Stage: suggests Gradle Run Command, picks device/AVD, forwards inp
     await harness.close()
   }
 })
+
+test('Android Stage: region Annotation freezes the Stage, pins a region, delivers chip, and Restart lights up on Agent changes', async () => {
+  const userData = tempDir()
+  const folder = tempDir()
+  mkdirSync(join(folder, 'android', 'app'), { recursive: true })
+  writeFileSync(
+    join(folder, 'android', 'app', 'build.gradle'),
+    `android { defaultConfig { applicationId "com.harness.fixture" } }`,
+  )
+
+  const { harness, window, panel } = await openProject('test/fixtures/claude/write-approved.jsonl', 'Claude', {
+    userData,
+    folder,
+  })
+  try {
+    // 1. Confirm suggested Android Run Command and start it (mocked) so Restart tracks it.
+    await harness.evaluate(({ ipcMain }) => {
+      ;(globalThis as Record<string, unknown>).__androidRunEvents = []
+      ipcMain.removeHandler('run-commands:start')
+      ipcMain.handle('run-commands:start', (event, folder, cmd) => {
+        ;((globalThis as Record<string, unknown>).__androidRunEvents as string[]).push(`start:${cmd.id}`)
+        const state = { id: cmd.id, status: 'running' }
+        event.sender.send('run-commands:event', { folder, type: 'state', state })
+        return state
+      })
+      ipcMain.removeHandler('run-commands:stop')
+      ipcMain.handle('run-commands:stop', (event, folder, id) => {
+        ;((globalThis as Record<string, unknown>).__androidRunEvents as string[]).push(`stop:${id}`)
+        event.sender.send('run-commands:event', { folder, type: 'state', state: { id, status: 'stopped' } })
+      })
+      ipcMain.removeHandler('android-stage:list')
+      ipcMain.handle('android-stage:list', () => [
+        { id: 'emulator-5554', kind: 'emulator', label: 'Pixel 8', state: 'device', model: 'Pixel 8' },
+      ])
+      ipcMain.removeAllListeners('android-stage:attach')
+      ipcMain.on('android-stage:attach', (event, dev) => {
+        event.sender.send('android-stage:event', {
+          type: 'status',
+          status: 'streaming',
+          device: dev,
+          videoWidth: 360,
+          videoHeight: 640,
+        })
+      })
+      ipcMain.removeAllListeners('android-stage:detach')
+      ipcMain.on('android-stage:detach', () => undefined)
+      ipcMain.removeAllListeners('android-stage:input')
+      ipcMain.on('android-stage:input', () => undefined)
+    })
+
+    await window.getByRole('button', { name: 'Run Commands (review suggestions)' }).click()
+    await window.getByRole('button', { name: 'Confirm' }).click()
+    await window.getByRole('button', { name: 'Run' }).first().click()
+    await window.keyboard.press('Escape')
+
+    // 2. Attach Android device.
+    await window.getByRole('button', { name: 'Android device picker' }).click()
+    await window.getByRole('menu', { name: 'Android devices' }).getByRole('menuitem', { name: /Pixel 8/ }).click()
+    await expect(window.getByLabel('Android screen: Pixel 8')).toBeVisible()
+
+    // 3. Click Annotate -> frozen Android overlay renders; drag a region and add a comment.
+    await window.getByRole('button', { name: 'Annotate' }).click()
+    const overlay = window.getByLabel('Android region annotation overlay')
+    await expect(overlay).toBeVisible()
+    const box = (await overlay.boundingBox())!
+    await window.mouse.move(box.x + box.width * 0.2, box.y + box.height * 0.2)
+    await window.mouse.down()
+    await window.mouse.move(box.x + box.width * 0.7, box.y + box.height * 0.5)
+    await window.mouse.up()
+
+    const commentBox = overlay.getByLabel('Annotation comment')
+    await expect(commentBox).toBeVisible()
+    await commentBox.fill('Tighten Android card spacing')
+    await overlay.getByRole('button', { name: 'Add' }).click()
+
+    await expect(overlay.locator('.annotate-pin')).toHaveText('1')
+    await expect(panel.getByText(/#1.*region/)).toBeVisible()
+    await expect(panel.getByText(/Tighten Android card spacing/)).toBeVisible()
+
+    // Escape exits Annotate back to live Android canvas.
+    await window.keyboard.press('Escape')
+    await expect(overlay).toBeHidden()
+    await expect(window.getByLabel('Android screen: Pixel 8')).toBeVisible()
+
+    // 4. Send a prompt whose turn changes files -> Restart Stage lights up.
+    await panel.getByRole('textbox', { name: 'Prompt' }).fill('create note.txt')
+    await panel.getByRole('button', { name: 'Send' }).click()
+    await panel.getByRole('button', { name: 'Approve', exact: true }).click()
+    await expect(panel.locator('.diff-block > summary')).toContainText('1 file changed')
+
+    const restartBtn = window.getByRole('button', { name: 'Restart Stage' })
+    await expect(restartBtn).toBeVisible()
+    await expect(restartBtn).toHaveClass(/restart-needed/)
+    await expect(restartBtn).toHaveAttribute('title', 'Changed files: restart to see them')
+
+    await restartBtn.click()
+    await expect
+      .poll(async () => harness.evaluate(() => (globalThis as Record<string, unknown>).__androidRunEvents as string[]))
+      .toContain('stop:android:android')
+    await expect(restartBtn).not.toHaveClass(/restart-needed/)
+  } finally {
+    await harness.close()
+  }
+})

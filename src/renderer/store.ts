@@ -27,7 +27,12 @@ import {
 } from '../shared/dock-layout'
 import { cancelQueued, editQueued, enqueue, takeNext } from '../shared/prompt-queue'
 import type { ManualCanvasEdit, StageMode } from '../shared/canvas'
-import type { AndroidDeviceInfo, AndroidStageStatus } from '../shared/android-stage'
+import {
+  decideAndroidRestartAction,
+  findRestartableAndroidCommand,
+  type AndroidDeviceInfo,
+  type AndroidStageStatus,
+} from '../shared/android-stage'
 import { findLocalUrls, markAllSeen, recordDetectedUrl, selectStageUrl, shouldAutoSwitch, type StageUrls } from '../shared/stage-urls'
 import {
   decideWindowsRestartAction,
@@ -119,6 +124,7 @@ interface HarnessState {
   androidStageStatus: AndroidStageStatus
   androidStageReason: string | null
   androidVideoSize: { width: number; height: number } | null
+  androidRestartNeeded: boolean
   consoleLogs: ConsoleLogEntry[]
   consoleOpen: boolean
   consoleHasError: boolean
@@ -210,6 +216,7 @@ interface HarnessState {
   selectTargetApp(id: string): Promise<void>
   setAutoRestart(enabled: boolean): void
   restartWindowsTarget(): Promise<void>
+  restartAndroidTarget(): Promise<void>
   toggleConsole(): void
   clearConsole(): void
   appendConsoleLog(source: string, level: ConsoleLogLevel, text: string): void
@@ -366,6 +373,7 @@ export const useHarness = create<HarnessState>((set, get) => ({
   androidStageStatus: 'idle',
   androidStageReason: null,
   androidVideoSize: null,
+  androidRestartNeeded: false,
   consoleLogs: [],
   consoleOpen: false,
   consoleHasError: false,
@@ -418,6 +426,7 @@ export const useHarness = create<HarnessState>((set, get) => ({
       runCommandSuggestions: [],
       runCommandStates: {},
       windowsRestartNeeded: false,
+      androidRestartNeeded: false,
       consoleLogs: [],
       consoleOpen: false,
       consoleHasError: false,
@@ -1009,13 +1018,14 @@ export const useHarness = create<HarnessState>((set, get) => ({
     if (!project) return
     const command = runCommands.commands.find((c) => c.id === id)
     if (!command) return
-    set(({ runCommands: current, windowsRestartNeeded }) => ({
+    set(({ runCommands: current, windowsRestartNeeded, androidRestartNeeded }) => ({
       runCommands: {
         ...current,
         autoStartIds: toggleAutoStartId(current.autoStartIds, id, true),
         activeTargetId: current.activeTargetId ?? (command.kind !== 'service' ? id : current.activeTargetId),
       },
       windowsRestartNeeded: command.kind === 'windows' ? false : windowsRestartNeeded,
+      androidRestartNeeded: command.kind === 'android' ? false : androidRestartNeeded,
     }))
     await window.harness.runCommands.start(project, command)
   },
@@ -1071,6 +1081,20 @@ export const useHarness = create<HarnessState>((set, get) => ({
     if (!winCmd) return
     await window.harness.runCommands.stop(project, winCmd.id)
     await window.harness.runCommands.start(project, winCmd)
+  },
+
+  async restartAndroidTarget() {
+    const { project, runCommands, runCommandStates } = get()
+    if (!project) return
+    const androidCmd = findRestartableAndroidCommand(
+      runCommands.commands,
+      runCommandStates,
+      runCommands.activeTargetId,
+    )
+    set({ androidRestartNeeded: false })
+    if (!androidCmd) return
+    await window.harness.runCommands.stop(project, androidCmd.id)
+    await window.harness.runCommands.start(project, androidCmd)
   },
 
   toggleConsole() {
@@ -1387,6 +1411,7 @@ export const useHarness = create<HarnessState>((set, get) => ({
       windowsMirrorUrl: null,
       windowsStageReason: null,
       windowsRestartNeeded: false,
+      androidRestartNeeded: false,
       runCommands: {
         ...state.runCommands,
         windowsTarget: null,
@@ -1426,6 +1451,7 @@ export const useHarness = create<HarnessState>((set, get) => ({
       androidStageStatus: 'idle',
       androidStageReason: null,
       androidVideoSize: null,
+      androidRestartNeeded: false,
     })
     window.harness.androidStage.detach()
   },
@@ -1654,6 +1680,14 @@ onHostMessage((message) => {
       )
       if (restartAction === 'restart') void state.restartWindowsTarget()
       else if (restartAction === 'notify') useHarness.setState({ windowsRestartNeeded: true })
+      const androidRestartAction = decideAndroidRestartAction(
+        state.runCommands.commands,
+        state.runCommandStates,
+        state.runCommands.activeTargetId,
+        state.runCommands.autoRestart,
+      )
+      if (androidRestartAction === 'restart') void state.restartAndroidTarget()
+      else if (androidRestartAction === 'notify') useHarness.setState({ androidRestartNeeded: true })
     }
     return
   }

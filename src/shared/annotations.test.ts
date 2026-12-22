@@ -239,6 +239,24 @@ describe('resolveGesture (frozen tree + gesture → target)', () => {
       elements: [],
     })
   })
+
+  it('resolves Android empty frozen tree drag and click gestures to clamped region targets', () => {
+    const emptyTree: FrozenTree = { url: 'android://emulator-5554', viewport: { width: 360, height: 640 }, nodes: [] }
+    const dragged = resolveGesture(emptyTree, { type: 'drag', start: { x: 30, y: 80 }, end: { x: 210, y: 200 } })
+    expect(dragged).toEqual({
+      kind: 'region',
+      selector: 'region (180×120 at 30,80)',
+      rect: { x: 30, y: 80, width: 180, height: 120 },
+      elements: [],
+    })
+    const clicked = resolveGesture(emptyTree, { type: 'click', point: { x: 5, y: 10 } })
+    expect(clicked).toEqual({
+      kind: 'region',
+      selector: 'region (48×48 at 0,0)',
+      rect: { x: 0, y: 0, width: 48, height: 48 },
+      elements: [],
+    })
+  })
 })
 
 describe('resolveRegionElements', () => {

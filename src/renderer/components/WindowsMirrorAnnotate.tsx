@@ -63,11 +63,23 @@ export function WindowsMirrorAnnotate(props: {
   title: string
   targetUrl: string
   pins: readonly Annotation[]
+  label?: string
+  emptyMessage?: string
   onElementAt?(nx: number, ny: number): Promise<WindowsElementHit | null>
   onAdd(input: LiveAnnotateSubmission): void
   onPopoverChange(open: boolean): void
 }) {
-  const { snapshot, title, targetUrl, pins, onElementAt, onAdd, onPopoverChange } = props
+  const {
+    snapshot,
+    title,
+    targetUrl,
+    pins,
+    label = 'Windows region annotation overlay',
+    emptyMessage = 'Frozen mirror unavailable — drag to annotate a region',
+    onElementAt,
+    onAdd,
+    onPopoverChange,
+  } = props
   const containerRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const dragStartRef = useRef<Point | null>(null)
@@ -305,7 +317,7 @@ export function WindowsMirrorAnnotate(props: {
     <div
       ref={containerRef}
       className="win-annotate-layer"
-      aria-label="Windows region annotation overlay"
+      aria-label={label}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
@@ -322,7 +334,7 @@ export function WindowsMirrorAnnotate(props: {
           }}
         />
       ) : (
-        <div className="win-annotate-empty">Frozen mirror unavailable — drag to annotate a region</div>
+        <div className="win-annotate-empty">{emptyMessage}</div>
       )}
       <div className="win-annotate-notice" role="status">
         Drag a region or click to annotate · Esc when done
