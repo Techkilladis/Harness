@@ -51,7 +51,7 @@ export type FrameDeleteResult =
 
 export type FrameRestoreResult =
   | { status: 'patched'; html: string }
-  | { status: 'error'; reason: 'missing' | 'invalid-offset'; message: string }
+  | { status: 'error'; reason: 'missing' | 'duplicate'; message: string }
 
 interface StyleAttrSpan {
   /** Offset including leading whitespace immediately before `style`. */
@@ -716,13 +716,25 @@ export function patchFrameDelete(html: string, target: FramePatchTarget): FrameD
   }
 }
 
-/** Restores a previously deleted HTML slice at its exact byte offset. */
+/** Restores a previously deleted HTML slice at its exact byte offset, refusing duplicate data-id collisions. */
 export function patchFrameRestore(html: string, target: FrameRestoreTarget): FrameRestoreResult {
   if (!Number.isInteger(target.offset) || target.offset < 0 || target.offset > html.length) {
     return {
       status: 'error',
-      reason: 'invalid-offset',
+      reason: 'missing',
       message: `Cannot restore element: offset ${target.offset} is outside the current Frame.`,
+    }
+  }
+  const existingIds = countDataIds(parseElements(html))
+  const incomingIds = countDataIds(parseElements(target.html))
+  if (target.dataId !== undefined) incomingIds.set(target.dataId, (incomingIds.get(target.dataId) ?? 0) + 1)
+  for (const id of incomingIds.keys()) {
+    if (existingIds.has(id)) {
+      return {
+        status: 'error',
+        reason: 'duplicate',
+        message: `Cannot restore element: data-id="${id}" already exists in the current Frame.`,
+      }
     }
   }
   return {

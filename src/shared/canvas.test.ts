@@ -316,6 +316,32 @@ body {
     ])
   })
 
+  it('filters out non-colour tokens and keeps colour values including var() aliases', () => {
+    const css = `
+:root {
+  --space-4: 16px;
+  --font-sans: Geist, sans-serif;
+  --radius-md: 8px;
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.05);
+  --alias-space: var(--space-4);
+  --cycle-a: var(--cycle-b);
+  --cycle-b: var(--cycle-a);
+  --alias-forward: var(--brand-oklch);
+  --brand-oklch: oklch(0.6 0.2 250);
+  --bg-rgb: rgb(255 255 255);
+  --bg-named: rebeccapurple;
+  --bg-mix: color-mix(in srgb, var(--brand-oklch) 80%, black);
+}
+`
+    expect(parseDesignTokens(css)).toEqual([
+      { name: '--alias-forward', value: 'var(--brand-oklch)' },
+      { name: '--brand-oklch', value: 'oklch(0.6 0.2 250)' },
+      { name: '--bg-rgb', value: 'rgb(255 255 255)' },
+      { name: '--bg-named', value: 'rebeccapurple' },
+      { name: '--bg-mix', value: 'color-mix(in srgb, var(--brand-oklch) 80%, black)' },
+    ])
+  })
+
   it('returns an empty array when no custom properties are present', () => {
     expect(parseDesignTokens('body { color: red; }')).toEqual([])
     expect(parseDesignTokens('')).toEqual([])

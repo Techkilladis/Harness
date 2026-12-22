@@ -17,6 +17,7 @@ import type {
   CanvasFrame,
   CanvasOpenResult,
   CanvasStyleProperty,
+  DesignToken,
   FrameDeletePatchResult,
   FrameFilePatchResult,
   FramePosition,
@@ -307,7 +308,7 @@ export interface HarnessApi {
       frameFile: string,
       target: { offset: number; html: string; dataId?: string },
     ): Promise<FrameRestorePatchResult>
-    onChanged(listener: (frames: CanvasFrame[]) => void): () => void
+    onChanged(listener: (payload: { frames: CanvasFrame[]; tokens: DesignToken[] }) => void): () => void
   }
   storage: {
     getStats(): Promise<StorageStats>

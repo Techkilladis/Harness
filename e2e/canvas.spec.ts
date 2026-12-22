@@ -565,18 +565,32 @@ test('Colour and delete: tokens.css writes var(--token), hex picker without toke
     await expect
       .poll(() => readFileSync(mobilePath, 'utf8'), { timeout: 5000 })
       .toMatch(/<h1 data-id="el-[0-9a-f]+" style="color: var\(--canvas-accent\)">Sign in<\/h1>/)
+    await expect(overlay).toHaveAttribute('data-frozen', 'true', { timeout: 5000 })
+
+    // Also set background-color via --canvas-surface swatch
+    const headingBoxBg = await mobileFrame.locator('h1').boundingBox()
+    expect(headingBoxBg).not.toBeNull()
+    await new Promise((r) => setTimeout(r, 1100))
+    await win.mouse.click(headingBoxBg!.x + headingBoxBg!.width / 2, headingBoxBg!.y + headingBoxBg!.height / 2)
+    await expect(commentDialog).toBeVisible()
+    await commentDialog.getByRole('tab', { name: 'Colour' }).click()
+    await colourDialog.getByRole('button', { name: 'Set Background colour to --canvas-surface' }).click()
+    await expect(colourDialog).toBeHidden()
+
+    await expect
+      .poll(() => readFileSync(mobilePath, 'utf8'), { timeout: 5000 })
+      .toMatch(/<h1 data-id="el-[0-9a-f]+" style="color: var\(--canvas-accent\); background-color: var\(--canvas-surface\)">Sign in<\/h1>/)
     const afterStyle = readFileSync(mobilePath, 'utf8')
     await expect(overlay).toHaveAttribute('data-frozen', 'true', { timeout: 5000 })
 
-    // Delete h1 via popover Delete button
+    // Delete h1 directly from the top-level Delete button (no need to switch to Colour tab)
     const headingBox2 = await mobileFrame.locator('h1').boundingBox()
     expect(headingBox2).not.toBeNull()
     await new Promise((r) => setTimeout(r, 1100))
     await win.mouse.click(headingBox2!.x + headingBox2!.width / 2, headingBox2!.y + headingBox2!.height / 2)
     await expect(commentDialog).toBeVisible()
-    await commentDialog.getByRole('tab', { name: 'Colour' }).click()
     await canvas.getByRole('button', { name: 'Delete element' }).click()
-    await expect(colourDialog).toBeHidden()
+    await expect(commentDialog).toBeHidden()
 
     await expect
       .poll(() => readFileSync(mobilePath, 'utf8'), { timeout: 5000 })
@@ -589,7 +603,36 @@ test('Colour and delete: tokens.css writes var(--token), hex picker without toke
       .poll(() => readFileSync(mobilePath, 'utf8'), { timeout: 5000 })
       .toBe(afterStyle)
 
-    // Ctrl+Z again reverts the colour style attribute
+    // Ctrl+Shift+Z redoes the delete
+    await new Promise((r) => setTimeout(r, 1100))
+    await win.keyboard.press('Control+Shift+Z')
+    await expect
+      .poll(() => readFileSync(mobilePath, 'utf8'), { timeout: 5000 })
+      .not.toContain('Sign in')
+
+    // Ctrl+Z restores deleted element, then reverts background-color and color
+    await new Promise((r) => setTimeout(r, 1100))
+    await win.keyboard.press('Control+z')
+    await expect
+      .poll(() => readFileSync(mobilePath, 'utf8'), { timeout: 5000 })
+      .toBe(afterStyle)
+
+    await new Promise((r) => setTimeout(r, 1100))
+    await win.keyboard.press('Control+z')
+    await expect
+      .poll(() => readFileSync(mobilePath, 'utf8'), { timeout: 5000 })
+      .toMatch(/<h1 data-id="el-[0-9a-f]+" style="color: var\(--canvas-accent\)">Sign in<\/h1>/)
+
+    // Ctrl+Shift+Z redoes background-color
+    await new Promise((r) => setTimeout(r, 1100))
+    await win.keyboard.press('Control+Shift+Z')
+    await expect
+      .poll(() => readFileSync(mobilePath, 'utf8'), { timeout: 5000 })
+      .toBe(afterStyle)
+
+    // Undo both style edits back to unstyled h1
+    await new Promise((r) => setTimeout(r, 1100))
+    await win.keyboard.press('Control+z')
     await new Promise((r) => setTimeout(r, 1100))
     await win.keyboard.press('Control+z')
     await expect

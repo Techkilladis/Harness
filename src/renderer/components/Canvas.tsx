@@ -256,8 +256,9 @@ export function Canvas({ folder }: CanvasProps) {
       setFramesLoaded(true)
       setPointerFiles(result.instructionFiles)
     })
-    const unsubscribe = window.harness.canvas.onChanged((nextFrames) => {
+    const unsubscribe = window.harness.canvas.onChanged(({ frames: nextFrames, tokens: nextTokens }) => {
       if (!active) return
+      setDesignTokens(nextTokens)
       if (frameDragRef.current) {
         pendingFramesRef.current = nextFrames
         return
@@ -397,49 +398,49 @@ export function Canvas({ folder }: CanvasProps) {
       const result = event.shiftKey ? redoCanvasHistory(historyRef.current) : undoCanvasHistory(historyRef.current)
       if (!result.entry) return
       event.preventDefault()
-      if (result.entry.kind === 'move') {
-        historyRef.current = result.history
-        moveFrameAndSave(result.entry.frame, event.shiftKey ? result.entry.to : result.entry.from)
-      } else if (result.entry.kind === 'text') {
-        const entry = result.entry
-        const nextHistory = result.history
-        const nextText = event.shiftKey ? entry.to : entry.from
-        void window.harness.canvas
-          .patchText(folder, entry.file, {
-            selector: `[data-id=${JSON.stringify(entry.dataId)}]`,
-            dataId: entry.dataId,
-            text: nextText,
-          })
+      const nextHistory = result.history
+      const applyHistoryPatch = (
+        action: Promise<{ status: 'error'; message: string } | { status: string }>,
+        label: string,
+      ) => {
+        void action
           .then((patchResult) => {
-            if (patchResult.status === 'error') {
+            if (patchResult.status === 'error' && 'message' in patchResult) {
               showToastError(patchResult.message)
               return
             }
             historyRef.current = nextHistory
           })
-          .catch((error: unknown) => console.error('Failed to undo/redo canvas text edit:', error))
+          .catch((error: unknown) => console.error(`Failed to undo/redo canvas ${label}:`, error))
+      }
+      if (result.entry.kind === 'move') {
+        historyRef.current = nextHistory
+        moveFrameAndSave(result.entry.frame, event.shiftKey ? result.entry.to : result.entry.from)
+      } else if (result.entry.kind === 'text') {
+        const entry = result.entry
+        const nextText = event.shiftKey ? entry.to : entry.from
+        applyHistoryPatch(
+          window.harness.canvas.patchText(folder, entry.file, {
+            selector: `[data-id=${JSON.stringify(entry.dataId)}]`,
+            dataId: entry.dataId,
+            text: nextText,
+          }),
+          'text edit',
+        )
       } else if (result.entry.kind === 'style') {
         const entry = result.entry
-        const nextHistory = result.history
         const nextValue = event.shiftKey ? entry.to : entry.from
-        void window.harness.canvas
-          .patchStyle(folder, entry.file, {
+        applyHistoryPatch(
+          window.harness.canvas.patchStyle(folder, entry.file, {
             selector: `[data-id=${JSON.stringify(entry.dataId)}]`,
             dataId: entry.dataId,
             property: entry.property,
             value: nextValue,
-          })
-          .then((patchResult) => {
-            if (patchResult.status === 'error') {
-              showToastError(patchResult.message)
-              return
-            }
-            historyRef.current = nextHistory
-          })
-          .catch((error: unknown) => console.error('Failed to undo/redo canvas style edit:', error))
+          }),
+          'style edit',
+        )
       } else if (result.entry.kind === 'delete') {
         const entry = result.entry
-        const nextHistory = result.history
         const action = event.shiftKey
           ? window.harness.canvas.deleteElement(folder, entry.file, {
               selector: entry.selector,
@@ -450,15 +451,7 @@ export function Canvas({ folder }: CanvasProps) {
               html: entry.html,
               ...(entry.dataId ? { dataId: entry.dataId } : {}),
             })
-        void action
-          .then((patchResult) => {
-            if (patchResult.status === 'error') {
-              showToastError(patchResult.message)
-              return
-            }
-            historyRef.current = nextHistory
-          })
-          .catch((error: unknown) => console.error('Failed to undo/redo canvas element delete:', error))
+        applyHistoryPatch(action, 'element delete')
       }
     }
     window.addEventListener('keydown', onKeyDown)
@@ -624,55 +617,48 @@ export function Canvas({ folder }: CanvasProps) {
     return true
   }
 
-  async function handleStyleChange(property: CanvasStyleProperty, nextValue: string) {
-    if (!pending || pending.target.kind !== 'element' || submitting) return
+  async function runPopoverAction(action: (isStale: () => boolean) => Promise<boolean>) {
+    if (submitting) return
     const gen = popoverGenRef.current
     const sessionGen = selectSessionGenRef.current
+    const isStale = () => popoverGenRef.current !== gen || selectSessionGenRef.current !== sessionGen
     setSubmitting(true)
     try {
-      const ok = await applyStyleEdit(
-        pending.frame,
-        targetForNode(pending.target.selector, pending.target.node),
-        property,
-        nextValue,
-      )
-      if (popoverGenRef.current !== gen || selectSessionGenRef.current !== sessionGen) return
-      if (ok) dismissPending()
+      const ok = await action(isStale)
+      if (!isStale() && ok) dismissPending()
     } finally {
-      if (popoverGenRef.current === gen && selectSessionGenRef.current === sessionGen) {
-        setSubmitting(false)
-      }
+      if (!isStale()) setSubmitting(false)
     }
   }
 
+  async function handleStyleChange(property: CanvasStyleProperty, nextValue: string) {
+    if (!pending || pending.target.kind !== 'element') return
+    const { frame, target } = pending
+    await runPopoverAction(() => applyStyleEdit(frame, targetForNode(target.selector, target.node), property, nextValue))
+  }
+
   async function handleDeleteElement() {
-    if (!pending || pending.target.kind !== 'element' || !folder || submitting) return
-    const gen = popoverGenRef.current
-    const sessionGen = selectSessionGenRef.current
+    if (!pending || pending.target.kind !== 'element' || !folder) return
+    const { frame } = pending
     const target = targetForNode(pending.target.selector, pending.target.node)
-    setSubmitting(true)
-    try {
-      const patchResult = await window.harness.canvas.deleteElement(folder, pending.frame.file, target)
-      if (popoverGenRef.current !== gen || selectSessionGenRef.current !== sessionGen) return
+    await runPopoverAction(async (isStale) => {
+      const patchResult = await window.harness.canvas.deleteElement(folder, frame.file, target)
+      if (isStale()) return false
       if (patchResult.status === 'error') {
         showToastError(patchResult.message)
-        return
+        return false
       }
       historyRef.current = pushCanvasHistory(historyRef.current, {
         kind: 'delete',
-        frame: pending.frame.name,
-        file: pending.frame.file,
+        frame: frame.name,
+        file: frame.file,
         selector: target.selector,
         ...(patchResult.dataId ? { dataId: patchResult.dataId } : {}),
         offset: patchResult.offset,
         html: patchResult.html,
       })
-      dismissPending()
-    } finally {
-      if (popoverGenRef.current === gen && selectSessionGenRef.current === sessionGen) {
-        setSubmitting(false)
-      }
-    }
+      return true
+    })
   }
 
   async function submitTextEdit(event: FormEvent) {
@@ -1283,33 +1269,44 @@ export function Canvas({ folder }: CanvasProps) {
             <span className="canvas-annotation-target" title={pending.target.selector}>{pending.target.selector}</span>
           </div>
           {pending.target.kind === 'element' && (
-            <div className="canvas-popover-tabs" role="tablist" aria-label="Element action">
+            <div className="canvas-popover-tabs-row">
+              <div className="canvas-popover-tabs" role="tablist" aria-label="Element action">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={popoverTab === 'comment'}
+                  className={`canvas-popover-tab${popoverTab === 'comment' ? ' active' : ''}`}
+                  onClick={() => setPopoverTab('comment')}
+                >
+                  Comment
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={popoverTab === 'text'}
+                  className={`canvas-popover-tab${popoverTab === 'text' ? ' active' : ''}`}
+                  onClick={() => setPopoverTab('text')}
+                >
+                  Text
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={popoverTab === 'colour'}
+                  className={`canvas-popover-tab${popoverTab === 'colour' ? ' active' : ''}`}
+                  onClick={() => setPopoverTab('colour')}
+                >
+                  Colour
+                </button>
+              </div>
               <button
                 type="button"
-                role="tab"
-                aria-selected={popoverTab === 'comment'}
-                className={`canvas-popover-tab${popoverTab === 'comment' ? ' active' : ''}`}
-                onClick={() => setPopoverTab('comment')}
+                className="canvas-banner-btn danger"
+                aria-label="Delete element"
+                disabled={submitting}
+                onClick={() => void handleDeleteElement()}
               >
-                Comment
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={popoverTab === 'text'}
-                className={`canvas-popover-tab${popoverTab === 'text' ? ' active' : ''}`}
-                onClick={() => setPopoverTab('text')}
-              >
-                Text
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={popoverTab === 'colour'}
-                className={`canvas-popover-tab${popoverTab === 'colour' ? ' active' : ''}`}
-                onClick={() => setPopoverTab('colour')}
-              >
-                Colour
+                Delete
               </button>
             </div>
           )}
@@ -1322,21 +1319,25 @@ export function Canvas({ folder }: CanvasProps) {
                 return (
                   <div key={property} className="canvas-colour-group">
                     <span className="canvas-colour-label">{label}</span>
-                    {designTokens.length > 0 ? (
-                      <div className="canvas-token-swatches" role="group" aria-label={`${label} tokens`}>
-                        {designTokens.map((token) => (
-                          <button
-                            key={token.name}
-                            type="button"
-                            className="canvas-token-swatch"
-                            style={{ backgroundColor: token.value }}
-                            title={`${token.name}: ${token.value}`}
-                            aria-label={`Set ${label} to ${token.name}`}
-                            disabled={submitting}
-                            onClick={() => void handleStyleChange(property, `var(${token.name})`)}
-                          />
-                        ))}
-                      </div>
+                    {pending.frame.hasTokensCss ? (
+                      designTokens.length > 0 ? (
+                        <div className="canvas-token-swatches" role="group" aria-label={`${label} tokens`}>
+                          {designTokens.map((token) => (
+                            <button
+                              key={token.name}
+                              type="button"
+                              className="canvas-token-swatch"
+                              style={{ backgroundColor: token.value }}
+                              title={`${token.name}: ${token.value}`}
+                              aria-label={`Set ${label} to ${token.name}`}
+                              disabled={submitting}
+                              onClick={() => void handleStyleChange(property, `var(${token.name})`)}
+                            />
+                          ))}
+                        </div>
+                      ) : (
+                        <p className="canvas-colour-empty">No colour tokens found in tokens.css.</p>
+                      )
                     ) : (
                       <div className="canvas-colour-picker-row">
                         <input
@@ -1362,15 +1363,6 @@ export function Canvas({ folder }: CanvasProps) {
                 )
               })}
               <div className="canvas-annotation-actions">
-                <button
-                  type="button"
-                  className="canvas-banner-btn danger"
-                  aria-label="Delete element"
-                  disabled={submitting}
-                  onClick={() => void handleDeleteElement()}
-                >
-                  Delete
-                </button>
                 <button type="button" className="canvas-banner-btn" onClick={dismissPending}>
                   Close
                 </button>

@@ -84,7 +84,7 @@ export type FrameDeletePatchResult =
 
 export type FrameRestorePatchResult =
   | { status: 'patched'; dataId?: string }
-  | { status: 'error'; reason: 'missing' | 'invalid-offset'; message: string }
+  | { status: 'error'; reason: 'missing' | 'duplicate'; message: string }
 
 // Discriminated union so future edit kinds (text, colour, delete) share the same undo/redo stack.
 export type CanvasHistoryEntry =
@@ -176,8 +176,48 @@ export function normalizeStageMode(mode: unknown): StageMode {
 
 const CSS_COMMENT_RE = /\/\*[\s\S]*?\*\//g
 const CSS_CUSTOM_PROP_RE = /(--[a-zA-Z0-9_-]+)\s*:\s*([^;{}]+?)\s*(?:;|\})/g
+const HEX_COLOR_RE = /^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i
+const COLOR_FN_RE = /^(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color|color-mix|light-dark)\([\s\S]*\)$/i
+const VAR_REF_RE = /^var\(\s*(--[a-zA-Z0-9_-]+)(?:\s*,\s*([\s\S]+))?\s*\)$/i
+const CSS_NAMED_COLORS = new Set([
+  'aliceblue', 'antiquewhite', 'aqua', 'aquamarine', 'azure', 'beige', 'bisque', 'black', 'blanchedalmond', 'blue',
+  'blueviolet', 'brown', 'burlywood', 'cadetblue', 'chartreuse', 'chocolate', 'coral', 'cornflowerblue', 'cornsilk',
+  'crimson', 'currentcolor', 'cyan', 'darkblue', 'darkcyan', 'darkgoldenrod', 'darkgray', 'darkgreen', 'darkgrey',
+  'darkkhaki', 'darkmagenta', 'darkolivegreen', 'darkorange', 'darkorchid', 'darkred', 'darksalmon', 'darkseagreen',
+  'darkslateblue', 'darkslategray', 'darkslategrey', 'darkturquoise', 'darkviolet', 'deeppink', 'deepskyblue',
+  'dimgray', 'dimgrey', 'dodgerblue', 'firebrick', 'floralwhite', 'forestgreen', 'fuchsia', 'gainsboro', 'ghostwhite',
+  'gold', 'goldenrod', 'gray', 'green', 'greenyellow', 'grey', 'honeydew', 'hotpink', 'indianred', 'indigo', 'ivory',
+  'khaki', 'lavender', 'lavenderblush', 'lawngreen', 'lemonchiffon', 'lightblue', 'lightcoral', 'lightcyan',
+  'lightgoldenrodyellow', 'lightgray', 'lightgreen', 'lightgrey', 'lightpink', 'lightsalmon', 'lightseagreen',
+  'lightskyblue', 'lightslategray', 'lightslategrey', 'lightsteelblue', 'lightyellow', 'lime', 'limegreen', 'linen',
+  'magenta', 'maroon', 'mediumaquamarine', 'mediumblue', 'mediumorchid', 'mediumpurple', 'mediumseagreen',
+  'mediumslateblue', 'mediumspringgreen', 'mediumturquoise', 'mediumvioletred', 'midnightblue', 'mintcream',
+  'mistyrose', 'moccasin', 'navajowhite', 'navy', 'oldlace', 'olive', 'olivedrab', 'orange', 'orangered', 'orchid',
+  'palegoldenrod', 'palegreen', 'paleturquoise', 'palevioletred', 'papayawhip', 'peachpuff', 'peru', 'pink', 'plum',
+  'powderblue', 'purple', 'rebeccapurple', 'red', 'rosybrown', 'royalblue', 'saddlebrown', 'salmon', 'sandybrown',
+  'seagreen', 'seashell', 'sienna', 'silver', 'skyblue', 'slateblue', 'slategray', 'slategrey', 'snow', 'springgreen',
+  'steelblue', 'tan', 'teal', 'thistle', 'tomato', 'transparent', 'turquoise', 'violet', 'wheat', 'white', 'whitesmoke',
+  'yellow', 'yellowgreen',
+])
 
-/** Parses CSS custom properties (`--token: value`) from `design/tokens.css`, deduplicating by last declaration. */
+function isColorValue(value: string, allTokens: ReadonlyMap<string, string>, seen = new Set<string>()): boolean {
+  const trimmed = value.trim()
+  if (!trimmed) return false
+  if (HEX_COLOR_RE.test(trimmed) || COLOR_FN_RE.test(trimmed)) return true
+  if (CSS_NAMED_COLORS.has(trimmed.toLowerCase())) return true
+  const varMatch = VAR_REF_RE.exec(trimmed)
+  if (!varMatch) return false
+  const refName = varMatch[1]!
+  const fallback = varMatch[2]
+  if (seen.has(refName)) return false
+  const nextSeen = new Set(seen)
+  nextSeen.add(refName)
+  const target = allTokens.get(refName)
+  if (target !== undefined && isColorValue(target, allTokens, nextSeen)) return true
+  return fallback !== undefined && isColorValue(fallback, allTokens, nextSeen)
+}
+
+/** Parses colour CSS custom properties (`--token: value`) from `design/tokens.css`, deduplicating by last declaration. */
 export function parseDesignTokens(css: string): DesignToken[] {
   const cleaned = css.replace(CSS_COMMENT_RE, '')
   const map = new Map<string, string>()
@@ -186,7 +226,11 @@ export function parseDesignTokens(css: string): DesignToken[] {
     const value = match[2]!.trim()
     if (name && value) map.set(name, value)
   }
-  return [...map.entries()].map(([name, value]) => ({ name, value }))
+  const out: DesignToken[] = []
+  for (const [name, value] of map.entries()) {
+    if (isColorValue(value, map)) out.push({ name, value })
+  }
+  return out
 }
 
 /** Parses `<meta name="harness:frame" content="width=390">`, defaulting to 1440. */

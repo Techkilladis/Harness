@@ -513,10 +513,21 @@ describe('patchFrameDelete & patchFrameRestore (golden files)', () => {
     if (missRes.status === 'error') expect(missRes.reason).toBe('missing')
   })
 
-  it('reports invalid-offset when restoring past EOF', () => {
+  it('reports missing when restoring past EOF', () => {
     const res = patchFrameRestore('<body></body>', { offset: 999, html: '<p>x</p>' })
     expect(res.status).toBe('error')
-    if (res.status === 'error') expect(res.reason).toBe('invalid-offset')
+    if (res.status === 'error') expect(res.reason).toBe('missing')
+  })
+
+  it('refuses restore when target.html or target.dataId collides with an existing data-id', () => {
+    const current = '<body><p data-id="el-1">Existing</p></body>'
+    const resHtml = patchFrameRestore(current, { offset: 6, html: '<div><span data-id="el-1">Old</span></div>' })
+    expect(resHtml.status).toBe('error')
+    if (resHtml.status === 'error') expect(resHtml.reason).toBe('duplicate')
+
+    const resDataId = patchFrameRestore(current, { offset: 6, html: '<p>Old</p>', dataId: 'el-1' })
+    expect(resDataId.status).toBe('error')
+    if (resDataId.status === 'error') expect(resDataId.reason).toBe('duplicate')
   })
 
   it('deletes and restores on disk inside design/', () => {

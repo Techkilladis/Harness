@@ -1,7 +1,7 @@
 /// <reference lib="dom" />
 import { contextBridge, ipcRenderer } from 'electron'
 import type { LiveAnnotateEvent } from '../shared/annotations'
-import type { CanvasFrame } from '../shared/canvas'
+import type { CanvasFrame, DesignToken } from '../shared/canvas'
 import { AGENT_PORT_MESSAGE, IPC, type HarnessApi, type StageConsoleEvent } from '../shared/protocol'
 import type { CapturedRecordingInputEvent } from '../shared/recording'
 import type { RunCommandEvent } from '../shared/run-commands'
@@ -98,7 +98,8 @@ const api: HarnessApi = {
     deleteElement: (folder, frameFile, target) => ipcRenderer.invoke(IPC.canvasDeleteElement, folder, frameFile, target),
     restoreElement: (folder, frameFile, target) => ipcRenderer.invoke(IPC.canvasRestoreElement, folder, frameFile, target),
     onChanged: (listener) => {
-      const handler = (_event: Electron.IpcRendererEvent, frames: CanvasFrame[]) => listener(frames)
+      const handler = (_event: Electron.IpcRendererEvent, payload: { frames: CanvasFrame[]; tokens: DesignToken[] }) =>
+        listener(payload)
       ipcRenderer.on(IPC.canvasChanged, handler)
       return () => {
         ipcRenderer.removeListener(IPC.canvasChanged, handler)

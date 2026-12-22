@@ -420,7 +420,10 @@ void app.whenReady().then(() => {
   let activeCanvasProject: string | null = null
   const canvasWatcher = createCanvasWatcher(() => {
     if (!activeCanvasProject || window.isDestroyed()) return
-    window.webContents.send(IPC.canvasChanged, listCanvasFrames(activeCanvasProject))
+    window.webContents.send(IPC.canvasChanged, {
+      frames: listCanvasFrames(activeCanvasProject),
+      tokens: readDesignTokens(activeCanvasProject),
+    })
   })
   protocol.handle(CANVAS_PROTOCOL, (request) => {
     if (!activeCanvasProject) return new Response('No active Canvas project', { status: 404 })
@@ -445,7 +448,7 @@ void app.whenReady().then(() => {
     activeCanvasProject = folder
     const readmeCreated = ensureCanvasReadme(folder)
     const hasTokensCss = existsSync(join(folder, 'design', 'tokens.css'))
-    const tokens = hasTokensCss ? readDesignTokens(folder) : []
+    const tokens = readDesignTokens(folder)
     const instructionFiles = findInstructionFilesMissingPointer(folder)
     const frames = listCanvasFrames(folder)
     canvasWatcher.watch(folder)
