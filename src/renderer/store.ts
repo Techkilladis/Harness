@@ -28,7 +28,7 @@ import {
 import { cancelQueued, editQueued, enqueue, takeNext } from '../shared/prompt-queue'
 import type { ManualCanvasEdit, StageMode } from '../shared/canvas'
 import { findLocalUrls, markAllSeen, recordDetectedUrl, selectStageUrl, shouldAutoSwitch, type StageUrls } from '../shared/stage-urls'
-import type { WindowsStageStatus, WindowsWindowInfo } from '../shared/windows-stage'
+import { pickReattachWindow, type WindowsStageStatus, type WindowsWindowInfo } from '../shared/windows-stage'
 import {
   emptySavedRunCommands,
   toggleAutoStartId,
@@ -495,11 +495,7 @@ export const useHarness = create<HarnessState>((set, get) => ({
       if (saved.windowsTarget) {
         const windows = await window.harness.windowsStage.listWindows()
         if (get().project !== folder) return
-        const wantProc = saved.windowsTarget.processName.toLowerCase()
-        const wantTitle = saved.windowsTarget.title.toLowerCase()
-        const match = windows.find(
-          (w) => w.processName.toLowerCase() === wantProc && w.title.toLowerCase() === wantTitle,
-        )
+        const match = pickReattachWindow(windows, saved.windowsTarget)
         if (match) get().attachWindowsWindow(match)
       }
     })

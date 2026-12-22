@@ -1,5 +1,5 @@
 // Main owns windows and the Stage, and brokers MessagePorts between renderers and the Agent host.
-import { app, BrowserWindow, desktopCapturer, dialog, ipcMain, MessageChannelMain, protocol, shell, utilityProcess, WebContentsView } from 'electron'
+import { app, BrowserWindow, desktopCapturer, dialog, ipcMain, MessageChannelMain, protocol, screen, shell, utilityProcess, WebContentsView } from 'electron'
 import updaterPkg from 'electron-updater'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
@@ -621,7 +621,8 @@ void app.whenReady().then(() => {
   const syncWindowsOverlay = () => {
     if (window.isDestroyed() || !windowsOverlay.getActive()) return
     const contentBounds = window.getContentBounds()
-    const screenBounds = windowBoundsToScreen(contentBounds, lastWindowsBounds)
+    const dipBounds = windowBoundsToScreen(contentBounds, lastWindowsBounds)
+    const screenBounds = screen.dipToScreenRect(window, dipBounds)
     void windowsOverlay.sync({
       bounds: screenBounds,
       ownerHwnd: getOwnerHwnd(),
@@ -630,6 +631,10 @@ void app.whenReady().then(() => {
       visible: lastWindowsVisible,
     })
   }
+
+  // Lightweight poll detects user drags (snap-back) and unexpected closes of picker-attached windows.
+  const windowsSyncTimer = setInterval(syncWindowsOverlay, 350)
+  window.on('closed', () => clearInterval(windowsSyncTimer))
 
   window.on('move', syncWindowsOverlay)
   window.on('resize', syncWindowsOverlay)

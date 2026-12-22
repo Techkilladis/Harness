@@ -7,9 +7,8 @@ import type { StageBounds } from '../shared/protocol'
 import {
   hasWindowDrifted,
   isStageTooSmall,
-  pickReattachWindow,
-  type SavedWindowsTarget,
   type WindowsStageEvent,
+  type WindowsStageStatus,
   type WindowsWindowInfo,
 } from '../shared/windows-stage'
 
@@ -42,7 +41,6 @@ export interface WindowsOverlayController {
   listWindows(): Promise<WindowsWindowInfo[]>
   attach(window: WindowsWindowInfo): void
   attachByPid(pid: number, timeoutMs?: number): Promise<WindowsWindowInfo | null>
-  reattach(saved: SavedWindowsTarget): Promise<WindowsWindowInfo | null>
   detach(): void
   sync(args: Omit<SyncWindowArgs, 'hwnd'>): Promise<void>
   getActive(): WindowsWindowInfo | null
@@ -124,7 +122,13 @@ public static class HarnessWin32 {
             if (!IsIconic(hwnd)) ShowWindow(hwnd, SW_MINIMIZE);
             return true;
         }
-        if (!visible) return true;
+        if (!visible) {
+            IntPtr lowerOwner = new IntPtr(ownerVal);
+            if (lowerOwner != IntPtr.Zero && IsWindow(lowerOwner)) {
+                return SetWindowPos(hwnd, lowerOwner, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+            }
+            return true;
+        }
         if (IsIconic(hwnd)) ShowWindow(hwnd, SW_RESTORE);
         IntPtr owner = new IntPtr(ownerVal);
         // Never use HWND_TOPMOST: place just above Harness when focused, or below the window above Harness otherwise.
@@ -242,7 +246,7 @@ export function createWindowsOverlayController(
   const bridge = options.bridge ?? createPowerShellWin32Bridge()
   let active: WindowsWindowInfo | null = null
   let lastSyncedBounds: StageBounds | null = null
-  let lastStatus: WindowsStageEvent['type'] extends never ? never : string = 'idle'
+  let lastStatus: WindowsStageStatus = 'idle'
 
   const emitStatus = (event: Extract<WindowsStageEvent, { type: 'status' }>) => {
     lastStatus = event.status
@@ -270,14 +274,6 @@ export function createWindowsOverlayController(
         await new Promise((r) => setTimeout(r, 300))
       }
       return null
-    },
-
-    async reattach(saved) {
-      const windows = await bridge.list()
-      const match = pickReattachWindow(windows, saved)
-      if (!match) return null
-      this.attach(match)
-      return match
     },
 
     detach() {

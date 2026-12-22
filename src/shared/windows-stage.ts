@@ -20,7 +20,6 @@ export interface WindowsWindowInfo {
 export interface SavedWindowsTarget {
   processName: string
   title: string
-  commandId?: string
 }
 
 export type WindowsStageStatus = 'idle' | 'tracking' | 'too-small' | 'mirror-fallback' | 'closed'
@@ -97,6 +96,5 @@ export function normalizeSavedWindowsTarget(value: unknown): SavedWindowsTarget 
   return {
     processName: data.processName,
     title: data.title,
-    ...(typeof data.commandId === 'string' ? { commandId: data.commandId } : {}),
   }
 }

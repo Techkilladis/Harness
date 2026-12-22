@@ -190,7 +190,7 @@ export function Stage() {
       const { x, y, width, height } = element.getBoundingClientRect()
       if (windowsTarget) {
         window.harness.stage.setBounds({ x: 0, y: 0, width: 0, height: 0 })
-        window.harness.windowsStage.sync({ x, y, width, height }, !winPickerOpen && !runMenuOpen && !menuOpen)
+        window.harness.windowsStage.sync({ x, y, width, height }, !annotating && !winPickerOpen && !runMenuOpen && !menuOpen)
       } else {
         window.harness.stage.setBounds({ x, y, width, height })
       }
@@ -205,7 +205,7 @@ export function Stage() {
       window.harness.stage.setBounds({ x: 0, y: 0, width: 0, height: 0 })
       window.harness.windowsStage.sync({ x: 0, y: 0, width: 0, height: 0 }, false)
     }
-  }, [stageMode, windowsTarget, winPickerOpen, runMenuOpen, menuOpen])
+  }, [stageMode, windowsTarget, annotating, winPickerOpen, runMenuOpen, menuOpen])
 
   // An auto-loaded URL shows in the pill too.
   useEffect(() => {
@@ -1179,7 +1179,7 @@ function RunCommandsMenu(props: {
       setSelected((prev) => (prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]))
     return (
       <div ref={menu} className="url-menu run-menu" role="dialog" aria-label="Suggested Run Commands">
-        <p className="run-menu-title">Suggested from package.json</p>
+        <p className="run-menu-title">Suggested from package.json / *.csproj</p>
         <ul>
           {props.suggestions.map((cmd) => (
             <li key={cmd.id}>
@@ -1189,7 +1189,7 @@ function RunCommandsMenu(props: {
                   <span className="run-row-name">{cmd.name}</span>
                   <span className="run-row-cmd">{cmd.command}</span>
                 </span>
-                <span className="run-kind-tag">{cmd.kind === 'service' ? 'Service' : 'Web'}</span>
+                <span className="run-kind-tag">{cmd.kind === 'service' ? 'Service' : cmd.kind === 'windows' ? 'Windows' : 'Web'}</span>
               </label>
             </li>
           ))}
@@ -1246,7 +1246,7 @@ function RunCommandsMenu(props: {
                     {status === 'attached' ? ' · Attached' : status === 'failed' ? ' · Failed' : ''}
                   </span>
                 </span>
-                <span className="run-kind-tag">{cmd.kind === 'service' ? 'Service' : 'Web'}</span>
+                <span className="run-kind-tag">{cmd.kind === 'service' ? 'Service' : cmd.kind === 'windows' ? 'Windows' : 'Web'}</span>
               </button>
               <div className="run-entry-controls">
                 {isLive ? (

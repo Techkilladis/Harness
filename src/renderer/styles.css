@@ -3882,9 +3882,9 @@ button.canvas-pin {
   max-height: 300px;
   overflow-y: auto;
   padding: 6px;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-control);
   background: var(--surface);
-  box-shadow: var(--shadow-lg);
+  box-shadow: var(--shadow-menu);
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -3898,21 +3898,21 @@ button.canvas-pin {
   width: 100%;
   padding: 7px 10px;
   border: 0;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-control);
   background: transparent;
-  color: var(--ink);
+  color: var(--fg);
   font: inherit;
-  font-size: 12px;
+  font-size: 12.5px;
   text-align: left;
   cursor: pointer;
 }
 
 .windows-picker-item:hover {
-  background: var(--surface-2);
+  background: var(--hover);
 }
 
 .windows-picker-item.detach {
-  color: var(--danger);
+  color: var(--del);
   font-weight: 500;
 }
 
@@ -3925,8 +3925,8 @@ button.canvas-pin {
 
 .windows-picker-meta,
 .windows-picker-empty {
-  font-size: 11px;
-  color: var(--ink-muted);
+  font-size: 12.5px;
+  color: var(--fg-3);
 }
 
 .windows-picker-empty {
@@ -3950,13 +3950,26 @@ button.canvas-pin {
   padding: 6px 12px;
   border-radius: 999px;
   background: var(--surface);
-  color: var(--ink);
-  font-size: 12px;
-  box-shadow: var(--shadow-md);
+  color: var(--fg);
+  font-size: 12.5px;
 }
 
 .windows-stage-placeholder {
-  color: var(--ink-muted);
-  font-size: 13px;
+  color: var(--fg-2);
+  font-size: 14px;
   text-align: center;
+}
+
+.tray[data-windows-stage='true'] {
+  bottom: 12px;
+}
+
+.tray.tray-left[data-windows-stage='true'] {
+  left: 12px;
+  right: auto;
+}
+
+.tray.tray-right[data-windows-stage='true'] {
+  right: 12px;
+  left: auto;
 }
