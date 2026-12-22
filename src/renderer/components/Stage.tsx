@@ -1,11 +1,15 @@
-import { ChevronDown, Circle, Globe, Link2, MessageSquarePlus, Mic, MicOff, PanelLeft, PanelRight, Paperclip, Play, RotateCw, Square, Terminal, Trash2, X } from 'lucide-react'
+import { ChevronDown, Circle, Globe, Link2, MessageSquarePlus, Mic, MicOff, PanelLeft, PanelRight, Paperclip, Pause, Play, RotateCw, Square, Terminal, Trash2, X } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { resolveAnnotationTarget, type OverlayPin } from '../../shared/annotations'
 import {
+  computeRecordingElapsedMs,
   encodePcmWav,
   EVENT_KEYFRAME_OFFSET_SEC,
   formatRecordingTimer,
+  getRecordingLimitState,
   KEYFRAME_MAX_WIDTH,
+  RECORDING_MAX_SEC,
+  resolveRecordingTargetPanel,
   type ClickRing,
   type ContextPack,
   type RecordingEvent,
@@ -15,6 +19,7 @@ import type { RunCommand } from '../../shared/run-commands'
 import type { StageUrlEntry } from '../../shared/stage-urls'
 import { AGENT_NAMES } from '../agents'
 import { panelOptionLabel, useHarness } from '../store'
+import { RecordingChip } from './RecordingChip'
 import { Tray } from './Tray'
 
 /** How often an open dropdown re-checks which servers still answer. */
@@ -23,6 +28,10 @@ const SERVING_POLL_MS = 3000
 interface RecordSession {
   captureId: string
   startedAt: number
+  paused: boolean
+  pausedAt: number | null
+  totalPausedMs: number
+  autoStopping: boolean
   stillFrames: StillFrameInput[]
   events: RecordingEvent[]
   eventTimers: number[]
@@ -62,8 +71,6 @@ function teardownRecordSession(session: RecordSession): void {
   teardownAudio(session.audioStream, session.audioContext, session.audioProcessor)
   session.videoEl?.pause()
 }
-
-const resolveRecordingTarget = resolveAnnotationTarget
 
 /** The Stage: a URL bar over the native WebContentsView, which main positions on the viewport div. */
 export function Stage() {
@@ -107,6 +114,7 @@ export function Stage() {
   const [still, setStill] = useState<string | null>(null)
   const [annotating, setAnnotating] = useState(false)
   const [recording, setRecording] = useState(false)
+  const [recordingPaused, setRecordingPaused] = useState(false)
   const [recordingElapsedMs, setRecordingElapsedMs] = useState(0)
   const [recordingBusy, setRecordingBusy] = useState(false)
   const [micMuted, setMicMuted] = useState(false)
@@ -114,12 +122,16 @@ export function Stage() {
   const [audioDevices, setAudioDevices] = useState<MediaDeviceInfo[]>([])
   const micMutedRef = useRef(false)
   const recordSessionRef = useRef<RecordSession | null>(null)
+  const popoverOpenRef = useRef(false)
+  const toggleRecordingRef = useRef<() => void>(() => undefined)
+  const discardRecordingRef = useRef<() => void>(() => undefined)
 
   useEffect(() => {
     micMutedRef.current = micMuted
-    const stream = recordSessionRef.current?.audioStream
-    if (stream) {
-      for (const track of stream.getAudioTracks()) track.enabled = !micMuted
+    const session = recordSessionRef.current
+    if (session?.audioStream) {
+      const enabled = !micMuted && !session.paused
+      for (const track of session.audioStream.getAudioTracks()) track.enabled = enabled
     }
   }, [micMuted])
 
@@ -272,17 +284,50 @@ export function Stage() {
   useEffect(() => {
     if (!recording) return
     const timer = window.setInterval(() => {
-      const started = recordSessionRef.current?.startedAt
-      if (started) setRecordingElapsedMs(Date.now() - started)
+      const session = recordSessionRef.current
+      if (!session) return
+      const elapsed = computeRecordingElapsedMs({
+        startedAt: session.startedAt,
+        now: Date.now(),
+        pausedAt: session.pausedAt,
+        totalPausedMs: session.totalPausedMs,
+      })
+      setRecordingElapsedMs(elapsed)
+      if (!session.paused && !session.autoStopping && getRecordingLimitState(elapsed) === 'max') {
+        session.autoStopping = true
+        toggleRecordingRef.current()
+      }
     }, 250)
     return () => window.clearInterval(timer)
   }, [recording])
 
   useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.code === 'KeyR') {
+        event.preventDefault()
+        toggleRecordingRef.current()
+        return
+      }
+      if (event.key === 'Escape' && recordSessionRef.current && !popoverOpenRef.current) {
+        event.preventDefault()
+        discardRecordingRef.current()
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+
+  useEffect(() => {
     return window.harness.recording.onInputEvent((inputEvent) => {
       const session = recordSessionRef.current
-      if (!session) return
-      const timeSec = Math.max(0, (Date.now() - session.startedAt) / 1000)
+      if (!session || session.paused) return
+      const timeSec =
+        computeRecordingElapsedMs({
+          startedAt: session.startedAt,
+          now: Date.now(),
+          pausedAt: session.pausedAt,
+          totalPausedMs: session.totalPausedMs,
+        }) / 1000
       session.events.push({ timeSec, ...inputEvent })
       const clickRing: ClickRing | undefined =
         inputEvent.kind === 'click' && typeof inputEvent.x === 'number' && typeof inputEvent.y === 'number'
@@ -315,16 +360,79 @@ export function Stage() {
     })
   }, [])
 
+  function togglePauseRecording() {
+    const session = recordSessionRef.current
+    if (!session) return
+    const now = Date.now()
+    if (!session.paused) {
+      session.paused = true
+      session.pausedAt = now
+      if (session.recorder?.state === 'recording') session.recorder.pause()
+      if (session.audioStream) {
+        for (const track of session.audioStream.getAudioTracks()) track.enabled = false
+      }
+      setRecordingPaused(true)
+      setRecordingElapsedMs(
+        computeRecordingElapsedMs({
+          startedAt: session.startedAt,
+          now,
+          pausedAt: session.pausedAt,
+          totalPausedMs: session.totalPausedMs,
+        }),
+      )
+      return
+    }
+    if (session.pausedAt !== null) {
+      session.totalPausedMs += Math.max(0, now - session.pausedAt)
+    }
+    session.paused = false
+    session.pausedAt = null
+    if (session.recorder?.state === 'paused') session.recorder.resume()
+    if (session.audioStream) {
+      for (const track of session.audioStream.getAudioTracks()) track.enabled = !micMutedRef.current
+    }
+    setRecordingPaused(false)
+  }
+
+  function discardActiveRecording() {
+    const session = recordSessionRef.current
+    if (!session) return
+    recordSessionRef.current = null
+    setRecording(false)
+    setRecordingPaused(false)
+    setRecordingElapsedMs(0)
+    if (session.recorder && session.recorder.state !== 'inactive') {
+      session.recorder.stop()
+    }
+    teardownRecordSession(session)
+    const activeProject = useHarness.getState().project
+    if (activeProject) {
+      void window.harness.recording.discard(activeProject, session.captureId).catch(() => undefined)
+    }
+  }
+
   async function toggleRecording() {
     if (recordingBusy) return
-    if (recording) {
-      const session = recordSessionRef.current
-      if (!session || !project) return
+    const state = useHarness.getState()
+    const activeProject = state.project
+    const activeUrl = state.stageUrls.current
+    const session = recordSessionRef.current
+    if (session) {
+      if (!activeProject) return
       recordSessionRef.current = null
       setRecording(false)
+      setRecordingPaused(false)
       setRecordingBusy(true)
       try {
-        const durationSec = Math.max(0.1, (Date.now() - session.startedAt) / 1000)
+        const durationSec = Math.max(
+          0.1,
+          computeRecordingElapsedMs({
+            startedAt: session.startedAt,
+            now: Date.now(),
+            pausedAt: session.pausedAt,
+            totalPausedMs: session.totalPausedMs,
+          }) / 1000,
+        )
         const lastStill = await window.harness.recording.captureStill().catch(() => null)
         if (lastStill) session.stillFrames.push({ timeSec: durationSec, dataUrl: lastStill })
 
@@ -346,10 +454,10 @@ export function Stage() {
         teardownRecordSession(session)
 
         // Attach a Processing… chip immediately so Send can queue until the pack is ready.
-        const target = resolveRecordingTarget(
-          annotationTargetPanelId,
-          focusedPanelId,
-          panels.map((p) => p.id),
+        const target = resolveRecordingTargetPanel(
+          state.focusedPanelId,
+          state.lastFocusedPanelId,
+          state.panels.map((p) => p.id),
         )
         const attach = {
           add: (p: ContextPack) => (target ? addRecording(target, p) : addUnassignedRecording(p)),
@@ -362,7 +470,7 @@ export function Stage() {
           id: session.captureId,
           dir: '',
           durationSec,
-          ...(stageUrls.current ? { url: stageUrls.current } : {}),
+          ...(activeUrl ? { url: activeUrl } : {}),
           keyframes: [],
           transcript: [],
           events: [],
@@ -374,10 +482,10 @@ export function Stage() {
 
         try {
           const pack = await window.harness.recording.stop({
-            folder: project,
+            folder: activeProject,
             captureId: session.captureId,
             durationSec,
-            ...(stageUrls.current ? { url: stageUrls.current } : {}),
+            ...(activeUrl ? { url: activeUrl } : {}),
             ...(videoBytes ? { videoBytes } : {}),
             ...(wavBytes ? { wavBytes } : {}),
             stillFrames: session.stillFrames,
@@ -395,7 +503,7 @@ export function Stage() {
       return
     }
 
-    if (!project || !stageUrls.current) return
+    if (!activeProject || !activeUrl) return
     if (menuOpen) closeMenu()
     if (runMenuOpen) closeRunMenu()
     if (annotating) {
@@ -403,7 +511,7 @@ export function Stage() {
       window.harness.stage.stopAnnotate()
     }
 
-    const started = await window.harness.recording.start(project)
+    const started = await window.harness.recording.start(activeProject)
     const startedAt = Date.now()
     const stillFrames: { timeSec: number; dataUrl: string }[] = []
     const firstStill = await window.harness.recording.captureStill().catch(() => null)
@@ -433,6 +541,7 @@ export function Stage() {
       const source = audioContext.createMediaStreamSource(audioStream)
       audioProcessor = audioContext.createScriptProcessor(4096, 1, 1)
       audioProcessor.onaudioprocess = (event) => {
+        if (recordSessionRef.current?.paused) return
         const input = event.inputBuffer.getChannelData(0)
         // Push silence while muted so transcript timestamps stay aligned with the video clock.
         audioChunks.push(micMutedRef.current ? new Float32Array(input.length) : new Float32Array(input))
@@ -469,7 +578,7 @@ export function Stage() {
         const ctx = canvas.getContext('2d')
         const dpr = window.devicePixelRatio || 1
         drawTimer = window.setInterval(() => {
-          if (!ctx || !videoEl || videoEl.readyState < 2) return
+          if (!ctx || !videoEl || videoEl.readyState < 2 || recordSessionRef.current?.paused) return
           ctx.drawImage(videoEl, crop.x * dpr, crop.y * dpr, crop.width * dpr, crop.height * dpr, 0, 0, canvas.width, canvas.height)
         }, 100)
         canvasStream = canvas.captureStream(10)
@@ -484,10 +593,19 @@ export function Stage() {
     }
 
     const stillTimer = window.setInterval(() => {
+      const current = recordSessionRef.current
+      if (!current || current.paused || current.captureId !== started.captureId) return
       void window.harness.recording.captureStill().then((dataUrl) => {
-        if (dataUrl && recordSessionRef.current?.captureId === started.captureId) {
-          recordSessionRef.current.stillFrames.push({
-            timeSec: (Date.now() - startedAt) / 1000,
+        const live = recordSessionRef.current
+        if (dataUrl && live?.captureId === started.captureId && !live.paused) {
+          live.stillFrames.push({
+            timeSec:
+              computeRecordingElapsedMs({
+                startedAt: live.startedAt,
+                now: Date.now(),
+                pausedAt: live.pausedAt,
+                totalPausedMs: live.totalPausedMs,
+              }) / 1000,
             dataUrl,
           })
         }
@@ -497,6 +615,10 @@ export function Stage() {
     recordSessionRef.current = {
       captureId: started.captureId,
       startedAt,
+      paused: false,
+      pausedAt: null,
+      totalPausedMs: 0,
+      autoStopping: false,
       stillFrames,
       events: [],
       eventTimers: [],
@@ -513,8 +635,30 @@ export function Stage() {
       stillTimer,
       videoEl,
     }
+    setRecordingPaused(false)
     setRecordingElapsedMs(0)
     setRecording(true)
+  }
+
+  toggleRecordingRef.current = () => {
+    void toggleRecording()
+  }
+  discardRecordingRef.current = discardActiveRecording
+
+  async function handleRecordingPopoverChange(open: boolean) {
+    if (popoverOpenRef.current === open) return
+    popoverOpenRef.current = open
+    if (open) {
+      const image = await window.harness.stage.pause()
+      if (!popoverOpenRef.current) {
+        window.harness.stage.resume()
+        return
+      }
+      setStill(image)
+    } else {
+      setStill(null)
+      window.harness.stage.resume()
+    }
   }
 
   useEffect(() => {
@@ -615,6 +759,16 @@ export function Stage() {
           <div className="record-pill-group">
             <button
               type="button"
+              className={`icon-button record-pause-btn${recordingPaused ? ' paused' : ''}`}
+              aria-label={recordingPaused ? 'Resume recording' : 'Pause recording'}
+              aria-pressed={recordingPaused}
+              title={recordingPaused ? 'Resume recording' : 'Pause recording'}
+              onClick={togglePauseRecording}
+            >
+              {recordingPaused ? <Play aria-hidden="true" /> : <Pause aria-hidden="true" />}
+            </button>
+            <button
+              type="button"
               className={`icon-button record-mute-btn${micMuted ? ' muted' : ''}`}
               aria-label={micMuted ? 'Unmute microphone' : 'Mute microphone'}
               aria-pressed={micMuted}
@@ -638,12 +792,17 @@ export function Stage() {
                 ))}
               </select>
             )}
+            {getRecordingLimitState(recordingElapsedMs) === 'warning' && (
+              <span className="record-warning-badge" role="status">
+                {formatRecordingTimer(Math.max(0, RECORDING_MAX_SEC * 1000 - recordingElapsedMs))} left
+              </span>
+            )}
             <button
               type="button"
-              className="record-pill"
+              className={`record-pill${recordingPaused ? ' paused' : ''}${getRecordingLimitState(recordingElapsedMs) === 'warning' ? ' warning' : ''}`}
               aria-label="Stop recording"
               aria-pressed="true"
-              title="Stop recording"
+              title="Stop recording (Ctrl+Shift+R) · Esc discards"
               onClick={() => void toggleRecording()}
             >
               <span className="record-dot" aria-hidden="true" />
@@ -658,25 +817,23 @@ export function Stage() {
             aria-label="Record"
             aria-pressed="false"
             disabled={!stageUrls.current || recordingBusy}
-            title={recordingBusy ? 'Building Context Pack…' : 'Record Stage'}
+            title={recordingBusy ? 'Building Context Pack…' : 'Record Stage (Ctrl+Shift+R)'}
             onClick={() => void toggleRecording()}
           >
             <Circle aria-hidden="true" />
           </button>
         )}
         {unassignedRecordings.length > 0 && (
-          <span className="recording-chip" role="status" aria-label="Waiting recordings">
-            <span className="recording-chip-label">
-              {unassignedRecordings.length} {unassignedRecordings.length === 1 ? 'recording' : 'recordings'} waiting
-            </span>
-            <button
-              type="button"
-              className="ghost attachment-remove"
-              aria-label="Discard waiting recording"
-              onClick={() => void discardUnassignedRecording(unassignedRecordings.at(-1)!.id)}
-            >
-              ×
-            </button>
+          <span className="stage-waiting-recordings" role="status" aria-label="Waiting recordings">
+            {unassignedRecordings.map((pack) => (
+              <RecordingChip
+                key={pack.id}
+                pack={pack}
+                removeLabel={`Discard waiting recording ${pack.id}`}
+                onPopoverChange={(open) => void handleRecordingPopoverChange(open)}
+                onRemove={() => void discardUnassignedRecording(pack.id)}
+              />
+            ))}
           </span>
         )}
         {panels.length > 0 && (

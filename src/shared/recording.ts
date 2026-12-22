@@ -86,6 +86,10 @@ export interface KeyframeCandidate {
 export const MAX_CONTEXT_PACK_KEYFRAMES = 20
 export const SCENE_CHANGE_THRESHOLD = 0.1
 export const KEYFRAME_MAX_WIDTH = 1280
+export const RECORDING_WARNING_SEC = 270
+export const RECORDING_MAX_SEC = 300
+export const RECORDING_PREVIEW_MAX_KEYFRAMES = 4
+export const RECORDING_PREVIEW_MAX_TRANSCRIPT_LINES = 3
 /** Offset before/after each input event when sampling event-driven keyframes. */
 export const EVENT_KEYFRAME_OFFSET_SEC = 0.15
 /** Normalized byte-distance threshold below which consecutive frames count as near-duplicates. */
@@ -93,6 +97,55 @@ export const DEDUPE_DISTANCE_THRESHOLD = 0.02
 export const DEFAULT_WHISPER_MODEL = 'ggml-base.en.bin'
 export const DEFAULT_WHISPER_MODEL_URL =
   `https://huggingface.co/ggerganov/whisper.cpp/resolve/main/${DEFAULT_WHISPER_MODEL}`
+
+export type RecordingLimitState = 'ok' | 'warning' | 'max'
+
+/** Classifies elapsed recording time against the 4:30 warning and 5:00 automatic stop. */
+export function getRecordingLimitState(elapsedMs: number): RecordingLimitState {
+  if (elapsedMs >= RECORDING_MAX_SEC * 1000) return 'max'
+  if (elapsedMs >= RECORDING_WARNING_SEC * 1000) return 'warning'
+  return 'ok'
+}
+
+/** Computes active recording duration in ms, excluding paused intervals. */
+export function computeRecordingElapsedMs(input: {
+  startedAt: number
+  now: number
+  pausedAt: number | null
+  totalPausedMs: number
+}): number {
+  const effectiveNow = input.pausedAt ?? input.now
+  return Math.max(0, effectiveNow - input.startedAt - input.totalPausedMs)
+}
+
+/** Resolves a Recording's target panel: focused panel, else last-focused, else first open panel, else null. */
+export function resolveRecordingTargetPanel(
+  focusedPanelId: string | null,
+  lastFocusedPanelId: string | null,
+  panelIds: readonly string[],
+): string | null {
+  if (focusedPanelId && panelIds.includes(focusedPanelId)) return focusedPanelId
+  if (lastFocusedPanelId && panelIds.includes(lastFocusedPanelId)) return lastFocusedPanelId
+  return panelIds[0] ?? null
+}
+
+/** Projects a ContextPack into the read-only chip popover preview (duration, first keyframes, transcript start). */
+export function formatRecordingPreview(
+  pack: ContextPack,
+  options: { maxKeyframes?: number; maxTranscriptLines?: number } = {},
+): {
+  durationLabel: string
+  keyframes: RecordingKeyframe[]
+  transcriptLines: TranscriptSegment[]
+} {
+  const maxKeyframes = options.maxKeyframes ?? RECORDING_PREVIEW_MAX_KEYFRAMES
+  const maxTranscriptLines = options.maxTranscriptLines ?? RECORDING_PREVIEW_MAX_TRANSCRIPT_LINES
+  return {
+    durationLabel: formatRecordingTimer(pack.durationSec * 1000),
+    keyframes: pack.keyframes.slice(0, Math.max(0, maxKeyframes)),
+    transcriptLines: pack.transcript.slice(0, Math.max(0, maxTranscriptLines)),
+  }
+}
 
 /** Parses whisper.cpp JSON output (`-oj`) into sorted `TranscriptSegment` items. */
 export function parseWhisperJson(raw: string): TranscriptSegment[] {

@@ -2,11 +2,17 @@ import { describe, expect, it } from 'vitest'
 import {
   buildContextMarkdown,
   computeEventKeyframeTimes,
+  computeRecordingElapsedMs,
   encodePcmWav,
   formatEventLabel,
   formatPromptWithRecordings,
+  formatRecordingPreview,
   formatRecordingTimer,
+  getRecordingLimitState,
   parseWhisperJson,
+  RECORDING_MAX_SEC,
+  RECORDING_WARNING_SEC,
+  resolveRecordingTargetPanel,
   selectKeyframes,
   type ContextPack,
   type KeyframeCandidate,
@@ -187,6 +193,78 @@ describe('recording helpers', () => {
     expect(picked.map((k) => [k.timeSec, k.reason, Boolean(k.clickRing)])).toEqual([
       [0, 'first', false],
       [0.8, 'event', true],
+    ])
+  })
+
+  it('tracks recording limit states: ok, warning at 4:30, and max at 5:00', () => {
+    expect(RECORDING_WARNING_SEC).toBe(270)
+    expect(RECORDING_MAX_SEC).toBe(300)
+    expect(getRecordingLimitState(0)).toBe('ok')
+    expect(getRecordingLimitState(269_999)).toBe('ok')
+    expect(getRecordingLimitState(270_000)).toBe('warning')
+    expect(getRecordingLimitState(299_999)).toBe('warning')
+    expect(getRecordingLimitState(300_000)).toBe('max')
+    expect(getRecordingLimitState(350_000)).toBe('max')
+  })
+
+  it('computes recording elapsed time excluding paused intervals', () => {
+    expect(
+      computeRecordingElapsedMs({ startedAt: 1000, now: 5000, pausedAt: null, totalPausedMs: 0 }),
+    ).toBe(4000)
+    expect(
+      computeRecordingElapsedMs({ startedAt: 1000, now: 9000, pausedAt: 5000, totalPausedMs: 0 }),
+    ).toBe(4000)
+    expect(
+      computeRecordingElapsedMs({ startedAt: 1000, now: 12_000, pausedAt: null, totalPausedMs: 4000 }),
+    ).toBe(7000)
+    expect(
+      computeRecordingElapsedMs({ startedAt: 5000, now: 4000, pausedAt: null, totalPausedMs: 0 }),
+    ).toBe(0)
+  })
+
+  it('resolves Recording target to focused panel, else last-focused, else first, else null', () => {
+    expect(resolveRecordingTargetPanel('p2', 'p1', ['p1', 'p2', 'p3'])).toBe('p2')
+    expect(resolveRecordingTargetPanel(null, 'p2', ['p1', 'p2', 'p3'])).toBe('p2')
+    expect(resolveRecordingTargetPanel('closed', 'p2', ['p1', 'p2'])).toBe('p2')
+    expect(resolveRecordingTargetPanel(null, 'closed', ['p1', 'p2'])).toBe('p1')
+    expect(resolveRecordingTargetPanel(null, null, [])).toBeNull()
+  })
+
+  it('formats a read-only chip preview with duration, first keyframes, and transcript start', () => {
+    const pack: ContextPack = {
+      id: 'cap-preview',
+      dir: '/tmp/cap-preview',
+      durationSec: 12.4,
+      keyframes: Array.from({ length: 6 }, (_, i) => ({
+        filename: `keyframe-0${i + 1}.png`,
+        path: `/tmp/cap-preview/keyframe-0${i + 1}.png`,
+        timeSec: i * 2,
+        reason: i === 0 ? 'first' : i === 5 ? 'last' : 'scene',
+      })),
+      transcript: [
+        { startSec: 0.5, endSec: 2, text: 'First sentence' },
+        { startSec: 2.5, endSec: 4, text: 'Second sentence' },
+        { startSec: 4.5, endSec: 6, text: 'Third sentence' },
+        { startSec: 6.5, endSec: 8, text: 'Fourth sentence' },
+      ],
+      events: [],
+      contextMd: '# Recording Context Pack\n',
+      contextMdPath: '/tmp/cap-preview/context.md',
+      createdAt: 1,
+      status: 'ready',
+    }
+    const preview = formatRecordingPreview(pack)
+    expect(preview.durationLabel).toBe('0:12')
+    expect(preview.keyframes.map((k) => k.filename)).toEqual([
+      'keyframe-01.png',
+      'keyframe-02.png',
+      'keyframe-03.png',
+      'keyframe-04.png',
+    ])
+    expect(preview.transcriptLines.map((t) => t.text)).toEqual([
+      'First sentence',
+      'Second sentence',
+      'Third sentence',
     ])
   })
 })

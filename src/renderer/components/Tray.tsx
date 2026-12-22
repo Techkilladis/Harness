@@ -23,6 +23,7 @@ export function Tray() {
   const respondToPermission = useHarness((s) => s.respondToPermission)
   const dismissUsage = useHarness((s) => s.dismissUsage)
   const annotations = useHarness((s) => s.annotations)
+  const attachedRecordings = useHarness((s) => s.attachedRecordings)
   const project = useHarness((s) => s.project)
   const labels = { project, panels, sessionNames, sessions }
 
@@ -44,6 +45,7 @@ export function Tray() {
         const usageText = level !== 'ok' && !panel.usageDismissed ? usageNotice(AGENT_NAMES[panel.agent], level, resetsAt, formatResetTime) : null
         const overlap = overlapSummary(labels, panel.id)
         const waitingAnnotations = annotations.filter((a) => a.panelId === panel.id && a.status !== 'sent').length
+        const waitingRecordings = attachedRecordings[panel.id]?.length ?? 0
         return (
           <div
             key={panel.id}
@@ -77,6 +79,14 @@ export function Tray() {
                     title={`${waitingAnnotations} waiting annotation${waitingAnnotations === 1 ? '' : 's'}`}
                   >
                     {waitingAnnotations} {waitingAnnotations === 1 ? 'annotation' : 'annotations'}
+                  </span>
+                )}
+                {waitingRecordings > 0 && (
+                  <span
+                    className="panel-badge tray-card-recordings"
+                    title={`${waitingRecordings} waiting recording${waitingRecordings === 1 ? '' : 's'}`}
+                  >
+                    {waitingRecordings} {waitingRecordings === 1 ? 'recording' : 'recordings'}
                   </span>
                 )}
                 <span className={`tray-card-status${status === 'working' ? ' shimmer' : ''}`}>

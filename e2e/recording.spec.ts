@@ -244,3 +244,108 @@ test('Web clicks during recording are captured with their element and merged int
     await harness.close()
   }
 })
+
+test('Pause/Resume, Ctrl+Shift+R, Esc discard, and read-only chip popover work on the Stage', async () => {
+  const userData = tempDir()
+  const folder = tempDir()
+  const { harness, window, panel } = await openProject('test/fixtures/claude/two-turn-text.jsonl', 'Claude', {
+    userData,
+    folder,
+  })
+  try {
+    const urlInput = window.getByRole('textbox', { name: 'Stage URL' })
+    await urlInput.fill(fixtureUrl)
+    await urlInput.press('Enter')
+    await expect(window.getByRole('button', { name: 'Record' })).toBeEnabled()
+
+    // Start via Ctrl+Shift+R, pause/resume, then discard via Esc.
+    await window.keyboard.press('Control+Shift+R')
+    const stopBtn = window.getByRole('button', { name: 'Stop recording' })
+    await expect(stopBtn).toBeVisible()
+
+    const pauseBtn = window.getByRole('button', { name: 'Pause recording' })
+    await pauseBtn.click()
+    await expect(window.getByRole('button', { name: 'Resume recording' })).toHaveAttribute('aria-pressed', 'true')
+    await expect(stopBtn).toHaveClass(/paused/)
+
+    await window.getByRole('button', { name: 'Resume recording' }).click()
+    await expect(window.getByRole('button', { name: 'Pause recording' })).toHaveAttribute('aria-pressed', 'false')
+
+    await window.keyboard.press('Escape')
+    await expect(window.getByRole('button', { name: 'Record' })).toBeVisible()
+    await expect(panel.getByRole('list', { name: 'Recordings' })).toHaveCount(0)
+    expect(findCaptureDirs(userData)).toHaveLength(0)
+
+    // Start and stop via Ctrl+Shift+R, then inspect the read-only chip popover.
+    await window.keyboard.press('Control+Shift+R')
+    await expect(stopBtn).toBeVisible()
+    await window.waitForTimeout(300)
+    await window.keyboard.press('Control+Shift+R')
+
+    const chip = panel.getByRole('list', { name: 'Recordings' }).locator('.recording-chip')
+    await expect(chip).toBeVisible()
+    await expect(chip).toContainText('Recording ·')
+
+    await chip.locator('.recording-chip-trigger').click()
+    const popover = chip.getByRole('region', { name: 'Recording preview' })
+    await expect(popover).toBeVisible()
+    await expect(popover.locator('.recording-preview-duration')).toContainText(/\d+:\d{2}/)
+    await expect(popover.locator('.recording-preview-transcript')).toContainText('Transcript')
+
+    await window.keyboard.press('Escape')
+    await expect(popover).toHaveCount(0)
+  } finally {
+    await harness.close()
+  }
+})
+
+test('Recording targets last-focused panel in Tray (with badge) and waits on toolbar with no panel', async () => {
+  const userData = tempDir()
+  const folder = tempDir()
+  const { harness, window } = await openProject('test/fixtures/claude/two-turn-text.jsonl', 'Claude', {
+    userData,
+    folder,
+  })
+  try {
+    const urlInput = window.getByRole('textbox', { name: 'Stage URL' })
+    await urlInput.fill(fixtureUrl)
+    await urlInput.press('Enter')
+    await expect(window.getByRole('button', { name: 'Record' })).toBeEnabled()
+
+    // Hide the Dock so the panel sits in the Tray as the last-focused panel.
+    await window.keyboard.press('Control+b')
+    const trayCard = window.getByRole('region', { name: 'Tray' }).locator('.tray-card').first()
+    await expect(trayCard).toBeVisible()
+
+    await window.keyboard.press('Control+Shift+R')
+    await expect(window.getByRole('button', { name: 'Stop recording' })).toBeVisible()
+    await window.waitForTimeout(250)
+    await window.keyboard.press('Control+Shift+R')
+
+    await expect(trayCard.locator('.tray-card-recordings')).toContainText('1 recording')
+
+    // Restore the panel and verify the chip is attached there.
+    await trayCard.locator('.tray-card-body').click()
+    const restoredPanel = window.getByRole('region', { name: 'Claude Agent Panel' })
+    await expect(restoredPanel.getByRole('list', { name: 'Recordings' }).locator('.recording-chip')).toContainText('Recording ·')
+
+    // Close the only panel and record: chip should wait on the Stage toolbar.
+    await restoredPanel.getByRole('button', { name: 'More actions' }).click()
+    await window.getByRole('menuitem', { name: 'Close panel' }).click()
+    await expect(window.getByRole('region', { name: 'Claude Agent Panel' })).toHaveCount(0)
+
+    await window.keyboard.press('Control+Shift+R')
+    await expect(window.getByRole('button', { name: 'Stop recording' })).toBeVisible()
+    await window.waitForTimeout(250)
+    await window.keyboard.press('Control+Shift+R')
+
+    const waiting = window.getByRole('status', { name: 'Waiting recordings' })
+    await expect(waiting).toBeVisible()
+    await expect(waiting.locator('.recording-chip')).toContainText('Recording ·')
+
+    await waiting.getByRole('button', { name: /Discard waiting recording/ }).click()
+    await expect(waiting).toHaveCount(0)
+  } finally {
+    await harness.close()
+  }
+})

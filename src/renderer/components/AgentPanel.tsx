@@ -20,7 +20,8 @@ import {
   type SlashMenuEntry,
 } from '../../shared/composer'
 import { formatPromptWithLogs } from '../../shared/console'
-import { formatPromptWithRecordings, formatRecordingTimer, MAX_CONTEXT_PACK_KEYFRAMES, type ContextPack } from '../../shared/recording'
+import { formatPromptWithRecordings, MAX_CONTEXT_PACK_KEYFRAMES, type ContextPack } from '../../shared/recording'
+import { RecordingChip } from './RecordingChip'
 import { isUntestedVersion, TESTED_VERSIONS, usageNotice } from '../../shared/edge-signals'
 import { AGENT_NAMES, formatResetTime } from '../agents'
 import type { PanelState } from '../chat'
@@ -908,28 +909,15 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
         {panelRecordings.length > 0 && (
           <ul className="recording-chips" aria-label="Recordings">
             {panelRecordings.map((pack) => (
-              <li key={pack.id} className={`recording-chip${pack.status === 'processing' ? ' processing' : ''}`}>
-                {pack.keyframes[0]?.dataUrl && (
-                  <img className="recording-chip-thumb" src={pack.keyframes[0].dataUrl} alt="" />
-                )}
-                <span className="recording-chip-label">
-                  {pack.status === 'processing'
-                    ? queuedForRecording
-                      ? 'Processing… (queued to send)'
-                      : 'Processing…'
-                    : `Recording · ${formatRecordingTimer(pack.durationSec * 1000)} (${pack.keyframes.length} ${pack.keyframes.length === 1 ? 'keyframe' : 'keyframes'})`}
-                </span>
-                <button
-                  type="button"
-                  className="ghost attachment-remove"
-                  aria-label={`Remove recording ${pack.id}`}
-                  onClick={() => {
+              <li key={pack.id}>
+                <RecordingChip
+                  pack={pack}
+                  queued={queuedForRecording}
+                  onRemove={() => {
                     if (pack.status === 'processing') setQueuedForRecording(false)
                     void discardRecording(panel.id, pack.id)
                   }}
-                >
-                  ×
-                </button>
+                />
               </li>
             ))}
           </ul>

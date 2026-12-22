@@ -74,6 +74,8 @@ interface HarnessState {
   panels: PanelState[]
   dock: DockLayout
   focusedPanelId: string | null
+  /** Preserved across minimize/hide so Recordings still target the last-focused panel (P3.4). */
+  lastFocusedPanelId: string | null
   closedSession: ClosedSession | null
   /** Custom Harness display names for Sessions in the current project, keyed by sessionId. */
   sessionNames: Record<string, string>
@@ -260,6 +262,7 @@ export const useHarness = create<HarnessState>((set, get) => ({
   panels: [],
   dock: createEmptyDockLayout(),
   focusedPanelId: null,
+  lastFocusedPanelId: null,
   closedSession: null,
   sessionNames: {},
   sessions: { claude: [], codex: [], antigravity: [] },
@@ -306,6 +309,7 @@ export const useHarness = create<HarnessState>((set, get) => ({
       panels: [],
       dock: createEmptyDockLayout(),
       focusedPanelId: null,
+      lastFocusedPanelId: null,
       closedSession: null,
       sessionNames: {},
       sessions: { claude: [], codex: [], antigravity: [] },
@@ -354,7 +358,7 @@ export const useHarness = create<HarnessState>((set, get) => ({
       const panels = dock.panels.map((ref) => ({ ...newPanel(ref.id, ref.agent), sessionId: ref.sessionId }))
       const focusedPanelId = dock.areas[0]?.activePanelId ?? panels[0]?.id ?? null
       restoredLayoutProject = folder
-      set({ agentSettings: merged, dock, panels, focusedPanelId })
+      set({ agentSettings: merged, dock, panels, focusedPanelId, lastFocusedPanelId: focusedPanelId })
       for (const panel of panels) {
         sendToHost({
           type: 'open-panel',
@@ -419,6 +423,7 @@ export const useHarness = create<HarnessState>((set, get) => ({
       panels: [...panels, panel],
       dock: { ...addPanelToLayout(dock, ref, areaId), hidden: false },
       focusedPanelId: panel.id,
+      lastFocusedPanelId: panel.id,
       closedSession: null,
       ...(unassignedRecordings.length > 0
         ? {
@@ -440,17 +445,18 @@ export const useHarness = create<HarnessState>((set, get) => ({
       const area = dock.areas.find((a) => a.panelIds.includes(panelId))
       return {
         focusedPanelId: panelId,
+        lastFocusedPanelId: panelId,
         dock: area && area.activePanelId !== panelId ? setActivePanel(dock, area.id, panelId) : dock,
       }
     })
   },
 
   minimizePanel(panelId) {
-    set(({ dock, focusedPanelId }) => {
+    set(({ dock, focusedPanelId, lastFocusedPanelId }) => {
       const nextDock = minimizePanelInLayout(dock, panelId)
       if (nextDock === dock) return {}
       const nextFocused = focusedPanelId === panelId ? (nextDock.areas[0]?.activePanelId ?? null) : focusedPanelId
-      return { dock: nextDock, focusedPanelId: nextFocused }
+      return { dock: nextDock, focusedPanelId: nextFocused, lastFocusedPanelId: focusedPanelId ?? lastFocusedPanelId }
     })
   },
 
@@ -458,7 +464,7 @@ export const useHarness = create<HarnessState>((set, get) => ({
     set(({ dock }) => {
       const nextDock = restorePanelInLayout(dock, panelId)
       if (nextDock === dock) return {}
-      return { dock: nextDock, focusedPanelId: panelId }
+      return { dock: nextDock, focusedPanelId: panelId, lastFocusedPanelId: panelId }
     })
   },
 
@@ -466,15 +472,17 @@ export const useHarness = create<HarnessState>((set, get) => ({
     const target = get().panels.find((p) => p.id === panelId)
     if (!target) return
     sendToHost({ type: 'close-panel', panelId })
-    set(({ panels, dock, closedSession, focusedPanelId, annotations, annotationTargetPanelId }) => {
+    set(({ panels, dock, closedSession, focusedPanelId, lastFocusedPanelId, annotations, annotationTargetPanelId }) => {
       const remaining = panels.filter((p) => p.id !== panelId)
       const nextDock = removePanelFromLayout(dock, panelId)
       const nextFocused =
         focusedPanelId === panelId ? (nextDock.areas[0]?.activePanelId ?? remaining[0]?.id ?? null) : focusedPanelId
+      const nextLastFocused = lastFocusedPanelId === panelId ? nextFocused : lastFocusedPanelId
       return {
         panels: remaining,
         dock: nextDock,
         focusedPanelId: nextFocused,
+        lastFocusedPanelId: nextLastFocused,
         annotations: annotations.filter((a) => a.status === 'sent' || a.panelId !== panelId),
         annotationTargetPanelId: annotationTargetPanelId === panelId ? null : annotationTargetPanelId,
         closedSession: target.sessionId ? { agent: target.agent, sessionId: target.sessionId } : closedSession,
@@ -513,11 +521,19 @@ export const useHarness = create<HarnessState>((set, get) => ({
   },
 
   selectTab(areaId, panelId) {
-    set(({ dock }) => ({ dock: setActivePanel(dock, areaId, panelId), focusedPanelId: panelId }))
+    set(({ dock }) => ({
+      dock: setActivePanel(dock, areaId, panelId),
+      focusedPanelId: panelId,
+      lastFocusedPanelId: panelId,
+    }))
   },
 
   movePanel(panelId, targetAreaId) {
-    set(({ dock }) => ({ dock: movePanelToArea(dock, panelId, targetAreaId), focusedPanelId: panelId }))
+    set(({ dock }) => ({
+      dock: movePanelToArea(dock, panelId, targetAreaId),
+      focusedPanelId: panelId,
+      lastFocusedPanelId: panelId,
+    }))
   },
 
   reopenSession() {
@@ -530,6 +546,7 @@ export const useHarness = create<HarnessState>((set, get) => ({
       panels: [...panels, panel],
       dock: { ...addPanelToLayout(dock, ref), hidden: false },
       focusedPanelId: panel.id,
+      lastFocusedPanelId: panel.id,
       closedSession: null,
     }))
     sendToHost({
@@ -553,6 +570,7 @@ export const useHarness = create<HarnessState>((set, get) => ({
       panels: prev.map((p) => (p.id === panelId ? replacement : p)),
       dock: replacePanelInLayout(dock, panelId, { id: replacement.id, agent: replacement.agent, sessionId: null }),
       focusedPanelId: replacement.id,
+      lastFocusedPanelId: replacement.id,
     }))
     sendToHost({ type: 'open-panel', panelId: replacement.id, agent: replacement.agent, cwd: project, ...settings })
   },
@@ -565,6 +583,7 @@ export const useHarness = create<HarnessState>((set, get) => ({
     if (existing) {
       set(({ dock }) => ({
         focusedPanelId: existing.id,
+        lastFocusedPanelId: existing.id,
         dock: restorePanelInLayout(dock, existing.id),
       }))
       return
@@ -576,6 +595,7 @@ export const useHarness = create<HarnessState>((set, get) => ({
       panels: prev.map((p) => (p.id === panelId ? replacement : p)),
       dock: replacePanelInLayout(dock, panelId, { id: replacement.id, agent: replacement.agent, sessionId }),
       focusedPanelId: replacement.id,
+      lastFocusedPanelId: replacement.id,
     }))
     sendToHost({ type: 'open-panel', panelId: replacement.id, agent: replacement.agent, cwd: project, sessionId, ...settings })
   },
@@ -814,6 +834,7 @@ export const useHarness = create<HarnessState>((set, get) => ({
       panels: [...panels, panel],
       dock: { ...addPanelToLayout(dock, ref), hidden: false },
       focusedPanelId: panel.id,
+      lastFocusedPanelId: panel.id,
       closedSession: null,
       annotations: current.map((a) =>
         a.panelId === fromPanelId && a.status !== 'sent' ? { ...a, panelId: panel.id } : a,

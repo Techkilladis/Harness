@@ -372,11 +372,14 @@ void app.whenReady().then(() => {
   const captureHost = startCaptureHost()
   const { window, getStageViewport, captureStageStill, setRecordingActive } = createWindow(agentHost)
   const capturesDirFor = (folder: string) => join(projectDir(userData, folder), 'captures')
+  let activeCaptureId: string | null = null
 
   ipcMain.handle(IPC.recordingStart, (_event, folder: string) => {
+    const captureId = `cap-${Date.now()}-${randomBytes(3).toString('hex')}`
+    activeCaptureId = captureId
     setRecordingActive(true)
     return {
-      captureId: `cap-${Date.now()}-${randomBytes(3).toString('hex')}`,
+      captureId,
       sourceId: window.getMediaSourceId(),
       cropBounds: getStageViewport(),
       capturesDir: capturesDirFor(folder),
@@ -388,6 +391,7 @@ void app.whenReady().then(() => {
     projects.saveMicDeviceId(deviceId),
   )
   ipcMain.handle(IPC.recordingStop, (_event, payload: RecordingStopPayload) => {
+    if (activeCaptureId === payload.captureId) activeCaptureId = null
     setRecordingActive(false)
     return captureHost.buildPack({
       captureId: payload.captureId,
@@ -402,6 +406,10 @@ void app.whenReady().then(() => {
     })
   })
   ipcMain.handle(IPC.recordingDiscard, (_event, folder: string, captureId: string) => {
+    if (activeCaptureId === captureId) {
+      activeCaptureId = null
+      setRecordingActive(false)
+    }
     const target = join(capturesDirFor(folder), captureId)
     if (existsSync(target)) rmSync(target, { recursive: true, force: true })
     const agyCopy = join(folder, '.harness', 'tmp', captureId)

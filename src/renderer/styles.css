@@ -1128,14 +1128,170 @@ svg.lucide {
 }
 
 .recording-chip {
+  position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 2px;
   max-width: 100%;
-  padding: 4px 4px 4px 6px;
+  padding: 2px 4px 2px 2px;
   border-radius: var(--radius-control-l);
   background: var(--surface-2);
   font-size: 12.5px;
+}
+
+.recording-chip-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 2px 4px;
+  border: 0;
+  border-radius: calc(var(--radius-control-l) - 2px);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.recording-chip-trigger:disabled {
+  cursor: default;
+}
+
+.recording-chip-trigger:not(:disabled):hover {
+  background: var(--hover);
+}
+
+.recording-chip-popover {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 0;
+  z-index: 40;
+  width: 280px;
+  max-width: calc(100vw - 32px);
+  padding: 10px;
+  border-radius: var(--radius-control-l);
+  background: var(--surface);
+  box-shadow: var(--shadow-menu, 0 8px 24px rgb(0 0 0 / 0.18));
+  color: var(--fg);
+  font-size: 12px;
+}
+
+.stage-toolbar .recording-chip-popover {
+  top: calc(100% + 6px);
+  bottom: auto;
+  right: 0;
+  left: auto;
+}
+
+.recording-preview-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.recording-preview-title {
+  font-weight: 600;
+}
+
+.recording-preview-duration {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-2);
+}
+
+.recording-preview-keyframes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.recording-preview-frame {
+  margin: 0;
+}
+
+.recording-preview-frame img,
+.recording-preview-frame-empty {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  border-radius: 6px;
+  object-fit: cover;
+  background: var(--surface-2);
+}
+
+.recording-preview-frame figcaption {
+  margin-top: 2px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--fg-3);
+}
+
+.recording-preview-section {
+  display: block;
+  margin-bottom: 4px;
+  font-weight: 600;
+  color: var(--fg-2);
+}
+
+.recording-preview-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.recording-preview-lines li {
+  display: flex;
+  gap: 6px;
+  line-height: 1.35;
+}
+
+.recording-preview-time {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--fg-3);
+}
+
+.recording-preview-empty {
+  margin: 0;
+  color: var(--fg-3);
+}
+
+.record-pill.paused .record-dot {
+  animation: none;
+  background: var(--fg-3);
+}
+
+.record-pill.warning {
+  background: var(--del);
+  color: var(--bg);
+}
+
+.record-pill.warning .record-dot {
+  background: var(--bg);
+}
+
+.record-warning-badge {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--del);
+  white-space: nowrap;
+}
+
+.record-pause-btn.paused {
+  color: var(--fg);
+}
+
+.stage-waiting-recordings {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
 }
 
 .recording-chip-thumb {
@@ -1299,7 +1455,8 @@ svg.lucide {
   font-size: 11px;
 }
 
-.tray-card-annotations {
+.tray-card-annotations,
+.tray-card-recordings {
   background: var(--fg);
   color: var(--bg);
 }
