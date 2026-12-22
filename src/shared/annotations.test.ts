@@ -7,6 +7,8 @@ import {
   nextAnnotationIdFor,
   parseAnnotationsPrompt,
   planAnnotationImages,
+  reconcileCanvasPin,
+  reconcileCanvasPins,
   reconcilePinAttachment,
   resolveAllAnnotations,
   resolveAnnotation,
@@ -558,6 +560,63 @@ describe('Canvas annotations (frame kind and cross-Frame clamping)', () => {
     expect(parsed.annotations).toEqual([
       { id: 1, kind: 'frame', selector: 'design/home.html', comment: 'Increase vertical rhythm' },
       { id: 2, kind: 'element', selector: '[data-id="btn-1"]', source: 'design/home.html', comment: 'Make button primary' },
+    ])
+  })
+})
+
+describe('reconcileCanvasPin / reconcileCanvasPins', () => {
+  const sampleTree = (): FrozenTree => ({
+    url: 'harness-canvas://frame/mobile-login.html?v=2',
+    viewport: { width: 390, height: 700 },
+    nodes: [
+      { id: 1, parentId: null, tag: 'h1', selector: 'h1.title', dataId: 'el-aaa', outerHtml: '<h1 data-id="el-aaa">Sign in</h1>', rect: { x: 32.4, y: 88.6, width: 200, height: 36 }, depth: 1, order: 0 },
+      { id: 2, parentId: null, tag: 'h1', selector: '[data-id="el-bbb"]', dataId: 'el-bbb', outerHtml: '<h1 data-id="el-bbb">Other</h1>', rect: { x: 100, y: 300, width: 120, height: 32 }, depth: 1, order: 1 },
+      { id: 3, parentId: null, tag: 'button', selector: 'button.submit', outerHtml: '<button class="submit">Go</button>', rect: { x: 24, y: 210, width: 342, height: 44 }, depth: 1, order: 2 },
+    ],
+  })
+
+  it('re-attaches an element pin to its moved data-id node and ignores unrelated nodes', () => {
+    const pin = {
+      id: 1,
+      kind: 'element' as const,
+      selector: '[data-id="el-aaa"]',
+      dataId: 'el-aaa',
+      rect: { x: 20, y: 40, width: 180, height: 32 },
+    }
+    expect(reconcileCanvasPin(pin, sampleTree())).toEqual({ x: 32, y: 89, detached: false })
+  })
+
+  it('marks an element pin Detached when its data-id disappears even if another node shares the selector', () => {
+    const pin = {
+      id: 2,
+      kind: 'element' as const,
+      selector: 'h1.title',
+      dataId: 'el-missing',
+      rect: { x: 24, y: 64, width: 180, height: 32 },
+    }
+    expect(reconcileCanvasPin(pin, sampleTree())).toEqual({ x: 24, y: 64, detached: true })
+  })
+
+  it('falls back to selector matching when dataId is absent', () => {
+    const pin = {
+      id: 3,
+      kind: 'element' as const,
+      selector: 'button.submit',
+      rect: { x: 10, y: 10, width: 100, height: 30 },
+    }
+    expect(reconcileCanvasPin(pin, sampleTree())).toEqual({ x: 24, y: 210, detached: false })
+  })
+
+  it('keeps region, point, and frame pins attached (offsetting frame origin inside the frame)', () => {
+    const list = [
+      { id: 4, kind: 'region' as const, selector: 'region', rect: { x: 40, y: 80, width: 120, height: 60 } },
+      { id: 5, kind: 'point' as const, selector: 'point', rect: { x: 120, y: 200, width: 0, height: 0 } },
+      { id: 6, kind: 'frame' as const, selector: 'design/mobile-login.html', rect: { x: 0, y: 0, width: 390, height: 700 } },
+    ]
+    expect(reconcileCanvasPins(list, sampleTree())).toEqual([
+      { id: 4, x: 40, y: 80, detached: false },
+      { id: 5, x: 120, y: 200, detached: false },
+      { id: 6, x: 16, y: 16, detached: false },
     ])
   })
 })

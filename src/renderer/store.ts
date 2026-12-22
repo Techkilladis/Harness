@@ -170,6 +170,7 @@ interface HarnessState {
   resolveAnnotation(id: number): void
   resolveAllAnnotations(): void
   setDetachedPins(url: string, ids: readonly number[]): void
+  setFrameDetachedPins(frame: string, ids: readonly number[]): void
   clearPanelAnnotations(panelId: string): void
   setAnnotationTarget(panelId: string | null): void
   moveAnnotation(id: number, targetPanelId: string): void
@@ -224,6 +225,26 @@ let restoredLayoutProject: string | null = null
 let restoredAnnotationsProject: string | null = null
 /** The project whose saved Run Commands have been read back; nothing is saved before then. */
 let restoredRunCommandsProject: string | null = null
+
+function applyDetachedPins(
+  annotations: readonly Annotation[],
+  detachedPinIds: Record<number, boolean>,
+  matches: (annotation: Annotation) => boolean,
+  detachedSet: Set<number>,
+): { detachedPinIds: Record<number, boolean> } | Record<string, never> {
+  const next = { ...detachedPinIds }
+  let changed = false
+  for (const annotation of annotations) {
+    if (!matches(annotation)) continue
+    const isDetached = detachedSet.has(annotation.id)
+    if (Boolean(next[annotation.id]) !== isDetached) {
+      if (isDetached) next[annotation.id] = true
+      else delete next[annotation.id]
+      changed = true
+    }
+  }
+  return changed ? { detachedPinIds: next } : {}
+}
 
 function updatePanel(panelId: string, update: (panel: PanelState) => PanelState): void {
   useHarness.setState(({ panels }) => ({ panels: panels.map((panel) => (panel.id === panelId ? update(panel) : panel)) }))
@@ -810,20 +831,16 @@ export const useHarness = create<HarnessState>((set, get) => ({
 
   setDetachedPins(url, ids) {
     const detachedSet = new Set(ids)
-    set(({ annotations, detachedPinIds }) => {
-      const next = { ...detachedPinIds }
-      let changed = false
-      for (const annotation of annotations) {
-        if (annotation.url !== url) continue
-        const isDetached = detachedSet.has(annotation.id)
-        if (Boolean(next[annotation.id]) !== isDetached) {
-          if (isDetached) next[annotation.id] = true
-          else delete next[annotation.id]
-          changed = true
-        }
-      }
-      return changed ? { detachedPinIds: next } : {}
-    })
+    set(({ annotations, detachedPinIds }) =>
+      applyDetachedPins(annotations, detachedPinIds, (a) => a.url === url, detachedSet),
+    )
+  },
+
+  setFrameDetachedPins(frame, ids) {
+    const detachedSet = new Set(ids)
+    set(({ annotations, detachedPinIds }) =>
+      applyDetachedPins(annotations, detachedPinIds, (a) => a.frame === frame, detachedSet),
+    )
   },
 
   clearPanelAnnotations(panelId) {

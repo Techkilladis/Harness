@@ -3402,6 +3402,102 @@ details[open] > summary > .disclosure {
   touch-action: none;
 }
 
+.canvas-frame-pins {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  pointer-events: none;
+}
+
+.canvas-pin-anchor {
+  position: absolute;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+}
+
+.canvas-pin {
+  position: absolute;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--fg);
+  color: var(--bg);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  box-shadow: 0 2px 6px rgb(0 0 0 / 0.32);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+
+button.canvas-pin {
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.canvas-pin[data-pin-kind='point'] {
+  border: 1.5px solid var(--del);
+}
+
+.canvas-pin[data-pin-kind='region'] {
+  border: 1.5px solid var(--antigravity);
+}
+
+.canvas-pin[data-pin-status='sent'] {
+  background: var(--antigravity);
+  color: var(--on-add);
+}
+
+.canvas-pin[data-detached='true'] {
+  background: #92400e;
+  color: #fef3c7;
+  border: 1.5px dashed #fbbf24;
+  opacity: 0.92;
+}
+
+.canvas-pin-popover {
+  position: absolute;
+  top: 14px;
+  left: 0;
+  z-index: 15;
+  width: 200px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: var(--radius-control-l);
+  background: var(--bg);
+  color: var(--fg);
+  box-shadow: var(--shadow-menu);
+  font-size: 12px;
+  pointer-events: auto;
+  cursor: default;
+}
+
+.canvas-pin-popover-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.canvas-pin-popover-id {
+  font-family: var(--font-mono);
+  font-weight: 600;
+}
+
+.canvas-pin-popover-comment {
+  margin: 0;
+  color: var(--fg-2);
+  line-height: 1.35;
+}
+
 .canvas-select-highlight {
   position: absolute;
   border: 2px solid var(--del);

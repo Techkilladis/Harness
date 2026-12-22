@@ -420,3 +420,42 @@ export function reconcilePinAttachment(
   }
   return { x: pin.rect.x, y: pin.rect.y, detached: false }
 }
+
+export interface ReconciledCanvasPin {
+  id: number
+  x: number
+  y: number
+  detached: boolean
+}
+
+type CanvasPinInput = Pick<Annotation, 'kind' | 'rect' | 'selector'> & { dataId?: string }
+
+/** Reconciles a Canvas pin against a Frame's frozen tree, matching elements by `data-id` (selector fallback if absent). */
+export function reconcileCanvasPin(
+  pin: CanvasPinInput,
+  tree: FrozenTree | null,
+): { x: number; y: number; detached: boolean } {
+  if (pin.kind === 'frame') {
+    return {
+      x: Math.max(16, pin.rect.x),
+      y: Math.max(16, pin.rect.y),
+      detached: false,
+    }
+  }
+  if (pin.kind === 'element') {
+    const matched =
+      tree?.nodes.find((node) =>
+        pin.dataId ? node.dataId === pin.dataId : node.selector === pin.selector,
+      ) ?? null
+    return reconcilePinAttachment(pin, matched?.rect ?? null)
+  }
+  return reconcilePinAttachment(pin, null)
+}
+
+/** Reconciles all Canvas pins belonging to a Frame against that Frame's latest frozen tree. */
+export function reconcileCanvasPins(
+  pins: readonly (CanvasPinInput & { id: number })[],
+  tree: FrozenTree | null,
+): ReconciledCanvasPin[] {
+  return pins.map((pin) => ({ id: pin.id, ...reconcileCanvasPin(pin, tree) }))
+}

@@ -1,6 +1,8 @@
 import { Minus, Plus, RotateCcw } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState, type FormEvent, type PointerEvent as ReactPointerEvent, type WheelEvent as ReactWheelEvent } from 'react'
 import {
+  reconcileCanvasPin,
+  reconcileCanvasPins,
   resolveGesture,
   type FrozenTree,
   type OverlayAnnotationPayload,
@@ -99,7 +101,11 @@ interface PendingCanvasAnnotation {
 
 /** Pan/zoom board displaying `<project>/design/*.html` as sandboxed iframes (opaque origin, scripts on). */
 export function Canvas({ folder }: CanvasProps) {
+  const annotations = useHarness((s) => s.annotations)
+  const detachedPinIds = useHarness((s) => s.detachedPinIds)
   const addAnnotation = useHarness((s) => s.addAnnotation)
+  const resolveAnnotation = useHarness((s) => s.resolveAnnotation)
+  const setFrameDetachedPins = useHarness((s) => s.setFrameDetachedPins)
   const [frames, setFrames] = useState<CanvasFrame[]>([])
   const [heights, setHeights] = useState<Record<string, number>>({})
   const [pointerFiles, setPointerFiles] = useState<string[]>([])
@@ -109,6 +115,7 @@ export function Canvas({ folder }: CanvasProps) {
   const [hoverHighlight, setHoverHighlight] = useState<{ frame: string; rect: Rect; label: string } | null>(null)
   const [regionDrag, setRegionDrag] = useState<RegionDragState | null>(null)
   const [pending, setPending] = useState<PendingCanvasAnnotation | null>(null)
+  const [activePinId, setActivePinId] = useState<number | null>(null)
   const [comment, setComment] = useState('')
   const [toastError, setToastError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
@@ -125,6 +132,8 @@ export function Canvas({ folder }: CanvasProps) {
   const frozenSnapshotsRef = useRef<Map<string, string>>(new Map())
   const selectSessionGenRef = useRef(0)
   const popoverGenRef = useRef(0)
+  const canvasModeRef = useRef<CanvasMode>(canvasMode)
+  canvasModeRef.current = canvasMode
   const toastTimerRef = useRef<number | null>(null)
   const pendingFramesRef = useRef<CanvasFrame[] | null>(null)
   const historyRef = useRef<CanvasHistory>(createCanvasHistory())
@@ -197,6 +206,7 @@ export function Canvas({ folder }: CanvasProps) {
     setHoverHighlight(null)
     setRegionDrag(null)
     setPending(null)
+    setActivePinId(null)
     setComment('')
     clearToastError()
     historyRef.current = createCanvasHistory()
@@ -230,9 +240,7 @@ export function Canvas({ folder }: CanvasProps) {
     if (canvasMode !== 'select') {
       selectSessionGenRef.current += 1
       popoverGenRef.current += 1
-      pendingFreezeReqIdsRef.current.clear()
       frozenSnapshotsRef.current.clear()
-      setFrozenTrees({})
       setHoverHighlight(null)
       setRegionDrag(null)
       setPending(null)
@@ -244,11 +252,40 @@ export function Canvas({ folder }: CanvasProps) {
       return
     }
     for (const frame of frames) {
-      if (!pendingFreezeReqIdsRef.current.has(frame.name)) {
+      if (!frozenSnapshotsRef.current.has(frame.name)) {
         requestFreezeForFrame(frame.name)
       }
     }
   }, [canvasMode, clearToastError, frames, requestFreezeForFrame])
+
+  useEffect(() => {
+    for (const frame of frames) {
+      const hasPins = annotations.some((a) => a.frame === frame.file)
+      if (!hasPins) continue
+      if (!frozenTrees[frame.name] && !pendingFreezeReqIdsRef.current.has(frame.name)) {
+        requestFreezeForFrame(frame.name)
+      }
+    }
+  }, [annotations, frames, frozenTrees, requestFreezeForFrame])
+
+  useEffect(() => {
+    for (const frame of frames) {
+      const tree = frozenTrees[frame.name]
+      if (!tree) continue
+      const frameAnnotations = annotations.filter((a) => a.frame === frame.file)
+      const detachedIds = reconcileCanvasPins(frameAnnotations, tree)
+        .filter((pin) => pin.detached)
+        .map((pin) => pin.id)
+      setFrameDetachedPins(frame.file, detachedIds)
+    }
+  }, [annotations, frames, frozenTrees, setFrameDetachedPins])
+
+  useEffect(() => {
+    if (activePinId === null) return
+    if (!annotations.some((a) => a.id === activePinId && a.status === 'sent')) {
+      setActivePinId(null)
+    }
+  }, [activePinId, annotations])
 
   useEffect(() => {
     if (!folder) return
@@ -259,6 +296,11 @@ export function Canvas({ folder }: CanvasProps) {
         .catch((error: unknown) => console.error('Failed to save canvas positions:', error))
     }
     const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && activePinId !== null) {
+        event.preventDefault()
+        setActivePinId(null)
+        return
+      }
       if (event.key === 'Escape' && pending) {
         event.preventDefault()
         dismissPending()
@@ -278,7 +320,7 @@ export function Canvas({ folder }: CanvasProps) {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [dismissPending, folder, pending])
+  }, [activePinId, dismissPending, folder, pending])
 
   useEffect(() => {
     const onMessage = (event: MessageEvent<unknown>) => {
@@ -296,6 +338,7 @@ export function Canvas({ folder }: CanvasProps) {
         const frameName = data.frame
         if (data.requestId !== pendingFreezeReqIdsRef.current.get(frameName)) return
         setFrozenTrees((prev) => ({ ...prev, [frameName]: data.tree as FrozenTree }))
+        if (canvasModeRef.current !== 'select') return
         const gen = selectSessionGenRef.current
         const reqId = data.requestId
         void captureFrameSnapshot(frameName).then((snap) => {
@@ -525,7 +568,9 @@ export function Canvas({ folder }: CanvasProps) {
 
   function handlePointerDown(event: ReactPointerEvent<HTMLDivElement>) {
     if (event.button !== 0) return
-    if ((event.target as HTMLElement).closest('.canvas-frame, .canvas-controls, .canvas-mode-switch, .canvas-banner, .canvas-annotation-popover, .canvas-toast')) return
+    const target = event.target as HTMLElement
+    if (!target.closest('.canvas-pin, .canvas-pin-popover')) setActivePinId(null)
+    if (target.closest('.canvas-frame, .canvas-controls, .canvas-mode-switch, .canvas-banner, .canvas-annotation-popover, .canvas-toast')) return
     event.currentTarget.setPointerCapture(event.pointerId)
     dragRef.current = { startX: event.clientX, startY: event.clientY, panX: view.pan.x, panY: view.pan.y }
     setPanning(true)
@@ -730,16 +775,14 @@ export function Canvas({ folder }: CanvasProps) {
                     src={frameUrl(frame.name, frame.version)}
                     style={{ width: frame.width, height }}
                     onLoad={() => {
-                      if (canvasMode === 'select') {
-                        frozenSnapshotsRef.current.delete(frame.name)
-                        setFrozenTrees((prev) => {
-                          if (!(frame.name in prev)) return prev
-                          const next = { ...prev }
-                          delete next[frame.name]
-                          return next
-                        })
-                        requestFreezeForFrame(frame.name)
-                      }
+                      frozenSnapshotsRef.current.delete(frame.name)
+                      setFrozenTrees((prev) => {
+                        if (!(frame.name in prev)) return prev
+                        const next = { ...prev }
+                        delete next[frame.name]
+                        return next
+                      })
+                      requestFreezeForFrame(frame.name)
                     }}
                   />
                   {canvasMode === 'select' && (
@@ -783,6 +826,85 @@ export function Canvas({ folder }: CanvasProps) {
                       )}
                     </div>
                   )}
+                  <div className="canvas-frame-pins">
+                    {annotations
+                      .filter((annotation) => annotation.frame === frame.file)
+                      .map((annotation) => {
+                        const tree = frozenTrees[frame.name] ?? null
+                        const pos = tree
+                          ? reconcileCanvasPin(annotation, tree)
+                          : {
+                              x: annotation.kind === 'frame' ? Math.max(16, annotation.rect.x) : annotation.rect.x,
+                              y: annotation.kind === 'frame' ? Math.max(16, annotation.rect.y) : annotation.rect.y,
+                              detached: Boolean(detachedPinIds[annotation.id]),
+                            }
+                        const status = annotation.status === 'sent' ? 'sent' : 'unsent'
+                        const label = `#${annotation.id}: ${annotation.comment}${pos.detached ? ' (Detached)' : ''}`
+                        if (status !== 'sent') {
+                          return (
+                            <span
+                              key={annotation.id}
+                              className="canvas-pin"
+                              data-pin-id={annotation.id}
+                              data-pin-kind={annotation.kind}
+                              data-pin-status={status}
+                              data-detached={pos.detached ? 'true' : undefined}
+                              style={{ left: pos.x, top: pos.y }}
+                              title={label}
+                              aria-label={`Pin ${label}`}
+                            >
+                              {annotation.id}
+                            </span>
+                          )
+                        }
+                        return (
+                          <div key={annotation.id} className="canvas-pin-anchor" style={{ left: pos.x, top: pos.y }}>
+                            <button
+                              type="button"
+                              className="canvas-pin"
+                              data-pin-id={annotation.id}
+                              data-pin-kind={annotation.kind}
+                              data-pin-status={status}
+                              data-detached={pos.detached ? 'true' : undefined}
+                              title={label}
+                              aria-label={`Pin ${label}`}
+                              aria-expanded={activePinId === annotation.id}
+                              onPointerDown={(event) => event.stopPropagation()}
+                              onClick={(event) => {
+                                event.stopPropagation()
+                                setActivePinId((prev) => (prev === annotation.id ? null : annotation.id))
+                              }}
+                            >
+                              {annotation.id}
+                            </button>
+                            {activePinId === annotation.id && (
+                              <div
+                                className="canvas-pin-popover"
+                                role="dialog"
+                                aria-label={`Pin #${annotation.id}`}
+                                onPointerDown={(event) => event.stopPropagation()}
+                              >
+                                <div className="canvas-pin-popover-head">
+                                  <span className="canvas-pin-popover-id">#{annotation.id}</span>
+                                  {pos.detached && <span className="panel-badge detached-badge">Detached</span>}
+                                </div>
+                                <p className="canvas-pin-popover-comment">{annotation.comment}</p>
+                                <button
+                                  type="button"
+                                  className="canvas-banner-btn"
+                                  onClick={() => {
+                                    resolveAnnotation(annotation.id)
+                                    setActivePinId(null)
+                                  }}
+                                >
+                                  Resolve
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        )
+                      })}
+                  </div>
                 </div>
               </div>
             )

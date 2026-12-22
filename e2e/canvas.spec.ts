@@ -298,3 +298,97 @@ test('Canvas Annotation tracer: Select freezes frame, annotates element (writes 
     await harness.close()
   }
 })
+
+test('Canvas pin lifecycle: persists across restart, becomes Detached when anchor removed, resolves from Frame and AgentPanel', async () => {
+  const userData = tempDir()
+  const folder = tempDir()
+  cpSync(fixtureDesignDir, join(folder, 'design'), { recursive: true })
+  const mobilePath = join(folder, 'design', 'mobile-login.html')
+  writeFileSync(
+    join(folder, 'design', 'board.json'),
+    JSON.stringify({
+      positions: {
+        'mobile-login.html': { x: 0, y: 0 },
+        'home.html': { x: 1600, y: 0 },
+        'pricing.html': { x: 3200, y: 0 },
+        'standalone.html': { x: 4800, y: 0 },
+      },
+    }),
+    'utf8',
+  )
+
+  const first = await openProject('test/fixtures/claude/image.jsonl', 'Claude', { userData, folder })
+  const win1 = first.window
+  try {
+    await win1.getByRole('button', { name: 'Canvas' }).click()
+    const canvas = win1.getByRole('region', { name: 'Design Canvas' })
+    await expect(canvas).toBeVisible()
+    await canvas.getByRole('button', { name: 'Reset view' }).click()
+    await canvas.getByRole('button', { name: 'Select' }).click()
+    const overlay = canvas.locator('[data-frame-overlay="mobile-login.html"]')
+    await expect(overlay).toHaveAttribute('data-frozen', 'true', { timeout: 5000 })
+
+    // Annotate heading in mobile-login.html
+    const mobileCard = canvas.locator('[data-frame-name="mobile-login.html"]')
+    const mobileFrame = mobileCard.locator('iframe').contentFrame()
+    const headingBox = await mobileFrame.locator('h1').boundingBox()
+    expect(headingBox).not.toBeNull()
+    await win1.mouse.click(headingBox!.x + headingBox!.width / 2, headingBox!.y + headingBox!.height / 2)
+    const popover = canvas.getByRole('dialog', { name: 'Add annotation' })
+    await expect(popover).toBeVisible()
+    await popover.getByRole('textbox', { name: 'Annotation comment' }).fill('Heading copy')
+    await popover.getByRole('button', { name: 'Add annotation' }).click()
+    await expect.poll(() => readFileSync(mobilePath, 'utf8'), { timeout: 5000 }).toMatch(/data-id="el-[0-9a-f]+"/)
+
+    // Unsent pin appears on the frame
+    const pin = mobileCard.locator('[data-pin-id="1"]')
+    await expect(pin).toBeVisible()
+    await expect(pin).toHaveAttribute('data-pin-status', 'unsent')
+
+    // Send so it becomes a sent pin
+    await win1.getByRole('button', { name: 'Send' }).click()
+    await expect(pin).toHaveAttribute('data-pin-status', 'sent', { timeout: 5000 })
+    const sentPinsList = win1.getByRole('list', { name: 'Sent annotations' })
+    await expect(sentPinsList.locator('.message-annotation-pill')).toHaveCount(1, { timeout: 5000 })
+  } finally {
+    await first.harness.close()
+  }
+
+  // Restart with the same userData and folder: pin persists & re-attaches in Interact mode
+  const second = await openProject('test/fixtures/claude/image.jsonl', 'Claude', { userData, folder })
+  const win2 = second.window
+  try {
+    const canvas = win2.getByRole('region', { name: 'Design Canvas' })
+    await expect(canvas).toBeVisible()
+    const mobileCard = canvas.locator('[data-frame-name="mobile-login.html"]')
+    const pin = mobileCard.locator('[data-pin-id="1"]')
+    await expect(pin).toBeVisible({ timeout: 5000 })
+    await expect(pin).toHaveAttribute('data-pin-status', 'sent')
+    await expect(pin).not.toHaveAttribute('data-detached', 'true')
+
+    const pinAnchor = mobileCard.locator('.canvas-pin-anchor').first()
+    const savedLeft = await pinAnchor.evaluate((el) => (el as HTMLElement).style.left)
+    const savedTop = await pinAnchor.evaluate((el) => (el as HTMLElement).style.top)
+
+    // Remove the element with that data-id from disk — pin becomes Detached at its last position
+    const updatedHtml = readFileSync(mobilePath, 'utf8').replace(/<h1 data-id="el-[0-9a-f]+">Sign in<\/h1>/, '<p>Replaced</p>')
+    await new Promise((r) => setTimeout(r, 1100))
+    writeFileSync(mobilePath, updatedHtml, 'utf8')
+
+    await expect(pin).toHaveAttribute('data-detached', 'true', { timeout: 5000 })
+    await expect(pinAnchor).toHaveCSS('left', savedLeft)
+    await expect(pinAnchor).toHaveCSS('top', savedTop)
+    await expect(win2.locator('.detached-badge')).toBeVisible({ timeout: 5000 })
+    await expect(win2.locator('.detached-badge')).toHaveText('Detached')
+
+    // Resolve from the pin popover removes it from both the Frame and the AgentPanel
+    await pin.click()
+    const pinPopover = mobileCard.getByRole('dialog', { name: 'Pin #1' })
+    await expect(pinPopover).toBeVisible()
+    await pinPopover.getByRole('button', { name: 'Resolve' }).click()
+    await expect(pin).toHaveCount(0)
+    await expect(win2.locator('.annotation-chip.sent')).toHaveCount(0)
+  } finally {
+    await second.harness.close()
+  }
+})
