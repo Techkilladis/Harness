@@ -714,7 +714,9 @@ export function Stage() {
             Canvas
           </button>
         </div>
-        <div className="url-field">
+        {stageMode === 'app' && (
+          <>
+            <div className="url-field">
           <Globe className="url-globe" aria-hidden="true" />
           <input
             className="url-pill"
@@ -836,17 +838,19 @@ export function Stage() {
             </button>
           </div>
         ) : (
-          <button
-            type="button"
-            className="icon-button record-toggle"
-            aria-label="Record"
-            aria-pressed="false"
-            disabled={!stageUrls.current || recordingBusy}
-            title={recordingBusy ? 'Building Context Pack…' : 'Record Stage (Ctrl+Shift+R)'}
-            onClick={() => void toggleRecording()}
-          >
-            <Circle aria-hidden="true" />
-          </button>
+            <button
+              type="button"
+              className="icon-button record-toggle"
+              aria-label="Record"
+              aria-pressed="false"
+              disabled={!stageUrls.current || recordingBusy}
+              title={recordingBusy ? 'Building Context Pack…' : 'Record Stage (Ctrl+Shift+R)'}
+              onClick={() => void toggleRecording()}
+            >
+              <Circle aria-hidden="true" />
+            </button>
+          )}
+          </>
         )}
         {unassignedRecordings.length > 0 && (
           <span className="stage-waiting-recordings" role="status" aria-label="Waiting recordings">

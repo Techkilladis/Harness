@@ -67,6 +67,21 @@ export function createProjectStore(root: string): ProjectStore {
     writes = write.catch(() => undefined)
     return write
   }
+  function updateJsonAt(
+    dir: string,
+    file: string,
+    update: (existing: Record<string, unknown>) => Record<string, unknown>,
+  ): Promise<void> {
+    const write = writes.then(async () => {
+      const existing = (await readJsonAt<Record<string, unknown>>(dir, file)) ?? {}
+      await mkdir(dir, { recursive: true })
+      const temp = join(dir, `${file}.tmp`)
+      await writeFile(temp, JSON.stringify(update(existing), null, 2))
+      await rename(temp, join(dir, file))
+    })
+    writes = write.catch(() => undefined)
+    return write
+  }
 
   return {
     async loadRecentProjects() {
@@ -83,16 +98,14 @@ export function createProjectStore(root: string): ProjectStore {
       return (await readJsonAt<{ urls: StageUrlEntry[] }>(dirFor(folder), 'stage.json'))?.urls ?? []
     },
     async saveStageUrls(folder, urls) {
-      const existing = (await readJsonAt<Record<string, unknown>>(dirFor(folder), 'stage.json')) ?? {}
-      await writeJsonAt(dirFor(folder), 'stage.json', { ...existing, folder, urls })
+      await updateJsonAt(dirFor(folder), 'stage.json', (existing) => ({ ...existing, folder, urls }))
     },
     async loadStageMode(folder) {
       const data = await readJsonAt<{ mode?: unknown }>(dirFor(folder), 'stage.json')
       return normalizeStageMode(data?.mode)
     },
     async saveStageMode(folder, mode) {
-      const existing = (await readJsonAt<Record<string, unknown>>(dirFor(folder), 'stage.json')) ?? {}
-      await writeJsonAt(dirFor(folder), 'stage.json', { ...existing, folder, mode: normalizeStageMode(mode) })
+      await updateJsonAt(dirFor(folder), 'stage.json', (existing) => ({ ...existing, folder, mode: normalizeStageMode(mode) }))
     },
     async loadSessionNames(folder) {
       return (await readJsonAt<{ names: Record<string, string> }>(dirFor(folder), 'session-names.json'))?.names ?? {}

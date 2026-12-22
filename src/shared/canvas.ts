@@ -76,8 +76,11 @@ export function injectFrameBridge(html: string, frameName: string): string {
   const escaped = JSON.stringify(frameName)
   // Measure body (not documentElement, which clamps to the iframe viewport height).
   const script = `<script>(function(){var n=${escaped},last=0;function report(){var b=document.body;if(!b)return;var h=Math.ceil(Math.max(b.scrollHeight,b.offsetHeight,b.getBoundingClientRect().height));if(h>0&&h!==last){last=h;parent.postMessage({type:'harness:frame-size',frame:n,height:h},'*');}}if(typeof ResizeObserver==='function'){var ro=new ResizeObserver(report);if(document.body)ro.observe(document.body);}window.addEventListener('load',report);report();})();</script>`
-  if (/<\/body>/i.test(html)) return html.replace(/<\/body>/i, `${script}</body>`)
-  if (/<\/html>/i.test(html)) return html.replace(/<\/html>/i, `${script}</html>`)
+  const lower = html.toLowerCase()
+  const bodyClose = lower.lastIndexOf('</body>')
+  if (bodyClose !== -1) return `${html.slice(0, bodyClose)}${script}${html.slice(bodyClose)}`
+  const htmlClose = lower.lastIndexOf('</html>')
+  if (htmlClose !== -1) return `${html.slice(0, htmlClose)}${script}${html.slice(htmlClose)}`
   return `${html}${script}`
 }
 

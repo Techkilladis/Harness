@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -53,6 +53,22 @@ describe('listCanvasFrames', () => {
     expect({ x: home.x, y: home.y }).toEqual({ x: 200, y: 120 })
     expect(about.x).toBeGreaterThan(200 + 1440)
   })
+
+  it('includes tokens.css mtime in frame version so editing shared tokens reloads frames', () => {
+    const root = makeProject()
+    const design = join(root, 'design')
+    mkdirSync(design)
+    const tokensPath = join(design, 'tokens.css')
+    writeFileSync(tokensPath, ':root { --brand: #111; }')
+    writeFileSync(join(design, 'home.html'), '<h1>Home</h1>')
+
+    const before = listCanvasFrames(root)[0]!.version
+    const future = new Date(before + 10_000)
+    utimesSync(tokensPath, future, future)
+
+    const after = listCanvasFrames(root)[0]!.version
+    expect(after).toBeGreaterThan(before)
+  })
 })
 
 describe('resolveCanvasAsset', () => {
@@ -74,6 +90,20 @@ describe('resolveCanvasAsset', () => {
     expect(resolveCanvasAsset(root, '/../secret.txt')).toBeNull()
     expect(resolveCanvasAsset(root, '/%2e%2e/secret.txt')).toBeNull()
     expect(resolveCanvasAsset(root, '/missing.html')).toBeNull()
+  })
+
+  it('rejects symlinks that escape design/', () => {
+    const root = makeProject()
+    const design = join(root, 'design')
+    const outside = join(root, 'outside')
+    mkdirSync(design)
+    mkdirSync(outside)
+    const secretFile = join(outside, 'secret.html')
+    writeFileSync(secretFile, '<h1>Secret</h1>')
+    const linkDir = join(design, 'escape')
+    symlinkSync(outside, linkDir, 'junction')
+
+    expect(resolveCanvasAsset(root, '/escape/secret.html')).toBeNull()
   })
 
   it('maps common asset extensions to MIME types', () => {

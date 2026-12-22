@@ -1,5 +1,5 @@
 import { Minus, Plus, RotateCcw } from 'lucide-react'
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type WheelEvent as ReactWheelEvent } from 'react'
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { DEFAULT_FRAME_HEIGHT, frameUrl, type CanvasBridgeMessage, type CanvasFrame } from '../../shared/canvas'
 
 const MIN_ZOOM = 0.15
@@ -21,17 +21,17 @@ export function Canvas({ folder }: CanvasProps) {
   const [frames, setFrames] = useState<CanvasFrame[]>([])
   const [heights, setHeights] = useState<Record<string, number>>({})
   const [pointerFiles, setPointerFiles] = useState<string[]>([])
-  const [zoom, setZoom] = useState(0.5)
-  const [pan, setPan] = useState({ x: 40, y: 40 })
+  const [view, setView] = useState({ zoom: 0.5, pan: { x: 40, y: 40 } })
+  const boardRef = useRef<HTMLDivElement>(null)
+  const iframeRefs = useRef<Map<string, HTMLIFrameElement>>(new Map())
   const dragRef = useRef<{ startX: number; startY: number; panX: number; panY: number } | null>(null)
   const [panning, setPanning] = useState(false)
 
   useEffect(() => {
-    if (!folder) {
-      setFrames([])
-      setPointerFiles([])
-      return
-    }
+    setFrames([])
+    setHeights({})
+    setPointerFiles([])
+    if (!folder) return
     let active = true
     void window.harness.canvas.open(folder).then((result) => {
       if (!active) return
@@ -51,11 +51,14 @@ export function Canvas({ folder }: CanvasProps) {
 
   useEffect(() => {
     const onMessage = (event: MessageEvent<unknown>) => {
+      if (event.origin !== 'null') return
       const data = event.data as Partial<CanvasBridgeMessage> | null
       if (!data || data.type !== 'harness:frame-size' || typeof data.frame !== 'string' || typeof data.height !== 'number') {
         return
       }
       if (!Number.isFinite(data.height)) return
+      const sourceIframe = iframeRefs.current.get(data.frame)
+      if (!sourceIframe || sourceIframe.contentWindow !== event.source) return
       const nextHeight = Math.min(MAX_FRAME_HEIGHT, Math.max(MIN_FRAME_HEIGHT, Math.ceil(data.height)))
       setHeights((prev) => (prev[data.frame!] === nextHeight ? prev : { ...prev, [data.frame!]: nextHeight }))
     }
@@ -63,21 +66,50 @@ export function Canvas({ folder }: CanvasProps) {
     return () => window.removeEventListener('message', onMessage)
   }, [])
 
+  useEffect(() => {
+    const board = boardRef.current
+    if (!board) return
+    const onWheel = (event: WheelEvent) => {
+      if (!event.ctrlKey && !event.metaKey && event.deltaY === 0) return
+      event.preventDefault()
+      const rect = board.getBoundingClientRect()
+      const cursorX = event.clientX - rect.left
+      const cursorY = event.clientY - rect.top
+      const factor = event.deltaY < 0 ? ZOOM_STEP : 1 / ZOOM_STEP
+      setView((prev) => {
+        const nextZoom = clampZoom(prev.zoom * factor)
+        const ratio = nextZoom / prev.zoom
+        return {
+          zoom: nextZoom,
+          pan: {
+            x: cursorX - (cursorX - prev.pan.x) * ratio,
+            y: cursorY - (cursorY - prev.pan.y) * ratio,
+          },
+        }
+      })
+    }
+    board.addEventListener('wheel', onWheel, { passive: false })
+    return () => board.removeEventListener('wheel', onWheel)
+  }, [])
+
   function handlePointerDown(event: ReactPointerEvent<HTMLDivElement>) {
     if (event.button !== 0) return
     if ((event.target as HTMLElement).closest('.canvas-frame, .canvas-controls, .canvas-banner')) return
     event.currentTarget.setPointerCapture(event.pointerId)
-    dragRef.current = { startX: event.clientX, startY: event.clientY, panX: pan.x, panY: pan.y }
+    dragRef.current = { startX: event.clientX, startY: event.clientY, panX: view.pan.x, panY: view.pan.y }
     setPanning(true)
   }
 
   function handlePointerMove(event: ReactPointerEvent<HTMLDivElement>) {
     const drag = dragRef.current
     if (!drag) return
-    setPan({
-      x: drag.panX + (event.clientX - drag.startX),
-      y: drag.panY + (event.clientY - drag.startY),
-    })
+    setView((prev) => ({
+      ...prev,
+      pan: {
+        x: drag.panX + (event.clientX - drag.startX),
+        y: drag.panY + (event.clientY - drag.startY),
+      },
+    }))
   }
 
   function handlePointerUp(event: ReactPointerEvent<HTMLDivElement>) {
@@ -89,27 +121,8 @@ export function Canvas({ folder }: CanvasProps) {
     }
   }
 
-  function handleWheel(event: ReactWheelEvent<HTMLDivElement>) {
-    if (!event.ctrlKey && !event.metaKey && event.deltaY === 0) return
-    event.preventDefault()
-    const rect = event.currentTarget.getBoundingClientRect()
-    const cursorX = event.clientX - rect.left
-    const cursorY = event.clientY - rect.top
-    const factor = event.deltaY < 0 ? ZOOM_STEP : 1 / ZOOM_STEP
-    setZoom((prevZoom) => {
-      const nextZoom = clampZoom(prevZoom * factor)
-      const ratio = nextZoom / prevZoom
-      setPan((prevPan) => ({
-        x: cursorX - (cursorX - prevPan.x) * ratio,
-        y: cursorY - (cursorY - prevPan.y) * ratio,
-      }))
-      return nextZoom
-    })
-  }
-
   function resetView() {
-    setZoom(1)
-    setPan({ x: 40, y: 40 })
+    setView({ zoom: 1, pan: { x: 40, y: 40 } })
   }
 
   async function addPointerLines() {
@@ -120,17 +133,17 @@ export function Canvas({ folder }: CanvasProps) {
 
   return (
     <div
+      ref={boardRef}
       className={`canvas-board${panning ? ' panning' : ''}`}
       role="region"
       aria-label="Design Canvas"
-      data-zoom={zoom}
-      data-pan-x={Math.round(pan.x)}
-      data-pan-y={Math.round(pan.y)}
+      data-zoom={view.zoom}
+      data-pan-x={Math.round(view.pan.x)}
+      data-pan-y={Math.round(view.pan.y)}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
       onPointerCancel={handlePointerUp}
-      onWheel={handleWheel}
     >
       {pointerFiles.length > 0 && (
         <div className="canvas-banner" role="status">
@@ -157,7 +170,7 @@ export function Canvas({ folder }: CanvasProps) {
       ) : (
         <div
           className="canvas-surface"
-          style={{ transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})` }}
+          style={{ transform: `translate(${view.pan.x}px, ${view.pan.y}px) scale(${view.zoom})` }}
         >
           {frames.map((frame) => {
             const height = heights[frame.name] ?? DEFAULT_FRAME_HEIGHT
@@ -175,6 +188,10 @@ export function Canvas({ folder }: CanvasProps) {
                   <span className="canvas-frame-meta">{frame.width}px</span>
                 </div>
                 <iframe
+                  ref={(el) => {
+                    if (el) iframeRefs.current.set(frame.name, el)
+                    else iframeRefs.current.delete(frame.name)
+                  }}
                   className="canvas-frame-iframe"
                   title={frame.name}
                   sandbox="allow-scripts"
@@ -192,7 +209,7 @@ export function Canvas({ folder }: CanvasProps) {
           type="button"
           className="icon-button"
           aria-label="Zoom out"
-          onClick={() => setZoom((z) => clampZoom(z / ZOOM_STEP))}
+          onClick={() => setView((prev) => ({ ...prev, zoom: clampZoom(prev.zoom / ZOOM_STEP) }))}
         >
           <Minus aria-hidden="true" />
         </button>
@@ -203,13 +220,13 @@ export function Canvas({ folder }: CanvasProps) {
           title="Reset to 100%"
           onClick={resetView}
         >
-          {Math.round(zoom * 100)}%
+          {Math.round(view.zoom * 100)}%
         </button>
         <button
           type="button"
           className="icon-button"
           aria-label="Zoom in"
-          onClick={() => setZoom((z) => clampZoom(z * ZOOM_STEP))}
+          onClick={() => setView((prev) => ({ ...prev, zoom: clampZoom(prev.zoom * ZOOM_STEP) }))}
         >
           <Plus aria-hidden="true" />
         </button>
