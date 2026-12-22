@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   decideWindowsRestartAction,
   findRestartableWindowsCommand,
+  findWindowsCaptureSourceId,
   hasWindowDrifted,
   isStageTooSmall,
   pickReattachWindow,
@@ -123,5 +124,16 @@ describe('windows-stage helpers', () => {
     expect(decideWindowsRestartAction([win], { win: { status: 'stopped' } }, 'win', true)).toBe('none')
     expect(decideWindowsRestartAction([web], { web: { status: 'running' } }, 'web', true)).toBe('none')
     expect(decideWindowsRestartAction([], {}, null, true)).toBe('none')
+  })
+
+  it('matches desktopCapturer window source by decimal HWND first, then title fallback', () => {
+    const sources = [
+      { id: 'window:100:0', name: 'Other Window' },
+      { id: 'window:4660:0', name: 'Renamed WPF Window' },
+      { id: 'window:999:0', name: 'Harness WPF Fixture - Extra' },
+    ]
+    expect(findWindowsCaptureSourceId(sources, { hwnd: '0x1234', title: 'Harness WPF Fixture' })).toBe('window:4660:0')
+    expect(findWindowsCaptureSourceId(sources, { hwnd: '0x9999', title: 'Harness WPF Fixture' })).toBe('window:999:0')
+    expect(findWindowsCaptureSourceId(sources, { hwnd: '0x9999', title: 'Not Found' })).toBeNull()
   })
 })

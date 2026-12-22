@@ -11,6 +11,7 @@ import {
   KEYFRAME_MAX_WIDTH,
   SCENE_CHANGE_THRESHOLD,
   selectKeyframes,
+  WINDOWS_HOOKS_FAILED_NOTE,
   type ClickRing,
   type ContextPack,
   type EventKeyframeSlot,
@@ -211,6 +212,8 @@ export interface BuildContextPackOptions {
   ffmpegRunner?: FfmpegRunner
   whisperTranscriber?: WhisperTranscriber
   createdAt?: number
+  hooksFailed?: boolean
+  note?: string
 }
 
 /** Builds a Context Pack folder with keyframes (<=20, deduped), `context.md`, and `pack.json`. */
@@ -222,7 +225,7 @@ export async function buildContextPack(options: BuildContextPackOptions): Promis
   const audioPath = saveMediaBytes(packDir, 'audio.wav', options.wavBytes)
 
   const events = [...(options.events ?? [])].sort((a, b) => a.timeSec - b.timeSec)
-  const eventSlots = computeEventKeyframeTimes(events, options.durationSec)
+  const eventSlots = options.hooksFailed ? [] : computeEventKeyframeTimes(events, options.durationSec)
   let transcript = options.transcript ?? []
   let whisperNote: string | undefined
   let ffmpegNote: string | undefined
@@ -311,7 +314,12 @@ export async function buildContextPack(options: BuildContextPackOptions): Promis
     if (existsSync(tempFrames)) rmSync(tempFrames, { recursive: true, force: true })
   }
 
-  const notes = [whisperNote, ffmpegNote].filter((n): n is string => Boolean(n))
+  const notes = [
+    options.hooksFailed ? WINDOWS_HOOKS_FAILED_NOTE : undefined,
+    options.note,
+    whisperNote,
+    ffmpegNote,
+  ].filter((n): n is string => Boolean(n))
   const note = notes.length > 0 ? notes.join('; ') : undefined
 
   const contextMd = buildContextMarkdown({

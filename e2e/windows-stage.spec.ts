@@ -1,7 +1,47 @@
 import { expect, test } from '@playwright/test'
-import { writeFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { openProject, tempDir } from './harness'
+
+function findCaptureDirs(userData: string): string[] {
+  const projectsDir = join(userData, 'projects')
+  if (!existsSync(projectsDir)) return []
+  const out: string[] = []
+  for (const proj of readdirSync(projectsDir)) {
+    const capturesDir = join(projectsDir, proj, 'captures')
+    if (!existsSync(capturesDir)) continue
+    for (const cap of readdirSync(capturesDir)) {
+      out.push(join(capturesDir, cap))
+    }
+  }
+  return out
+}
+
+function readLastUserPrompt(userData: string): { text: string; images?: unknown[] } | null {
+  const projectsDir = join(userData, 'projects')
+  if (!existsSync(projectsDir)) return null
+  for (const proj of readdirSync(projectsDir)) {
+    const eventsDir = join(projectsDir, proj, 'events')
+    if (!existsSync(eventsDir)) continue
+    for (const file of readdirSync(eventsDir)) {
+      if (!file.endsWith('.sqlite')) continue
+      const db = new DatabaseSync(join(eventsDir, file))
+      try {
+        const rows = db.prepare('SELECT payload FROM events ORDER BY seq DESC').all() as { payload: string }[]
+        for (const row of rows) {
+          const parsed = JSON.parse(row.payload) as { type: string; text?: string; images?: unknown[] }
+          if (parsed.type === 'user-prompt') {
+            return { text: parsed.text ?? '', images: parsed.images }
+          }
+        }
+      } finally {
+        db.close()
+      }
+    }
+  }
+  return null
+}
 
 test('Windows Stage: suggests *.csproj Run Command and opens window picker', async () => {
   const userData = tempDir()
@@ -72,13 +112,16 @@ test('Windows Stage: Annotate swaps to frozen mirror, drags region annotation, a
       { win: fakeWindow, frozen: frozenDataUrl },
     )
 
+    // Record is disabled before attaching a target; attaching enables both Record and Annotate.
+    await expect(window.getByRole('button', { name: 'Record' })).toBeDisabled()
+
     // Attach the fake native Windows target via the picker.
     await window.getByRole('button', { name: 'Windows window picker' }).click()
     await window.getByRole('menuitem', { name: /Harness WPF Fixture/ }).click()
     await expect(window.getByText(/Tracking.*Harness WPF Fixture/)).toBeVisible()
 
-    // Record stays disabled without a web Stage URL; Annotate enables.
-    await expect(window.getByRole('button', { name: 'Record' })).toBeDisabled()
+    // Record and Annotate both enable when a Windows Target App is attached.
+    await expect(window.getByRole('button', { name: 'Record' })).toBeEnabled()
     const annotateBtn = window.getByRole('button', { name: 'Annotate' })
     await expect(annotateBtn).toBeEnabled()
 
@@ -252,6 +295,200 @@ test('Windows Stage: click resolves UIA element with AutomationId, ControlType, 
     await expect(window.getByText('1 sent pin')).toBeVisible()
     await expect(window.getByRole('list', { name: 'Unresolved pins' }).getByText('#IncrementButton')).toBeVisible()
   } finally {
+    await harness.close()
+  }
+})
+
+test('Windows Recording: captures Target App window, enriches clicks with UIA elements, and delivers Context Pack', async () => {
+  const userData = tempDir()
+  const folder = tempDir()
+  writeFileSync(join(folder, 'HarnessFixture.csproj'), '<Project Sdk="Microsoft.NET.Sdk"></Project>')
+
+  const { harness, window, panel } = await openProject('test/fixtures/claude/image.jsonl', 'Claude', {
+    userData,
+    folder,
+  })
+  try {
+    // Open a real native window so desktopCapturer finds its HWND source and IsWindow stays true.
+    await harness.evaluate(async ({ BrowserWindow, ipcMain }) => {
+      const targetWin = new BrowserWindow({
+        width: 480,
+        height: 360,
+        title: 'Harness WPF Fixture',
+        show: true,
+        backgroundColor: '#2563eb',
+      })
+      await targetWin.loadURL('data:text/html,<body style="margin:0;background:#2563eb;color:white;font:24px sans-serif"><button id="inc">Increment</button></body>')
+      const buf = targetWin.getNativeWindowHandle()
+      const hwndVal = buf.length >= 8 ? buf.readBigUInt64LE(0) : BigInt(buf.readUInt32LE(0))
+      const winInfo = {
+        hwnd: `0x${hwndVal.toString(16)}`,
+        pid: process.pid,
+        processName: 'HarnessFixture',
+        title: 'Harness WPF Fixture',
+        bounds: { x: 0, y: 0, width: 480, height: 360 },
+        minSize: { width: 200, height: 150 },
+        minimized: false,
+      }
+      ;(globalThis as Record<string, unknown>).__testTargetWin = targetWin
+      ipcMain.removeHandler('windows-stage:list')
+      ipcMain.handle('windows-stage:list', () => [winInfo])
+    })
+
+    await window.getByRole('button', { name: 'Windows window picker' }).click()
+    await window.getByRole('menuitem', { name: /Harness WPF Fixture/ }).click()
+    await expect(window.getByText(/Tracking.*Harness WPF Fixture/)).toBeVisible()
+
+    const recordBtn = window.getByRole('button', { name: 'Record' })
+    await expect(recordBtn).toBeEnabled()
+    await recordBtn.click()
+
+    const stopBtn = window.getByRole('button', { name: 'Stop recording' })
+    await expect(stopBtn).toBeVisible()
+    await window.waitForTimeout(350)
+
+    // Emit a UIA-enriched click input event as delivered from the UIA sidecar to the main window.
+    await harness.evaluate(({ BrowserWindow }) => {
+      const mainWin = BrowserWindow.getAllWindows().find((w) => w.getTitle() === 'Harness')
+      mainWin?.webContents.send('recording:input-event', {
+        kind: 'click',
+        label: 'Increment (Button)',
+        selector: '#IncrementBtn',
+        x: 120,
+        y: 140,
+        viewportWidth: 480,
+        viewportHeight: 360,
+        element: {
+          automationId: 'IncrementBtn',
+          controlType: 'Button',
+          name: 'Increment',
+          rect: { x: 96, y: 124, width: 96, height: 32 },
+          ancestorPath: [
+            { automationId: 'MainWindow', controlType: 'Window', name: 'Harness WPF Fixture' },
+            { automationId: 'ControlsPanel', controlType: 'Group', name: '' },
+          ],
+        },
+      })
+    })
+    await window.waitForTimeout(350)
+    await stopBtn.click()
+
+    const chip = panel.getByRole('list', { name: 'Recordings' }).locator('.recording-chip')
+    await expect(chip).toBeVisible()
+    await expect(chip).toContainText('Recording ·')
+
+    const dirs = findCaptureDirs(userData)
+    expect(dirs).toHaveLength(1)
+    const md = readFileSync(join(dirs[0]!, 'context.md'), 'utf8')
+    expect(md).toContain('windows://HarnessFixture')
+    expect(md).toContain('**Event** (click)')
+    expect(md).toContain('Increment (Button)')
+    expect(md).toContain('#IncrementBtn')
+    expect(md).toContain('Window#MainWindow > Group#ControlsPanel > Button#IncrementBtn')
+
+    const pack = JSON.parse(readFileSync(join(dirs[0]!, 'pack.json'), 'utf8')) as {
+      note?: string
+      events: { kind: string; selector?: string; element?: { automationId?: string } }[]
+    }
+    expect(pack.note ?? '').not.toContain('Input hooks failed')
+    expect(pack.events.length).toBeGreaterThanOrEqual(1)
+    expect(pack.events[0]?.element?.automationId).toBe('IncrementBtn')
+
+    // Deliver the Windows Context Pack to Claude and verify prompt attachment.
+    const promptBox = panel.getByRole('textbox', { name: 'Prompt' })
+    await promptBox.fill('Fix Increment button in WPF app')
+    await promptBox.press('Enter')
+
+    await expect(chip).toHaveCount(0)
+    await expect(panel.getByText(/Fix Increment button in WPF app/)).toBeVisible()
+    await expect.poll(() => readLastUserPrompt(userData)).not.toBeNull()
+    const delivered = readLastUserPrompt(userData)!
+    expect(delivered.text).toContain('## Recordings (1)')
+  } finally {
+    await harness
+      .evaluate(() => {
+        const w = (globalThis as Record<string, unknown>).__testTargetWin as { destroy?: () => void } | undefined
+        w?.destroy?.()
+      })
+      .catch(() => undefined)
+    await harness.close()
+  }
+})
+
+test('Windows Recording: hook failure fallback yields scene-only keyframes and notes failure in context.md timeline', async () => {
+  const userData = tempDir()
+  const folder = tempDir()
+  writeFileSync(join(folder, 'HarnessFixture.csproj'), '<Project Sdk="Microsoft.NET.Sdk"></Project>')
+
+  const { harness, window, panel } = await openProject('test/fixtures/claude/two-turn-text.jsonl', 'Claude', {
+    userData,
+    folder,
+  })
+  try {
+    // Use a real BrowserWindow HWND for capture, but pid: -1 so harness-uia.exe rejects start-hooks.
+    await harness.evaluate(async ({ BrowserWindow, ipcMain }) => {
+      const targetWin = new BrowserWindow({
+        width: 480,
+        height: 360,
+        title: 'Harness WPF Fallback',
+        show: true,
+        backgroundColor: '#16a34a',
+      })
+      await targetWin.loadURL('data:text/html,<body style="margin:0;background:#16a34a;color:white">Fallback</body>')
+      const buf = targetWin.getNativeWindowHandle()
+      const hwndVal = buf.length >= 8 ? buf.readBigUInt64LE(0) : BigInt(buf.readUInt32LE(0))
+      const winInfo = {
+        hwnd: `0x${hwndVal.toString(16)}`,
+        pid: -1,
+        processName: 'HarnessFallback',
+        title: 'Harness WPF Fallback',
+        bounds: { x: 0, y: 0, width: 480, height: 360 },
+        minSize: { width: 200, height: 150 },
+        minimized: false,
+      }
+      ;(globalThis as Record<string, unknown>).__testTargetWin = targetWin
+      ipcMain.removeHandler('windows-stage:list')
+      ipcMain.handle('windows-stage:list', () => [winInfo])
+    })
+
+    await window.getByRole('button', { name: 'Windows window picker' }).click()
+    await window.getByRole('menuitem', { name: /Harness WPF Fallback/ }).click()
+    await expect(window.getByText(/Tracking.*Harness WPF Fallback/)).toBeVisible()
+
+    const recordBtn = window.getByRole('button', { name: 'Record' })
+    await expect(recordBtn).toBeEnabled()
+    await recordBtn.click()
+
+    const stopBtn = window.getByRole('button', { name: 'Stop recording' })
+    await expect(stopBtn).toBeVisible()
+    await window.waitForTimeout(400)
+    await stopBtn.click()
+
+    const chip = panel.getByRole('list', { name: 'Recordings' }).locator('.recording-chip')
+    await expect(chip).toBeVisible()
+    await expect(chip).toContainText('Recording ·')
+
+    const dirs = findCaptureDirs(userData)
+    expect(dirs).toHaveLength(1)
+    const md = readFileSync(join(dirs[0]!, 'context.md'), 'utf8')
+    expect(md).toContain('Input hooks failed; keyframes come only from scene changes')
+    const timeline = md.slice(md.indexOf('## Timeline'))
+    expect(timeline).toContain('Input hooks failed; keyframes come only from scene changes')
+
+    const pack = JSON.parse(readFileSync(join(dirs[0]!, 'pack.json'), 'utf8')) as {
+      note?: string
+      keyframes: { reason: string }[]
+    }
+    expect(pack.note).toContain('Input hooks failed; keyframes come only from scene changes')
+    expect(pack.keyframes.length).toBeGreaterThanOrEqual(1)
+    expect(pack.keyframes.every((k) => k.reason !== 'event')).toBe(true)
+  } finally {
+    await harness
+      .evaluate(() => {
+        const w = (globalThis as Record<string, unknown>).__testTargetWin as { destroy?: () => void } | undefined
+        w?.destroy?.()
+      })
+      .catch(() => undefined)
     await harness.close()
   }
 })

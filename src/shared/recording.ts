@@ -1,4 +1,5 @@
-// Shared Recording types, keyframe selection, Context Pack markdown, and prompt formatting (P3.1).
+// Shared Recording types, keyframe selection, Context Pack markdown, and prompt formatting (P3.1 + P3.5).
+import { formatUiaAncestorPath, formatUiaSelector, type UiaElementInfo } from './uia'
 
 export type KeyframeReason = 'first' | 'last' | 'scene' | 'event'
 
@@ -21,6 +22,8 @@ export interface RecordingEvent {
   /** Stage viewport size in CSS pixels at event time (scales click rings onto keyframes). */
   viewportWidth?: number
   viewportHeight?: number
+  /** Windows UI Automation element metadata attached to native Windows input events. */
+  element?: UiaElementInfo
 }
 
 /** Input event payload emitted by the injected Stage listener before the renderer stamps `timeSec`. */
@@ -99,6 +102,7 @@ export const DEDUPE_DISTANCE_THRESHOLD = 0.02
 export const DEFAULT_WHISPER_MODEL = 'ggml-base.en.bin'
 export const DEFAULT_WHISPER_MODEL_URL =
   `https://huggingface.co/ggerganov/whisper.cpp/resolve/main/${DEFAULT_WHISPER_MODEL}`
+export const WINDOWS_HOOKS_FAILED_NOTE = 'Input hooks failed; keyframes come only from scene changes'
 
 export type RecordingLimitState = 'ok' | 'warning' | 'max'
 
@@ -318,11 +322,23 @@ export function computeEventKeyframeTimes(
   return slots.sort((a, b) => a.timeSec - b.timeSec || (a.phase === 'before' ? -1 : 1))
 }
 
-/** Formats an input event's human-readable detail (element label/selector + optional coordinates). */
+/** Formats an input event's human-readable detail (element label/selector + optional UIA path and coordinates). */
 export function formatEventLabel(event: RecordingEvent): string {
   const parts: string[] = []
-  if (event.label) parts.push(event.label)
-  if (event.selector && !event.label?.includes(event.selector)) parts.push(`\`${event.selector}\``)
+  const uiaSelector = event.element ? formatUiaSelector(event.element) : undefined
+  const selector = event.selector ?? uiaSelector
+  const label =
+    event.label ??
+    (event.element
+      ? event.element.name.trim()
+        ? `${event.element.name.trim()} (${event.element.controlType})`
+        : event.element.controlType
+      : undefined)
+  if (label) parts.push(label)
+  if (selector && !label?.includes(selector)) parts.push(`\`${selector}\``)
+  if (event.element && event.element.ancestorPath.length > 0) {
+    parts.push(`[${formatUiaAncestorPath(event.element.ancestorPath, event.element)}]`)
+  }
   if (event.kind === 'click' && typeof event.x === 'number' && typeof event.y === 'number') {
     parts.push(`at (${Math.round(event.x)}, ${Math.round(event.y)})`)
   }
@@ -365,6 +381,13 @@ export function buildContextMarkdown(input: {
       timeSec: ev.timeSec,
       order: 1,
       text: `**Event** (${ev.kind})${detail}`,
+    })
+  }
+  if (input.note && !input.events.some((ev) => ev.kind === 'note' && ev.label?.includes(input.note!))) {
+    timeline.push({
+      timeSec: 0,
+      order: 1,
+      text: `**Event** (note) — ${input.note}`,
     })
   }
   for (const seg of input.transcript) {
@@ -423,6 +446,8 @@ export type MainToCaptureHost = {
   stillFrames?: StillFrameInput[]
   events?: RecordingEvent[]
   transcript?: TranscriptSegment[]
+  hooksFailed?: boolean
+  note?: string
 }
 
 export type CaptureHostToMain =

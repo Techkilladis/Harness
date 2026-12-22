@@ -185,6 +185,10 @@ export interface RecordingStartResult {
   sourceId: string
   cropBounds: StageBounds
   capturesDir: string
+  fullSource?: boolean
+  captureTarget?: 'web' | 'windows'
+  hooksFailed?: boolean
+  hooksError?: string
 }
 
 export interface RecordingStopPayload {
@@ -196,6 +200,8 @@ export interface RecordingStopPayload {
   wavBytes?: Uint8Array
   stillFrames?: StillFrameInput[]
   events?: RecordingEvent[]
+  hooksFailed?: boolean
+  note?: string
 }
 
 export interface StorageStats {

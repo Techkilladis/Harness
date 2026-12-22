@@ -34,6 +34,8 @@ const SERVING_POLL_MS = 3000
 
 interface RecordSession {
   captureId: string
+  url?: string
+  hooksFailed: boolean
   startedAt: number
   paused: boolean
   pausedAt: number | null
@@ -362,7 +364,7 @@ export function Stage() {
   useEffect(() => {
     return window.harness.recording.onInputEvent((inputEvent) => {
       const session = recordSessionRef.current
-      if (!session || session.paused) return
+      if (!session || session.paused || session.hooksFailed) return
       const timeSec =
         computeRecordingElapsedMs({
           startedAt: session.startedAt,
@@ -512,7 +514,7 @@ export function Stage() {
           id: session.captureId,
           dir: '',
           durationSec,
-          ...(activeUrl ? { url: activeUrl } : {}),
+          ...(session.url ? { url: session.url } : {}),
           keyframes: [],
           transcript: [],
           events: [],
@@ -527,11 +529,12 @@ export function Stage() {
             folder: activeProject,
             captureId: session.captureId,
             durationSec,
-            ...(activeUrl ? { url: activeUrl } : {}),
+            ...(session.url ? { url: session.url } : {}),
             ...(videoBytes ? { videoBytes } : {}),
             ...(wavBytes ? { wavBytes } : {}),
             stillFrames: session.stillFrames,
             ...(session.events.length > 0 ? { events: session.events } : {}),
+            ...(session.hooksFailed ? { hooksFailed: true } : {}),
           })
           attach.replace(pack)
         } catch (err) {
@@ -545,13 +548,11 @@ export function Stage() {
       return
     }
 
-    if (!activeProject || !activeUrl) return
+    const effectiveUrl = state.windowsTarget ? windowsTargetUrl(state.windowsTarget) : activeUrl
+    if (!activeProject || !effectiveUrl) return
     if (menuOpen) closeMenu()
     if (runMenuOpen) closeRunMenu()
-    if (annotating) {
-      setAnnotating(false)
-      window.harness.stage.stopAnnotate()
-    }
+    if (annotating) exitAnnotate()
 
     const started = await window.harness.recording.start(activeProject)
     const startedAt = Date.now()
@@ -613,15 +614,31 @@ export function Stage() {
         videoEl.srcObject = stream
         videoEl.muted = true
         await videoEl.play()
-        const scale = Math.min(1, KEYFRAME_MAX_WIDTH / Math.max(1, crop.width))
+        const srcW = started.fullSource ? videoEl.videoWidth || crop.width : crop.width
+        const srcH = started.fullSource ? videoEl.videoHeight || crop.height : crop.height
+        const scale = Math.min(1, KEYFRAME_MAX_WIDTH / Math.max(1, srcW))
         const canvas = document.createElement('canvas')
-        canvas.width = Math.max(2, Math.round(crop.width * scale))
-        canvas.height = Math.max(2, Math.round(crop.height * scale))
+        canvas.width = Math.max(2, Math.round(srcW * scale))
+        canvas.height = Math.max(2, Math.round(srcH * scale))
         const ctx = canvas.getContext('2d')
         const dpr = window.devicePixelRatio || 1
         drawTimer = window.setInterval(() => {
           if (!ctx || !videoEl || videoEl.readyState < 2 || recordSessionRef.current?.paused) return
-          ctx.drawImage(videoEl, crop.x * dpr, crop.y * dpr, crop.width * dpr, crop.height * dpr, 0, 0, canvas.width, canvas.height)
+          if (started.fullSource) {
+            ctx.drawImage(
+              videoEl,
+              0,
+              0,
+              videoEl.videoWidth || srcW,
+              videoEl.videoHeight || srcH,
+              0,
+              0,
+              canvas.width,
+              canvas.height,
+            )
+          } else {
+            ctx.drawImage(videoEl, crop.x * dpr, crop.y * dpr, crop.width * dpr, crop.height * dpr, 0, 0, canvas.width, canvas.height)
+          }
         }, 100)
         canvasStream = canvas.captureStream(10)
         recorder = new MediaRecorder(canvasStream, { mimeType: 'video/webm' })
@@ -656,6 +673,8 @@ export function Stage() {
 
     recordSessionRef.current = {
       captureId: started.captureId,
+      url: effectiveUrl,
+      hooksFailed: Boolean(started.hooksFailed),
       startedAt,
       paused: false,
       pausedAt: null,
@@ -953,7 +972,7 @@ export function Stage() {
               className="icon-button record-toggle"
               aria-label="Record"
               aria-pressed="false"
-              disabled={!stageUrls.current || recordingBusy}
+              disabled={(!stageUrls.current && !windowsTarget) || recordingBusy}
               title={recordingBusy ? 'Building Context Pack…' : 'Record Stage (Ctrl+Shift+R)'}
               onClick={() => void toggleRecording()}
             >

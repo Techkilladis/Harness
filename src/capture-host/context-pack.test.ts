@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { buildContextPack, parseShowinfoTimestamps, type FfmpegRunner } from './context-pack'
-import type { RecordingEvent } from '../shared/recording'
+import { WINDOWS_HOOKS_FAILED_NOTE, type RecordingEvent } from '../shared/recording'
 
 const tempDirs: string[] = []
 function makeTemp(): string {
@@ -255,5 +255,110 @@ describe('buildContextPack', () => {
     expect(idxClick).toBeLessThan(idxTranscript)
     expect(idxTranscript).toBeLessThan(idxKey)
     expect(idxKey).toBeLessThan(idxCancel)
+  })
+
+  it('builds Windows Context Pack with UIA-enriched clicks from fixture clip + WAV + events', async () => {
+    const capturesDir = makeTemp()
+    const fixtureDir = makeTemp()
+    const pngBase = readFileSync('test/fixtures/images/red-square.png')
+    const frameBase = join(fixtureDir, 'win.png')
+    writeFileSync(frameBase, pngBase)
+    const wavBytes = new Uint8Array(readFileSync('test/fixtures/recording/narration.wav'))
+
+    const runner: FfmpegRunner = {
+      async extract() {
+        return [{ timeSec: 0, reason: 'first', signature: new Uint8Array(16).fill(10), sourcePath: frameBase }]
+      },
+      async extractEventFrames({ slots }) {
+        return slots.map((slot, idx) => ({
+          timeSec: slot.timeSec,
+          reason: 'event' as const,
+          signature: new Uint8Array(16).fill((idx + 1) * 50),
+          sourcePath: frameBase,
+          ...(slot.event.kind === 'click' && typeof slot.event.x === 'number' && typeof slot.event.y === 'number'
+            ? { clickRing: { x: slot.event.x, y: slot.event.y, viewportWidth: 480, viewportHeight: 360 } }
+            : {}),
+        }))
+      },
+    }
+
+    const pack = await buildContextPack({
+      captureId: 'cap-win-uia',
+      capturesDir,
+      durationSec: 2.5,
+      url: 'windows://HarnessFixture/Harness%20WPF%20Fixture',
+      videoBytes: new Uint8Array([0x1a, 0x45, 0xdf, 0xa3]),
+      wavBytes,
+      events: [
+        {
+          timeSec: 1.1,
+          kind: 'click',
+          x: 120,
+          y: 140,
+          viewportWidth: 480,
+          viewportHeight: 360,
+          element: {
+            automationId: 'IncrementBtn',
+            controlType: 'Button',
+            name: 'Increment',
+            rect: { x: 100, y: 120, width: 80, height: 32 },
+            ancestorPath: [{ automationId: 'MainWindow', controlType: 'Window', name: 'Harness WPF Fixture' }],
+          },
+        },
+      ],
+      transcript: [{ startSec: 0.4, endSec: 1.8, text: 'Clicking Increment in the WPF window' }],
+      ffmpegRunner: runner,
+    })
+
+    expect(pack.keyframes.some((k) => k.reason === 'event')).toBe(true)
+    expect(pack.contextMd).toContain('#IncrementBtn')
+    expect(pack.contextMd).toContain('Increment (Button)')
+    expect(pack.contextMd).toContain('Window#MainWindow > Button#IncrementBtn')
+  })
+
+  it('falls back to scene-only keyframes and notes hook failure in metadata and timeline', async () => {
+    const capturesDir = makeTemp()
+    const fixtureDir = makeTemp()
+    const pngA = readFileSync('test/fixtures/images/red-square.png')
+    const pngB = Buffer.concat([pngA, Buffer.alloc(128, 220)])
+    const pngC = Buffer.alloc(pngA.length, 42)
+    const frameA = join(fixtureDir, 'a.png')
+    const frameB = join(fixtureDir, 'b.png')
+    const frameC = join(fixtureDir, 'c.png')
+    writeFileSync(frameA, pngA)
+    writeFileSync(frameB, pngB)
+    writeFileSync(frameC, pngC)
+
+    let eventFramesCalled = false
+    const runner: FfmpegRunner = {
+      async extract() {
+        return [
+          { timeSec: 0, reason: 'first', signature: new Uint8Array(16).fill(10), sourcePath: frameA },
+          { timeSec: 1.4, reason: 'scene', signature: new Uint8Array(16).fill(130), sourcePath: frameB },
+          { timeSec: 2.0, reason: 'last', signature: new Uint8Array(16).fill(240), sourcePath: frameC },
+        ]
+      },
+      async extractEventFrames() {
+        eventFramesCalled = true
+        return []
+      },
+    }
+
+    const pack = await buildContextPack({
+      captureId: 'cap-hooks-fallback',
+      capturesDir,
+      durationSec: 2.0,
+      url: 'windows://HarnessFixture/Harness%20WPF%20Fixture',
+      videoBytes: new Uint8Array([0x1a, 0x45, 0xdf, 0xa3]),
+      hooksFailed: true,
+      ffmpegRunner: runner,
+    })
+
+    expect(eventFramesCalled).toBe(false)
+    expect(pack.keyframes.map((k) => k.reason)).toEqual(['first', 'scene', 'last'])
+    expect(pack.note).toContain(WINDOWS_HOOKS_FAILED_NOTE)
+    expect(pack.contextMd).toContain(`- **Note:** ${WINDOWS_HOOKS_FAILED_NOTE}`)
+    const timelineSection = pack.contextMd.slice(pack.contextMd.indexOf('## Timeline'))
+    expect(timelineSection).toContain(WINDOWS_HOOKS_FAILED_NOTE)
   })
 })

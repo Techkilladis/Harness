@@ -5,11 +5,23 @@ import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import type { Readable, Writable } from 'node:stream'
 import type { Rect } from '../shared/annotations'
-import type { UiaAncestor, UiaElementInfo } from '../shared/uia'
+import type { CapturedRecordingInputEvent } from '../shared/recording'
+import { formatUiaSelector, type UiaAncestor, type UiaElementInfo } from '../shared/uia'
 
 export interface UiaElementHitResult {
   element: UiaElementInfo
   windowRect?: Rect
+}
+
+export interface UiaHookInputEvent {
+  kind: 'click' | 'key'
+  x?: number
+  y?: number
+  viewportWidth?: number
+  viewportHeight?: number
+  button?: 'left' | 'right'
+  key?: string
+  element?: UiaElementInfo
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -78,6 +90,73 @@ export function parseUiaElementHitResult(resp: unknown): UiaElementHitResult | n
   }
 }
 
+function isFiniteNonNeg(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value)
+}
+
+/** Validates and extracts an async low-level hook input event emitted by the UIA sidecar. */
+export function parseUiaInputEvent(msg: unknown): UiaHookInputEvent | null {
+  if (!isRecord(msg) || msg.event !== 'input') return null
+  if (msg.kind !== 'click' && msg.kind !== 'key') return null
+
+  const viewportWidth =
+    isFiniteNonNeg(msg.viewportWidth) && msg.viewportWidth > 0 ? msg.viewportWidth : undefined
+  const viewportHeight =
+    isFiniteNonNeg(msg.viewportHeight) && msg.viewportHeight > 0 ? msg.viewportHeight : undefined
+  const element = msg.element !== undefined && msg.element !== null ? parseUiaElementInfo(msg.element) : null
+
+  if (msg.kind === 'click') {
+    if (!isFiniteNonNeg(msg.x) || !isFiniteNonNeg(msg.y)) return null
+    const button = msg.button === 'right' ? 'right' : msg.button === 'left' ? 'left' : undefined
+    return {
+      kind: 'click',
+      x: msg.x,
+      y: msg.y,
+      ...(viewportWidth !== undefined ? { viewportWidth } : {}),
+      ...(viewportHeight !== undefined ? { viewportHeight } : {}),
+      ...(button ? { button } : {}),
+      ...(element ? { element } : {}),
+    }
+  }
+
+  if (typeof msg.key !== 'string' || !msg.key.trim()) return null
+  return {
+    kind: 'key',
+    key: msg.key,
+    ...(viewportWidth !== undefined ? { viewportWidth } : {}),
+    ...(viewportHeight !== undefined ? { viewportHeight } : {}),
+    ...(element ? { element } : {}),
+  }
+}
+
+/** Converts a validated UIA hook event into a renderer-ready Recording input event. */
+export function toWindowsRecordingInputEvent(event: UiaHookInputEvent): CapturedRecordingInputEvent {
+  const selector = event.element ? formatUiaSelector(event.element) : undefined
+  let label: string
+  if (event.kind === 'click') {
+    if (event.element) {
+      const name = event.element.name.trim()
+      label = name ? `${name} (${event.element.controlType})` : `${event.element.controlType} (${selector})`
+    } else {
+      label = event.button === 'right' ? 'Right click' : 'Click'
+    }
+  } else {
+    const key = event.key ?? 'Key'
+    label = selector ? `${key} on ${selector}` : key
+  }
+
+  return {
+    kind: event.kind,
+    label,
+    ...(selector ? { selector } : {}),
+    ...(typeof event.x === 'number' ? { x: event.x } : {}),
+    ...(typeof event.y === 'number' ? { y: event.y } : {}),
+    ...(typeof event.viewportWidth === 'number' ? { viewportWidth: event.viewportWidth } : {}),
+    ...(typeof event.viewportHeight === 'number' ? { viewportHeight: event.viewportHeight } : {}),
+    ...(event.element ? { element: event.element } : {}),
+  }
+}
+
 export interface UiaSidecar {
   ping(): Promise<boolean>
   elementFromPoint(query: {
@@ -87,6 +166,9 @@ export interface UiaSidecar {
     nx?: number
     ny?: number
   }): Promise<UiaElementHitResult | null>
+  startHooks(options: { pid: number; hwnd?: string }): Promise<{ ok: boolean; error?: string }>
+  stopHooks(): Promise<boolean>
+  onInputEvent(listener: (event: UiaHookInputEvent) => void): () => void
   dispose(): void
 }
 
@@ -106,11 +188,14 @@ export function resolveUiaSidecarPath(options: { resourcesPath?: string; cwd?: s
 }
 
 /** Creates a persistent JSON-lines stdio client for `harness-uia.exe`. */
-export function createUiaSidecar(options: { exePath?: string | null; timeoutMs?: number } = {}): UiaSidecar {
+export function createUiaSidecar(
+  options: { exePath?: string | null; args?: string[]; timeoutMs?: number } = {},
+): UiaSidecar {
   const timeoutMs = options.timeoutMs ?? 3000
   let proc: ChildProcessByStdio<Writable, Readable, null> | null = null
   let nextId = 1
   const pending = new Map<number, (value: Record<string, unknown>) => void>()
+  const inputListeners = new Set<(event: UiaHookInputEvent) => void>()
 
   const resolveExe = () => (options.exePath !== undefined ? options.exePath : resolveUiaSidecarPath())
 
@@ -124,7 +209,7 @@ export function createUiaSidecar(options: { exePath?: string | null; timeoutMs?:
     if (proc && !proc.killed) return proc
     const exe = resolveExe()
     if (!exe) return null
-    const child = spawn(exe, [], {
+    const child = spawn(exe, options.args ?? [], {
       stdio: ['pipe', 'pipe', 'ignore'],
       windowsHide: true,
     })
@@ -134,6 +219,13 @@ export function createUiaSidecar(options: { exePath?: string | null; timeoutMs?:
       try {
         const msg: unknown = JSON.parse(line)
         if (!isRecord(msg)) return
+        if (msg.event === 'input') {
+          const parsed = parseUiaInputEvent(msg)
+          if (parsed) {
+            for (const listener of inputListeners) listener(parsed)
+          }
+          return
+        }
         const id = typeof msg.id === 'number' ? msg.id : -1
         const resolver = pending.get(id)
         if (resolver) {
@@ -186,8 +278,31 @@ export function createUiaSidecar(options: { exePath?: string | null; timeoutMs?:
       return parseUiaElementHitResult(resp)
     },
 
+    async startHooks(query) {
+      const resp = await send({ cmd: 'start-hooks', ...query })
+      if (resp.ok === true) return { ok: true }
+      return {
+        ok: false,
+        error: typeof resp.error === 'string' && resp.error ? resp.error : 'failed to start hooks',
+      }
+    },
+
+    async stopHooks() {
+      if (!proc || proc.killed) return true
+      const resp = await send({ cmd: 'stop-hooks' })
+      return resp.ok === true
+    },
+
+    onInputEvent(listener) {
+      inputListeners.add(listener)
+      return () => {
+        inputListeners.delete(listener)
+      }
+    },
+
     dispose() {
       failAllPending('disposed')
+      inputListeners.clear()
       if (proc && !proc.killed) proc.kill()
       proc = null
     },

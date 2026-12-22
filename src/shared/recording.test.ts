@@ -14,6 +14,7 @@ import {
   RECORDING_WARNING_SEC,
   resolveRecordingTargetPanel,
   selectKeyframes,
+  WINDOWS_HOOKS_FAILED_NOTE,
   type ContextPack,
   type KeyframeCandidate,
 } from './recording'
@@ -266,5 +267,48 @@ describe('recording helpers', () => {
       'Second sentence',
       'Third sentence',
     ])
+  })
+
+  it('formats UIA element metadata in event labels without duplicating selectors', () => {
+    expect(
+      formatEventLabel({
+        timeSec: 1.5,
+        kind: 'click',
+        x: 64,
+        y: 96,
+        element: {
+          automationId: 'IncrementBtn',
+          controlType: 'Button',
+          name: 'Increment',
+          rect: { x: 40, y: 80, width: 80, height: 32 },
+          ancestorPath: [
+            { automationId: 'MainWindow', controlType: 'Window', name: 'Fixture App' },
+            { automationId: 'Controls', controlType: 'Group', name: '' },
+          ],
+        },
+      }),
+    ).toBe(
+      'Increment (Button) `#IncrementBtn` [Window#MainWindow > Group#Controls > Button#IncrementBtn] at (64, 96)',
+    )
+  })
+
+  it('notes Windows hook failures in both metadata and timeline when hooksFailed is true', () => {
+    const md = buildContextMarkdown({
+      id: 'cap-hooks-failed',
+      durationSec: 3.0,
+      url: 'windows://FixtureApp/Fixture%20App',
+      keyframes: [
+        { filename: 'keyframe-01.png', path: '/tmp/keyframe-01.png', timeSec: 0, reason: 'first' },
+        { filename: 'keyframe-02.png', path: '/tmp/keyframe-02.png', timeSec: 1.5, reason: 'scene' },
+        { filename: 'keyframe-03.png', path: '/tmp/keyframe-03.png', timeSec: 3.0, reason: 'last' },
+      ],
+      transcript: [],
+      events: [],
+      note: WINDOWS_HOOKS_FAILED_NOTE,
+    })
+
+    expect(md).toContain(`- **Note:** ${WINDOWS_HOOKS_FAILED_NOTE}`)
+    expect(md).toContain('## Timeline')
+    expect(md.slice(md.indexOf('## Timeline'))).toContain(WINDOWS_HOOKS_FAILED_NOTE)
   })
 })

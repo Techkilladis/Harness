@@ -130,3 +130,41 @@ export function windowsTargetUrl(win: Pick<WindowsWindowInfo, 'processName' | 't
   const name = win.processName.trim() || win.title.trim() || 'window'
   return `windows://${encodeURIComponent(name)}`
 }
+
+function parseHwndDecimal(hwnd: string): string | null {
+  const trimmed = hwnd.trim()
+  if (!trimmed) return null
+  try {
+    const val = trimmed.toLowerCase().startsWith('0x') ? BigInt(trimmed) : BigInt(trimmed)
+    return val > 0n ? val.toString(10) : null
+  } catch {
+    return null
+  }
+}
+
+/** Matches an Electron `desktopCapturer` window source by HWND (`window:<dec>:`) with title fallback. */
+export function findWindowsCaptureSource<T extends { id: string; name: string }>(
+  sources: readonly T[],
+  target: Pick<WindowsWindowInfo, 'hwnd' | 'title'>,
+): T | null {
+  const dec = parseHwndDecimal(target.hwnd)
+  if (dec) {
+    const prefix = `window:${dec}:`
+    const byHwnd = sources.find((s) => s.id.startsWith(prefix))
+    if (byHwnd) return byHwnd
+  }
+  const titleLower = target.title.toLowerCase()
+  return (
+    sources.find((s) => s.name === target.title) ??
+    sources.find((s) => s.name.toLowerCase().includes(titleLower)) ??
+    null
+  )
+}
+
+/** Returns the `desktopCapturer` source id for a Windows Target App window, or null when absent. */
+export function findWindowsCaptureSourceId(
+  sources: readonly { id: string; name: string }[],
+  target: Pick<WindowsWindowInfo, 'hwnd' | 'title'>,
+): string | null {
+  return findWindowsCaptureSource(sources, target)?.id ?? null
+}
