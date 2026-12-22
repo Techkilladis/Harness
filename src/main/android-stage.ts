@@ -314,7 +314,9 @@ export function createAndroidStageController(
   let status: AndroidStageStatus = 'idle'
   let scrcpy: AndroidScrcpySession | null = null
   let logcat: AndroidLogcatHandle | null = null
-  let frozenTree: AndroidUiTree | null = null
+  let frozenTree: AndroidUiTree | 'empty' | null = null
+  let inFlightDump: Promise<AndroidUiTree | null> | null = null
+  let videoSize: { width: number; height: number } | null = null
   const ownedEmulators = new Map<string, { stop(serial?: string): void }>()
   let attachGeneration = 0
 
@@ -332,21 +334,39 @@ export function createAndroidStageController(
     scrcpy?.close()
     scrcpy = null
     frozenTree = null
+    inFlightDump = null
+    videoSize = null
     activeSerial = null
   }
 
   const dumpUiTree = async (): Promise<AndroidUiTree | null> => {
     const serial = activeSerial
     if (!serial) return null
+    if (inFlightDump) return inFlightDump
     const gen = attachGeneration
-    const res = await bridge
-      .execAdb(['-s', serial, 'exec-out', 'uiautomator', 'dump', '/dev/tty'])
-      .catch(() => ({ code: 1, stdout: '', stderr: '' }))
-    if (gen !== attachGeneration || res.code !== 0) return null
-    const tree = parseUiAutomatorXml(res.stdout, serial)
-    if (tree.nodes.length === 0) return null
-    frozenTree = tree
-    return tree
+    const job = (async () => {
+      const res = await bridge
+        .execAdb(['-s', serial, 'exec-out', 'uiautomator', 'dump', '/dev/tty'])
+        .catch(() => ({ code: 1, stdout: '', stderr: '' }))
+      if (gen !== attachGeneration) return null
+      if (res.code !== 0) {
+        frozenTree = 'empty'
+        return null
+      }
+      const tree = parseUiAutomatorXml(res.stdout, serial, videoSize)
+      if (tree.nodes.length === 0) {
+        frozenTree = 'empty'
+        return null
+      }
+      frozenTree = tree
+      return tree
+    })()
+    inFlightDump = job
+    try {
+      return await job
+    } finally {
+      if (inFlightDump === job) inFlightDump = null
+    }
   }
 
   const stopOwnedEmulator = (serial: string | null) => {
@@ -440,6 +460,9 @@ export function createAndroidStageController(
         scrcpy = await bridge.startScrcpy(serial, scrcpyServerPath, port, {
           onVideoMeta(videoWidth, videoHeight) {
             if (gen !== attachGeneration) return
+            if (videoWidth > 0 && videoHeight > 0) {
+              videoSize = { width: videoWidth, height: videoHeight }
+            }
             emitStatus('streaming', { device: active ?? device, videoWidth, videoHeight })
           },
           onVideoPacket(packet) {
@@ -476,11 +499,18 @@ export function createAndroidStageController(
 
     async freeze() {
       frozenTree = null
+      inFlightDump = null
       await dumpUiTree()
     },
 
     async elementAt(nx, ny) {
       if (!Number.isFinite(nx) || !Number.isFinite(ny)) return null
+      if (inFlightDump) {
+        const pending = await inFlightDump
+        if (!pending) return null
+        return hitTestAndroidUiTree(pending, nx, ny)
+      }
+      if (frozenTree === 'empty') return null
       const tree = frozenTree ?? (await dumpUiTree())
       if (!tree) return null
       return hitTestAndroidUiTree(tree, nx, ny)

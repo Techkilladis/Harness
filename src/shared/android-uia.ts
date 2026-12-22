@@ -102,7 +102,11 @@ function formatBoundsAttr(rect: Rect): string {
 }
 
 /** Parses `uiautomator dump` XML output into an ordered AndroidUiTree. */
-export function parseUiAutomatorXml(xml: string, deviceId?: string): AndroidUiTree {
+export function parseUiAutomatorXml(
+  xml: string,
+  deviceId?: string,
+  viewportOverride?: ViewportSize | null,
+): AndroidUiTree {
   const start = xml.indexOf('<hierarchy')
   if (start === -1) return { ...(deviceId ? { deviceId } : {}), viewport: { width: 0, height: 0 }, nodes: [] }
   const end = xml.indexOf('</hierarchy>', start)
@@ -158,9 +162,14 @@ export function parseUiAutomatorXml(xml: string, deviceId?: string): AndroidUiTr
     if (!selfClosing) stack.push(id)
   }
 
+  const viewport =
+    viewportOverride && viewportOverride.width > 0 && viewportOverride.height > 0
+      ? viewportOverride
+      : { width: maxRight, height: maxBottom }
+
   return {
     ...(deviceId ? { deviceId } : {}),
-    viewport: { width: maxRight, height: maxBottom },
+    viewport,
     nodes,
   }
 }

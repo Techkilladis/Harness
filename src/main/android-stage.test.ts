@@ -188,4 +188,48 @@ describe('createAndroidStageController', () => {
     ctrl.detach()
     expect(await ctrl.elementAt(0.5, 0.25)).toBeNull()
   })
+
+  it('dedupes in-flight freeze + elementAt calls and caches empty/failed dumps', async () => {
+    const fixtureXml = readFileSync(
+      join(process.cwd(), 'test/fixtures/android/uiautomator-fixture.xml'),
+      'utf8',
+    )
+    let dumpCalls = 0
+    let resolveDump: ((val: { code: number; stdout: string; stderr: string }) => void) | null = null
+    let shouldFail = false
+    const fake = createFakeBridge({
+      execAdb: vi.fn(async (args: string[]) => {
+        if (args.includes('uiautomator')) {
+          dumpCalls += 1
+          if (shouldFail) return { code: 1, stdout: 'ERROR: could not get idle state', stderr: '' }
+          return new Promise<{ code: number; stdout: string; stderr: string }>((resolve) => {
+            resolveDump = resolve
+          })
+        }
+        return { code: 0, stdout: '', stderr: '' }
+      }),
+    })
+
+    const ctrl = createAndroidStageController({
+      bridge: fake.bridge,
+      scrcpyServerPath: '/fake/scrcpy-server.jar',
+      onEvent: () => undefined,
+    })
+
+    await ctrl.attach({ id: 'emulator-5554', kind: 'emulator', label: 'Pixel 8', state: 'device' })
+    const freezePromise = ctrl.freeze()
+    const hitPromise = ctrl.elementAt(0.5, 0.25)
+    expect(dumpCalls).toBe(1)
+    resolveDump!({ code: 0, stdout: fixtureXml, stderr: '' })
+    await freezePromise
+    const hit = await hitPromise
+    expect(hit?.selector).toBe('#submit_button')
+
+    // Failed freeze must not re-dump on every subsequent click.
+    shouldFail = true
+    await ctrl.freeze()
+    expect(dumpCalls).toBe(2)
+    expect(await ctrl.elementAt(0.5, 0.25)).toBeNull()
+    expect(dumpCalls).toBe(2)
+  })
 })
