@@ -3,6 +3,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { openProject, tempDir } from './harness'
 
 const FIXTURE_HTML = readFileSync('test/fixtures/web/index.html', 'utf8')
@@ -80,6 +81,31 @@ test('Record/Stop pill creates a Context Pack and × discards and deletes it', a
   }
 })
 
+function readLastUserPrompt(userData: string): { text: string; images?: unknown[] } | null {
+  const projectsDir = join(userData, 'projects')
+  if (!existsSync(projectsDir)) return null
+  for (const proj of readdirSync(projectsDir)) {
+    const eventsDir = join(projectsDir, proj, 'events')
+    if (!existsSync(eventsDir)) continue
+    for (const file of readdirSync(eventsDir)) {
+      if (!file.endsWith('.sqlite')) continue
+      const db = new DatabaseSync(join(eventsDir, file))
+      try {
+        const rows = db.prepare('SELECT payload FROM events ORDER BY seq DESC').all() as { payload: string }[]
+        for (const row of rows) {
+          const parsed = JSON.parse(row.payload) as { type: string; text?: string; images?: unknown[] }
+          if (parsed.type === 'user-prompt') {
+            return { text: parsed.text ?? '', images: parsed.images }
+          }
+        }
+      } finally {
+        db.close()
+      }
+    }
+  }
+  return null
+}
+
 for (const { agent, fixture } of AGENTS) {
   test(`${agent} receives a recorded Context Pack chip on send`, async () => {
     const userData = tempDir()
@@ -104,11 +130,22 @@ for (const { agent, fixture } of AGENTS) {
       await promptBox.press('Enter')
 
       await expect(chip).toHaveCount(0)
+      await expect(panel.getByText(/Describe this recording/)).toBeVisible()
+      await expect.poll(() => readLastUserPrompt(userData)).not.toBeNull()
+      const delivered = readLastUserPrompt(userData)!
+      expect(delivered.text).toContain('## Recordings (1)')
+
       if (agent === 'Antigravity') {
         const tmpRoot = join(folder, '.harness', 'tmp')
         await expect.poll(() => existsSync(tmpRoot) && readdirSync(tmpRoot).length > 0).toBe(true)
+        const [capDir] = readdirSync(tmpRoot)
+        expect(existsSync(join(tmpRoot, capDir!, 'context.md'))).toBe(true)
+        expect(delivered.text).toContain(`@.harness/tmp/${capDir}/context.md`)
+        expect(delivered.images ?? []).toHaveLength(0)
+      } else {
+        expect(delivered.text).not.toContain('@.harness/tmp/')
+        expect((delivered.images ?? []).length).toBeGreaterThan(0)
       }
-      await expect(panel.getByText(/Describe this recording/)).toBeVisible()
     } finally {
       await harness.close()
     }

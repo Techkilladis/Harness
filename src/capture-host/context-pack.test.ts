@@ -102,8 +102,31 @@ describe('buildContextPack', () => {
       ffmpegRunner: failingRunner,
     })
 
-    expect(pack.keyframes).toHaveLength(2)
+    expect(pack.keyframes).toHaveLength(1)
     expect(pack.note).toContain('ffmpeg unavailable')
     expect(existsSync(pack.contextMdPath)).toBe(true)
+    expect(existsSync(join(pack.dir, '.frames-tmp'))).toBe(false)
+  })
+
+  it('cleans up .frames-tmp even when extraction fails', async () => {
+    const capturesDir = makeTemp()
+    const failingRunner: FfmpegRunner = {
+      async extract({ outDir }) {
+        const tmp = join(outDir, '.frames-tmp')
+        const { mkdirSync } = await import('node:fs')
+        mkdirSync(tmp, { recursive: true })
+        throw new Error('boom')
+      },
+    }
+
+    const pack = await buildContextPack({
+      captureId: 'cap-cleanup',
+      capturesDir,
+      durationSec: 1.0,
+      videoBytes: new Uint8Array([1, 2, 3]),
+      ffmpegRunner: failingRunner,
+    })
+
+    expect(existsSync(join(pack.dir, '.frames-tmp'))).toBe(false)
   })
 })

@@ -109,7 +109,9 @@ export function selectKeyframes<T extends KeyframeCandidate>(
       deduped.push(candidate)
     }
   }
-  deduped.push(last)
+  if (signatureDistance(deduped.at(-1)!.signature, last.signature) >= dedupeThreshold) {
+    deduped.push(last)
+  }
 
   if (deduped.length <= maxCount) return deduped
   if (maxCount === 1) return [deduped[0]!]
@@ -189,15 +191,17 @@ export function buildContextMarkdown(input: {
 export function formatPromptWithRecordings(
   prompt: string,
   packs: readonly ContextPack[],
-  options: { mentionPaths?: Record<string, string> } = {},
+  options: { mentionPaths?: Record<string, string>; includePaths?: boolean } = {},
 ): string {
   if (packs.length === 0) return prompt
+  const includePaths = options.includePaths ?? true
   const lines = [`## Recordings (${packs.length})`, '']
   for (const pack of packs) {
     const refPath = options.mentionPaths?.[pack.id] ?? pack.contextMdPath
     const kfList = pack.keyframes.map((k) => k.filename).join(', ')
     const tail = kfList ? ` — keyframes: ${kfList}` : ''
-    lines.push(`- \`${pack.id}\` (${pack.durationSec.toFixed(1)}s) @${refPath}${tail}`)
+    const pathPart = includePaths ? ` @${refPath}` : ''
+    lines.push(`- \`${pack.id}\` (${pack.durationSec.toFixed(1)}s)${pathPart}${tail}`)
     if (pack.note) lines.push(`  - Note: ${pack.note}`)
   }
   const block = lines.join('\n')

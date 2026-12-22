@@ -19,14 +19,14 @@ describe('recording helpers', () => {
     expect(formatRecordingTimer(65_900)).toBe('1:05')
   })
 
-  it('keeps first, last, and distinct scene-change keyframes while dropping near-duplicates', () => {
+  it('keeps first, last, and distinct scene-change keyframes while dropping near-duplicates including duplicate last', () => {
     const candidates: KeyframeCandidate[] = [
       { timeSec: 0, reason: 'scene', signature: makeSig(10) },
       { timeSec: 0.5, reason: 'scene', signature: makeSig(12) }, // near-dup of first (<0.02)
       { timeSec: 1.5, reason: 'scene', signature: makeSig(120) },
       { timeSec: 2.0, reason: 'scene', signature: makeSig(121) }, // near-dup of 1.5
       { timeSec: 3.0, reason: 'scene', signature: makeSig(240) },
-      { timeSec: 4.0, reason: 'scene', signature: makeSig(240) }, // last is always kept
+      { timeSec: 4.0, reason: 'scene', signature: makeSig(240) }, // near-dup of 3.0 -> dropped
     ]
 
     const picked = selectKeyframes(candidates)
@@ -34,7 +34,6 @@ describe('recording helpers', () => {
       [0, 'first'],
       [1.5, 'scene'],
       [3.0, 'scene'],
-      [4.0, 'last'],
     ])
   })
 
@@ -84,7 +83,7 @@ describe('recording helpers', () => {
     expect(idxScene).toBeLessThan(idxLast)
   })
 
-  it('formats prompt with Recording @mentions and supports overridden workspace paths for Antigravity', () => {
+  it('formats prompt with Recording @mentions for Antigravity and omits @paths when includePaths is false', () => {
     const pack: ContextPack = {
       id: 'cap-1',
       dir: 'C:/AppData/captures/cap-1',
@@ -96,12 +95,18 @@ describe('recording helpers', () => {
       contextMdPath: 'C:/AppData/captures/cap-1/context.md',
       createdAt: 1,
     }
-    const formatted = formatPromptWithRecordings('Fix this flow', [pack], {
+    const agy = formatPromptWithRecordings('Fix this flow', [pack], {
       mentionPaths: { 'cap-1': '.harness/tmp/cap-1/context.md' },
+      includePaths: true,
     })
-    expect(formatted).toContain('Fix this flow')
-    expect(formatted).toContain('## Recordings (1)')
-    expect(formatted).toContain('@.harness/tmp/cap-1/context.md')
-    expect(formatted).toContain('keyframe-01.png')
+    expect(agy).toContain('Fix this flow')
+    expect(agy).toContain('## Recordings (1)')
+    expect(agy).toContain('@.harness/tmp/cap-1/context.md')
+    expect(agy).toContain('keyframe-01.png')
+
+    const claudeOrCodex = formatPromptWithRecordings('Fix this flow', [pack], { includePaths: false })
+    expect(claudeOrCodex).toContain('## Recordings (1)')
+    expect(claudeOrCodex).not.toContain('@')
+    expect(claudeOrCodex).toContain('keyframe-01.png')
   })
 })

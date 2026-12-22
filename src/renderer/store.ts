@@ -109,6 +109,8 @@ interface HarnessState {
   attachedLogs: Record<string, AttachedLogChip[]>
   /** Recording Context Pack chips attached to each panel's composer, sent only with a prompt. */
   attachedRecordings: Record<string, ContextPack[]>
+  /** Recording Context Packs waiting on the Stage toolbar while no Agent Panel is open. */
+  unassignedRecordings: ContextPack[]
   loadRecentProjects(): Promise<void>
   openProject(folder: string, agent: AgentId): void
   addPanel(agent: AgentId, areaId?: string): void
@@ -182,7 +184,9 @@ interface HarnessState {
   dismissCrashOffer(panelId: string): void
   removeAttachedLog(panelId: string, chipId: string): void
   addRecording(panelId: string, pack: ContextPack): void
+  addUnassignedRecording(pack: ContextPack): void
   discardRecording(panelId: string, captureId: string): Promise<void>
+  discardUnassignedRecording(captureId: string): Promise<void>
   clearAttachedRecordings(panelId: string): void
   clearAttachedLogs(panelId: string): void
 }
@@ -277,6 +281,7 @@ export const useHarness = create<HarnessState>((set, get) => ({
   crashOffers: {},
   attachedLogs: {},
   attachedRecordings: {},
+  unassignedRecordings: [],
 
   async loadRecentProjects() {
     const recentProjects = await window.harness.project.loadRecent()
@@ -320,6 +325,7 @@ export const useHarness = create<HarnessState>((set, get) => ({
       crashOffers: {},
       attachedLogs: {},
   attachedRecordings: {},
+  unassignedRecordings: [],
     })
     void window.harness.project.addRecent(folder).then((recentProjects) => set({ recentProjects }))
     window.harness.stage.watch(folder)
@@ -407,11 +413,20 @@ export const useHarness = create<HarnessState>((set, get) => ({
     if (!project) return
     const panel = newPanel(`panel-${nextPanel++}`, agent)
     const ref = { id: panel.id, agent: panel.agent, sessionId: null }
-    set(({ panels, dock }) => ({
+    set(({ panels, dock, unassignedRecordings, attachedRecordings }) => ({
       panels: [...panels, panel],
       dock: { ...addPanelToLayout(dock, ref, areaId), hidden: false },
       focusedPanelId: panel.id,
       closedSession: null,
+      ...(unassignedRecordings.length > 0
+        ? {
+            unassignedRecordings: [],
+            attachedRecordings: {
+              ...attachedRecordings,
+              [panel.id]: [...(attachedRecordings[panel.id] ?? []), ...unassignedRecordings],
+            },
+          }
+        : {}),
     }))
     sendToHost({ type: 'open-panel', panelId: panel.id, agent: panel.agent, cwd: project, ...agentSettings[agent] })
     sendToHost({ type: 'list-models', panelId: panel.id })
@@ -981,6 +996,12 @@ export const useHarness = create<HarnessState>((set, get) => ({
     }))
   },
 
+  addUnassignedRecording(pack) {
+    set((current) => ({
+      unassignedRecordings: [...current.unassignedRecordings, pack],
+    }))
+  },
+
   async discardRecording(panelId, captureId) {
     const project = get().project
     set((current) => {
@@ -993,6 +1014,14 @@ export const useHarness = create<HarnessState>((set, get) => ({
         },
       }
     })
+    if (project) await window.harness.recording.discard(project, captureId)
+  },
+
+  async discardUnassignedRecording(captureId) {
+    const project = get().project
+    set((current) => ({
+      unassignedRecordings: current.unassignedRecordings.filter((pack) => pack.id !== captureId),
+    }))
     if (project) await window.harness.recording.discard(project, captureId)
   },
 

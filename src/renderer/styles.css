@@ -1083,8 +1083,8 @@ svg.lucide {
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: #ef4444;
-  animation: attention 1.4s ease-in-out infinite;
+  background: var(--del);
+  animation: attention 2.2s ease-in-out infinite;
 }
 
 .record-stop-icon {
@@ -1116,7 +1116,7 @@ svg.lucide {
 .recording-chip-thumb {
   width: 28px;
   height: 20px;
-  border-radius: 4px;
+  border-radius: 6px;
   object-fit: cover;
 }
 

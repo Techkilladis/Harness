@@ -321,19 +321,25 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
     let promptBody = formatPromptWithLogs(prompt, panelLogs)
     const recordingImages: ImageAttachment[] = []
     if (panelRecordings.length > 0) {
+      const isAgy = panel.agent === 'antigravity'
       const mentionPaths: Record<string, string> = {}
       for (const pack of panelRecordings) {
-        if (panel.agent === 'antigravity' && project) {
-          mentionPaths[pack.id] = await window.harness.recording.prepareAgy(project, pack.id)
-        }
-        for (const kf of pack.keyframes) {
-          if (recordingImages.length >= MAX_CONTEXT_PACK_KEYFRAMES) break
-          if (!kf.dataUrl) continue
-          const converted = imageFromDataUrl(`${pack.id}-${kf.filename}`, kf.dataUrl)
-          if (converted) recordingImages.push(converted)
+        if (isAgy) {
+          if (project) mentionPaths[pack.id] = await window.harness.recording.prepareAgy(project, pack.id)
+        } else {
+          // Claude receives inline base64 image blocks; Codex writes them for `localImage`.
+          for (const kf of pack.keyframes) {
+            if (recordingImages.length >= MAX_CONTEXT_PACK_KEYFRAMES) break
+            if (!kf.dataUrl) continue
+            const converted = imageFromDataUrl(`${pack.id}-${kf.filename}`, kf.dataUrl)
+            if (converted) recordingImages.push(converted)
+          }
         }
       }
-      promptBody = formatPromptWithRecordings(promptBody, panelRecordings, { mentionPaths })
+      promptBody = formatPromptWithRecordings(promptBody, panelRecordings, {
+        mentionPaths,
+        includePaths: isAgy,
+      })
     }
     const baseImages = [...images, ...recordingImages]
     if (panelAnnotations.length > 0) {

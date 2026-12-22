@@ -11,6 +11,29 @@ import { Tray } from './Tray'
 /** How often an open dropdown re-checks which servers still answer. */
 const SERVING_POLL_MS = 3000
 
+interface RecordSession {
+  captureId: string
+  startedAt: number
+  stillFrames: { timeSec: number; dataUrl: string }[]
+  recorder: MediaRecorder | null
+  chunks: Blob[]
+  stream: MediaStream | null
+  canvasStream: MediaStream | null
+  drawTimer: number | null
+  stillTimer: number | null
+  videoEl: HTMLVideoElement | null
+}
+
+function teardownRecordSession(session: RecordSession): void {
+  if (session.drawTimer !== null) window.clearInterval(session.drawTimer)
+  if (session.stillTimer !== null) window.clearInterval(session.stillTimer)
+  session.canvasStream?.getTracks().forEach((t) => t.stop())
+  session.stream?.getTracks().forEach((t) => t.stop())
+  session.videoEl?.pause()
+}
+
+const resolveRecordingTarget = resolveAnnotationTarget
+
 /** The Stage: a URL bar over the native WebContentsView, which main positions on the viewport div. */
 export function Stage() {
   const viewport = useRef<HTMLDivElement>(null)
@@ -44,23 +67,15 @@ export function Stage() {
   /** A still of the Target App, shown while a dropdown hides the native view. */
   const project = useHarness((s) => s.project)
   const addRecording = useHarness((s) => s.addRecording)
+  const addUnassignedRecording = useHarness((s) => s.addUnassignedRecording)
+  const unassignedRecordings = useHarness((s) => s.unassignedRecordings)
+  const discardUnassignedRecording = useHarness((s) => s.discardUnassignedRecording)
   const [still, setStill] = useState<string | null>(null)
   const [annotating, setAnnotating] = useState(false)
   const [recording, setRecording] = useState(false)
   const [recordingElapsedMs, setRecordingElapsedMs] = useState(0)
   const [recordingBusy, setRecordingBusy] = useState(false)
-  const recordSessionRef = useRef<{
-    captureId: string
-    startedAt: number
-    stillFrames: { timeSec: number; dataUrl: string }[]
-    recorder: MediaRecorder | null
-    chunks: Blob[]
-    stream: MediaStream | null
-    canvasStream: MediaStream | null
-    drawTimer: number | null
-    stillTimer: number | null
-    videoEl: HTMLVideoElement | null
-  } | null>(null)
+  const recordSessionRef = useRef<RecordSession | null>(null)
 
   const pins: OverlayPin[] = annotations.map(({ id, kind, status, selector, rect, url, comment }) => ({
     id,
@@ -205,9 +220,6 @@ export function Stage() {
       setRecording(false)
       setRecordingBusy(true)
       try {
-        if (session.drawTimer !== null) window.clearInterval(session.drawTimer)
-        if (session.stillTimer !== null) window.clearInterval(session.stillTimer)
-
         const durationSec = Math.max(0.1, (Date.now() - session.startedAt) / 1000)
         const lastStill = await window.harness.recording.captureStill().catch(() => null)
         if (lastStill) session.stillFrames.push({ timeSec: durationSec, dataUrl: lastStill })
@@ -223,9 +235,7 @@ export function Stage() {
           const blob = new Blob(session.chunks, { type: 'video/webm' })
           videoBytes = new Uint8Array(await blob.arrayBuffer())
         }
-        session.canvasStream?.getTracks().forEach((t) => t.stop())
-        session.stream?.getTracks().forEach((t) => t.stop())
-        session.videoEl?.pause()
+        teardownRecordSession(session)
 
         const pack = await window.harness.recording.stop({
           folder: project,
@@ -235,13 +245,13 @@ export function Stage() {
           ...(videoBytes ? { videoBytes } : {}),
           stillFrames: session.stillFrames,
         })
-        const target =
-          resolveAnnotationTarget(
-            annotationTargetPanelId,
-            focusedPanelId,
-            panels.map((p) => p.id),
-          ) ?? panels[0]?.id
+        const target = resolveRecordingTarget(
+          annotationTargetPanelId,
+          focusedPanelId,
+          panels.map((p) => p.id),
+        )
         if (target) addRecording(target, pack)
+        else addUnassignedRecording(pack)
       } finally {
         setRecordingBusy(false)
         setRecordingElapsedMs(0)
@@ -337,13 +347,7 @@ export function Stage() {
   useEffect(() => {
     return () => {
       window.harness.stage.stopAnnotate()
-      const session = recordSessionRef.current
-      if (session) {
-        if (session.drawTimer !== null) window.clearInterval(session.drawTimer)
-        if (session.stillTimer !== null) window.clearInterval(session.stillTimer)
-        session.canvasStream?.getTracks().forEach((t) => t.stop())
-        session.stream?.getTracks().forEach((t) => t.stop())
-      }
+      if (recordSessionRef.current) teardownRecordSession(recordSessionRef.current)
     }
   }, [])
 
@@ -459,6 +463,21 @@ export function Stage() {
           >
             <Circle aria-hidden="true" />
           </button>
+        )}
+        {unassignedRecordings.length > 0 && (
+          <span className="recording-chip" role="status" aria-label="Waiting recordings">
+            <span className="recording-chip-label">
+              {unassignedRecordings.length} {unassignedRecordings.length === 1 ? 'recording' : 'recordings'} waiting
+            </span>
+            <button
+              type="button"
+              className="ghost attachment-remove"
+              aria-label="Discard waiting recording"
+              onClick={() => void discardUnassignedRecording(unassignedRecordings.at(-1)!.id)}
+            >
+              ×
+            </button>
+          </span>
         )}
         {panels.length > 0 && (
           <select
