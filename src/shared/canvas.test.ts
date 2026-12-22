@@ -433,6 +433,7 @@ describe('frame management helpers', () => {
     expect(sanitizeFrameName('pricing')).toBe('pricing.html')
     expect(sanitizeFrameName('  mobile-home.html  ')).toBe('mobile-home.html')
     expect(sanitizeFrameName('My Frame.HTML')).toBe('My Frame.HTML')
+    expect(sanitizeFrameName('draft..v2')).toBe('draft..v2.html')
     expect(sanitizeFrameName('')).toBeNull()
     expect(sanitizeFrameName('.html')).toBeNull()
     expect(sanitizeFrameName('../evil.html')).toBeNull()

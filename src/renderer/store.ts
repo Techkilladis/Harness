@@ -1289,31 +1289,90 @@ export const useHarness = create<HarnessState>((set, get) => ({
 
   renameAttachedFrame(oldFile, newFile) {
     if (oldFile === newFile) return
+    const oldName = oldFile.replace(/^design\//, '')
+    const newName = newFile.replace(/^design\//, '')
     set((current) => {
       let changed = false
-      const next: Record<string, string[]> = {}
+      const attachedFrames: Record<string, string[]> = {}
       for (const [panelId, files] of Object.entries(current.attachedFrames)) {
         if (files.includes(oldFile)) {
           changed = true
-          next[panelId] = [...new Set(files.map((f) => (f === oldFile ? newFile : f)))]
+          attachedFrames[panelId] = [...new Set(files.map((f) => (f === oldFile ? newFile : f)))]
         } else {
-          next[panelId] = files
+          attachedFrames[panelId] = files
         }
       }
-      return changed ? { attachedFrames: next } : current
+      const annotations = current.annotations.map((annotation) => {
+        if (annotation.frame !== oldFile) return annotation
+        changed = true
+        return { ...annotation, frame: newFile }
+      })
+      const manualCanvasEdits = { ...current.manualCanvasEdits }
+      if (oldName in manualCanvasEdits) {
+        changed = true
+        const moved = manualCanvasEdits[oldName]!.map((edit) => ({ ...edit, frame: newName, file: newFile }))
+        manualCanvasEdits[newName] = [...(manualCanvasEdits[newName] ?? []), ...moved]
+        delete manualCanvasEdits[oldName]
+      }
+      const manualEditCursor: Record<string, Record<string, number>> = {}
+      for (const [panelId, cursors] of Object.entries(current.manualEditCursor)) {
+        if (oldName in cursors) {
+          changed = true
+          const nextCursors = { ...cursors, [newName]: cursors[oldName]! }
+          delete nextCursors[oldName]
+          manualEditCursor[panelId] = nextCursors
+        } else {
+          manualEditCursor[panelId] = cursors
+        }
+      }
+      const attachedManualEdits: Record<string, string[]> = {}
+      for (const [panelId, frames] of Object.entries(current.attachedManualEdits)) {
+        if (frames.includes(oldName)) {
+          changed = true
+          attachedManualEdits[panelId] = [...new Set(frames.map((f) => (f === oldName ? newName : f)))]
+        } else {
+          attachedManualEdits[panelId] = frames
+        }
+      }
+      return changed
+        ? { attachedFrames, annotations, manualCanvasEdits, manualEditCursor, attachedManualEdits }
+        : current
     })
   },
 
   removeAttachedFrame(frameFile) {
+    const frameName = frameFile.replace(/^design\//, '')
     set((current) => {
       let changed = false
-      const next: Record<string, string[]> = {}
+      const attachedFrames: Record<string, string[]> = {}
       for (const [panelId, files] of Object.entries(current.attachedFrames)) {
         const filtered = files.filter((f) => f !== frameFile)
         if (filtered.length !== files.length) changed = true
-        if (filtered.length > 0) next[panelId] = filtered
+        if (filtered.length > 0) attachedFrames[panelId] = filtered
       }
-      return changed ? { attachedFrames: next } : current
+      const manualCanvasEdits = { ...current.manualCanvasEdits }
+      if (frameName in manualCanvasEdits) {
+        changed = true
+        delete manualCanvasEdits[frameName]
+      }
+      const manualEditCursor: Record<string, Record<string, number>> = {}
+      for (const [panelId, cursors] of Object.entries(current.manualEditCursor)) {
+        if (frameName in cursors) {
+          changed = true
+          const nextCursors = { ...cursors }
+          delete nextCursors[frameName]
+          if (Object.keys(nextCursors).length > 0) manualEditCursor[panelId] = nextCursors
+        } else {
+          manualEditCursor[panelId] = cursors
+        }
+      }
+      const attachedManualEdits: Record<string, string[]> = {}
+      for (const [panelId, frames] of Object.entries(current.attachedManualEdits)) {
+        const filtered = frames.filter((f) => f !== frameName)
+        if (filtered.length !== frames.length) changed = true
+        if (filtered.length > 0) attachedManualEdits[panelId] = filtered
+      }
+      return changed ? { attachedFrames, manualCanvasEdits, manualEditCursor, attachedManualEdits } : current
     })
   },
 }))

@@ -101,7 +101,7 @@ export function sanitizeFrameName(raw: string): string | null {
   if (!trimmed || trimmed === '.' || trimmed === '..') return null
   if (INVALID_FRAME_NAME_RE.test(trimmed)) return null
   const withExt = trimmed.toLowerCase().endsWith('.html') ? trimmed : `${trimmed}.html`
-  if (withExt.length <= 5 || withExt.startsWith('.') || withExt.includes('..')) return null
+  if (withExt.length <= 5 || withExt.startsWith('.')) return null
   const base = withExt.slice(0, -5)
   if (base.endsWith('.') || base.endsWith(' ') || WINDOWS_RESERVED_NAME_RE.test(withExt)) return null
   return withExt

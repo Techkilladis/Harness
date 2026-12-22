@@ -141,6 +141,7 @@ export function Canvas({ folder }: CanvasProps) {
   const updateAnnotationRect = useHarness((s) => s.updateAnnotationRect)
   const recordManualCanvasEdit = useHarness((s) => s.recordManualCanvasEdit)
   const attachFrame = useHarness((s) => s.attachFrame)
+  const restorePanel = useHarness((s) => s.restorePanel)
   const renameAttachedFrame = useHarness((s) => s.renameAttachedFrame)
   const removeAttachedFrame = useHarness((s) => s.removeAttachedFrame)
   const dockHidden = useHarness((s) => s.dock.hidden)
@@ -1032,27 +1033,34 @@ export function Canvas({ folder }: CanvasProps) {
     openFrameMenuAt(event.clientX, event.clientY, frame)
   }
 
+  async function runFrameOp(
+    op: () => Promise<import('../../shared/canvas').FrameOpResult>,
+  ): Promise<Extract<import('../../shared/canvas').FrameOpResult, { status: 'ok' }> | null> {
+    try {
+      const result = await op()
+      if (result.status === 'error') {
+        showToastError(result.message)
+        return null
+      }
+      setFrames(result.frames)
+      return result
+    } catch (error) {
+      showToastError(error instanceof Error ? error.message : String(error))
+      return null
+    }
+  }
+
   async function handleDuplicateFrame(frame: CanvasFrame) {
     if (!folder) return
     setFrameMenu(null)
-    const result = await window.harness.canvas.duplicateFrame(folder, frame.name)
-    if (result.status === 'error') {
-      showToastError(result.message)
-      return
-    }
-    setFrames(result.frames)
+    await runFrameOp(() => window.harness.canvas.duplicateFrame(folder, frame.name))
   }
 
   async function handleDeleteFrame(frame: CanvasFrame) {
     if (!folder) return
     setFrameMenu(null)
-    const result = await window.harness.canvas.deleteFrame(folder, frame.name)
-    if (result.status === 'error') {
-      showToastError(result.message)
-      return
-    }
-    removeAttachedFrame(frame.file)
-    setFrames(result.frames)
+    const result = await runFrameOp(() => window.harness.canvas.deleteFrame(folder, frame.name))
+    if (result) removeAttachedFrame(frame.file)
   }
 
   async function submitFrameDialog(event: FormEvent) {
@@ -1060,24 +1068,14 @@ export function Canvas({ folder }: CanvasProps) {
     if (!folder || !frameDialog) return
     const current = frameDialog
     if (current.kind === 'rename') {
-      const result = await window.harness.canvas.renameFrame(folder, current.frame.name, current.value)
-      if (result.status === 'error') {
-        showToastError(result.message)
-        return
-      }
+      const result = await runFrameOp(() => window.harness.canvas.renameFrame(folder, current.frame.name, current.value))
+      if (!result) return
       renameAttachedFrame(current.frame.file, result.file)
-      setFrames(result.frames)
       setFrameDialog(null)
       return
     }
-    const parsedWidth = Number(current.value)
-    const result = await window.harness.canvas.setFrameWidth(folder, current.frame.name, parsedWidth)
-    if (result.status === 'error') {
-      showToastError(result.message)
-      return
-    }
-    setFrames(result.frames)
-    setFrameDialog(null)
+    const result = await runFrameOp(() => window.harness.canvas.setFrameWidth(folder, current.frame.name, Number(current.value)))
+    if (result) setFrameDialog(null)
   }
 
   return (
@@ -1425,6 +1423,7 @@ export function Canvas({ folder }: CanvasProps) {
                     className="canvas-frame-menu-item sub"
                     onClick={() => {
                       attachFrame(panel.id, frameMenu.frame.file)
+                      if (dockHidden || minimizedPanelIds.includes(panel.id)) restorePanel(panel.id)
                       setFrameMenu(null)
                     }}
                   >

@@ -91,11 +91,22 @@ export function updateBoardPositions(projectFolder: string, updates: Record<stri
   for (const [name, pos] of Object.entries(sanitizePositions(updates))) {
     positions[name] = roundPosition(pos)
   }
-  writeFileSync(join(designDir, 'board.json'), `${JSON.stringify({ ...base, positions }, null, 2)}\n`, 'utf8')
+  writeBoardPositions(designDir, base, positions)
 }
 
 function writeBoardPositions(designDir: string, base: Record<string, unknown>, positions: Record<string, FramePosition>): void {
   writeFileSync(join(designDir, 'board.json'), `${JSON.stringify({ ...base, positions }, null, 2)}\n`, 'utf8')
+}
+
+function mutateBoardPosition(designDir: string, mutate: (positions: Record<string, FramePosition>) => boolean): void {
+  const base = readBoardFile(designDir)
+  const positions = sanitizePositions(base.positions)
+  if (mutate(positions)) writeBoardPositions(designDir, base, positions)
+}
+
+function formatFsError(action: string, name: string, error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error)
+  return `Failed to ${action} "${name}": ${message}`
 }
 
 function resolveTopLevelFrame(projectFolder: string, frameName: string): { designDir: string; path: string; name: string } | null {
@@ -115,7 +126,11 @@ export function duplicateCanvasFrame(projectFolder: string, frameName: string): 
     candidate = `${stem}-copy-${index}.html`
     index += 1
   }
-  writeFileSync(join(source.designDir, candidate), readFileSync(source.path))
+  try {
+    writeFileSync(join(source.designDir, candidate), readFileSync(source.path))
+  } catch (error) {
+    return { status: 'error', message: formatFsError('duplicate', source.name, error) }
+  }
   return {
     status: 'ok',
     name: candidate,
@@ -144,14 +159,17 @@ export function renameCanvasFrame(projectFolder: string, frameName: string, rawN
     const existing = readdirSync(source.designDir).some((entry) => entry.toLowerCase() === nextName.toLowerCase())
     if (existing) return { status: 'error', message: `A Frame named "${nextName}" already exists.` }
   }
-  renameSync(source.path, destPath)
-  const base = readBoardFile(source.designDir)
-  const positions = sanitizePositions(base.positions)
-  if (source.name in positions) {
+  try {
+    renameSync(source.path, destPath)
+  } catch (error) {
+    return { status: 'error', message: formatFsError('rename', source.name, error) }
+  }
+  mutateBoardPosition(source.designDir, (positions) => {
+    if (!(source.name in positions)) return false
     positions[nextName] = positions[source.name]!
     delete positions[source.name]
-    writeBoardPositions(source.designDir, base, positions)
-  }
+    return true
+  })
   return {
     status: 'ok',
     name: nextName,
@@ -171,15 +189,13 @@ export async function deleteCanvasFrame(
   try {
     await trashItem(source.path)
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error)
-    return { status: 'error', message: `Failed to delete "${source.name}": ${message}` }
+    return { status: 'error', message: formatFsError('delete', source.name, error) }
   }
-  const base = readBoardFile(source.designDir)
-  const positions = sanitizePositions(base.positions)
-  if (source.name in positions) {
+  mutateBoardPosition(source.designDir, (positions) => {
+    if (!(source.name in positions)) return false
     delete positions[source.name]
-    writeBoardPositions(source.designDir, base, positions)
-  }
+    return true
+  })
   return {
     status: 'ok',
     name: source.name,
@@ -196,9 +212,13 @@ export function setCanvasFrameWidth(projectFolder: string, frameName: string, wi
     return { status: 'error', message: `Width must be between ${MIN_FRAME_WIDTH} and ${MAX_FRAME_WIDTH}px.` }
   }
   const nextWidth = Math.round(width)
-  const current = readFileSync(source.path, 'utf8')
-  const updated = patchFrameWidth(current, nextWidth)
-  if (updated !== current) writeFileSync(source.path, updated, 'utf8')
+  try {
+    const current = readFileSync(source.path, 'utf8')
+    const updated = patchFrameWidth(current, nextWidth)
+    if (updated !== current) writeFileSync(source.path, updated, 'utf8')
+  } catch (error) {
+    return { status: 'error', message: formatFsError('resize', source.name, error) }
+  }
   return {
     status: 'ok',
     name: source.name,
