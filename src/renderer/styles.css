@@ -735,12 +735,14 @@ svg.lucide {
   display: flex;
   flex-direction: column;
   min-width: 0;
+  overflow-x: hidden;
 }
 
 .stage-toolbar {
   display: flex;
   align-items: center;
   gap: 12px;
+  min-width: 0;
   padding: 8px 12px;
 }
 
@@ -748,7 +750,8 @@ svg.lucide {
   position: relative;
   display: flex;
   align-items: center;
-  width: min(480px, 100%);
+  flex: 0 1 480px;
+  min-width: 0;
 }
 
 .url-globe {
@@ -760,6 +763,7 @@ svg.lucide {
 
 .url-pill {
   width: 100%;
+  min-width: 0;
   padding: 6px 36px 6px 34px;
   border: 0;
   border-radius: var(--radius-pill);

@@ -213,7 +213,6 @@ export interface BuildContextPackOptions {
   whisperTranscriber?: WhisperTranscriber
   createdAt?: number
   hooksFailed?: boolean
-  note?: string
 }
 
 /** Builds a Context Pack folder with keyframes (<=20, deduped), `context.md`, and `pack.json`. */
@@ -316,7 +315,6 @@ export async function buildContextPack(options: BuildContextPackOptions): Promis
 
   const notes = [
     options.hooksFailed ? WINDOWS_HOOKS_FAILED_NOTE : undefined,
-    options.note,
     whisperNote,
     ffmpegNote,
   ].filter((n): n is string => Boolean(n))
@@ -329,6 +327,7 @@ export async function buildContextPack(options: BuildContextPackOptions): Promis
     keyframes,
     transcript,
     events,
+    ...(options.hooksFailed ? { hooksFailed: true } : {}),
     ...(note ? { note } : {}),
   })
   const contextMdPath = join(packDir, 'context.md')

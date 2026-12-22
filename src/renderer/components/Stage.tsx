@@ -145,6 +145,8 @@ export function Stage() {
   const [audioDevices, setAudioDevices] = useState<MediaDeviceInfo[]>([])
   const micMutedRef = useRef(false)
   const recordSessionRef = useRef<RecordSession | null>(null)
+  const recordingStartingRef = useRef(false)
+  const mountedRef = useRef(true)
   const popoverOpenRef = useRef(false)
   const toggleRecordingRef = useRef<() => void>(() => undefined)
   const discardRecordingRef = useRef<() => void>(() => undefined)
@@ -424,6 +426,7 @@ export function Stage() {
           totalPausedMs: session.totalPausedMs,
         }),
       )
+      void window.harness.recording.setPaused(true).catch(() => undefined)
       return
     }
     if (session.pausedAt !== null) {
@@ -436,6 +439,7 @@ export function Stage() {
       for (const track of session.audioStream.getAudioTracks()) track.enabled = !micMutedRef.current
     }
     setRecordingPaused(false)
+    void window.harness.recording.setPaused(false).catch(() => undefined)
   }
 
   function discardActiveRecording() {
@@ -548,130 +552,27 @@ export function Stage() {
       return
     }
 
+    if (recordingStartingRef.current) return
     const effectiveUrl = state.windowsTarget ? windowsTargetUrl(state.windowsTarget) : activeUrl
     if (!activeProject || !effectiveUrl) return
     if (menuOpen) closeMenu()
     if (runMenuOpen) closeRunMenu()
     if (annotating) exitAnnotate()
 
-    const started = await window.harness.recording.start(activeProject)
+    recordingStartingRef.current = true
+    let started: Awaited<ReturnType<typeof window.harness.recording.start>>
+    try {
+      started = await window.harness.recording.start(activeProject)
+    } finally {
+      recordingStartingRef.current = false
+    }
+    if (!mountedRef.current) {
+      void window.harness.recording.discard(activeProject, started.captureId).catch(() => undefined)
+      return
+    }
+
     const startedAt = Date.now()
-    const stillFrames: { timeSec: number; dataUrl: string }[] = []
-    const firstStill = await window.harness.recording.captureStill().catch(() => null)
-    if (firstStill) stillFrames.push({ timeSec: 0, dataUrl: firstStill })
-
-    let stream: MediaStream | null = null
-    let canvasStream: MediaStream | null = null
-    let audioStream: MediaStream | null = null
-    let audioContext: AudioContext | null = null
-    let audioProcessor: ScriptProcessorNode | null = null
-    const audioChunks: Float32Array[] = []
-    let audioSampleRate = 16000
-    let recorder: MediaRecorder | null = null
-    let videoEl: HTMLVideoElement | null = null
-    let drawTimer: number | null = null
-    const chunks: Blob[] = []
-
-    // Mic is on by default; gracefully degrades when no mic is available (e.g., headless E2E).
-    try {
-      audioStream = await navigator.mediaDevices.getUserMedia({
-        audio: micDeviceId ? { deviceId: { ideal: micDeviceId } } : true,
-        video: false,
-      })
-      for (const track of audioStream.getAudioTracks()) track.enabled = !micMutedRef.current
-      audioContext = new AudioContext({ sampleRate: 16000 })
-      audioSampleRate = audioContext.sampleRate
-      const source = audioContext.createMediaStreamSource(audioStream)
-      audioProcessor = audioContext.createScriptProcessor(4096, 1, 1)
-      audioProcessor.onaudioprocess = (event) => {
-        if (recordSessionRef.current?.paused) return
-        const input = event.inputBuffer.getChannelData(0)
-        // Push silence while muted so transcript timestamps stay aligned with the video clock.
-        audioChunks.push(micMutedRef.current ? new Float32Array(input.length) : new Float32Array(input))
-      }
-      source.connect(audioProcessor)
-      audioProcessor.connect(audioContext.destination)
-    } catch {
-      teardownAudio(audioStream, audioContext, audioProcessor)
-      audioStream = null
-      audioContext = null
-      audioProcessor = null
-    }
-
-    try {
-      stream = await navigator.mediaDevices.getUserMedia({
-        audio: false,
-        video: {
-          mandatory: {
-            chromeMediaSource: 'desktop',
-            chromeMediaSourceId: started.sourceId,
-          },
-        } as unknown as MediaTrackConstraints,
-      })
-      const crop = started.cropBounds
-      if (crop.width > 0 && crop.height > 0) {
-        videoEl = document.createElement('video')
-        videoEl.srcObject = stream
-        videoEl.muted = true
-        await videoEl.play()
-        const srcW = started.fullSource ? videoEl.videoWidth || crop.width : crop.width
-        const srcH = started.fullSource ? videoEl.videoHeight || crop.height : crop.height
-        const scale = Math.min(1, KEYFRAME_MAX_WIDTH / Math.max(1, srcW))
-        const canvas = document.createElement('canvas')
-        canvas.width = Math.max(2, Math.round(srcW * scale))
-        canvas.height = Math.max(2, Math.round(srcH * scale))
-        const ctx = canvas.getContext('2d')
-        const dpr = window.devicePixelRatio || 1
-        drawTimer = window.setInterval(() => {
-          if (!ctx || !videoEl || videoEl.readyState < 2 || recordSessionRef.current?.paused) return
-          if (started.fullSource) {
-            ctx.drawImage(
-              videoEl,
-              0,
-              0,
-              videoEl.videoWidth || srcW,
-              videoEl.videoHeight || srcH,
-              0,
-              0,
-              canvas.width,
-              canvas.height,
-            )
-          } else {
-            ctx.drawImage(videoEl, crop.x * dpr, crop.y * dpr, crop.width * dpr, crop.height * dpr, 0, 0, canvas.width, canvas.height)
-          }
-        }, 100)
-        canvasStream = canvas.captureStream(10)
-        recorder = new MediaRecorder(canvasStream, { mimeType: 'video/webm' })
-        recorder.ondataavailable = (event) => {
-          if (event.data.size > 0) chunks.push(event.data)
-        }
-        recorder.start(250)
-      }
-    } catch {
-      // Headless/E2E or denied desktop capture falls back to periodic Stage still keyframes.
-    }
-
-    const stillTimer = window.setInterval(() => {
-      const current = recordSessionRef.current
-      if (!current || current.paused || current.captureId !== started.captureId) return
-      void window.harness.recording.captureStill().then((dataUrl) => {
-        const live = recordSessionRef.current
-        if (dataUrl && live?.captureId === started.captureId && !live.paused) {
-          live.stillFrames.push({
-            timeSec:
-              computeRecordingElapsedMs({
-                startedAt: live.startedAt,
-                now: Date.now(),
-                pausedAt: live.pausedAt,
-                totalPausedMs: live.totalPausedMs,
-              }) / 1000,
-            dataUrl,
-          })
-        }
-      }).catch(() => undefined)
-    }, 1500)
-
-    recordSessionRef.current = {
+    const newSession: RecordSession = {
       captureId: started.captureId,
       url: effectiveUrl,
       hooksFailed: Boolean(started.hooksFailed),
@@ -680,25 +581,164 @@ export function Stage() {
       pausedAt: null,
       totalPausedMs: 0,
       autoStopping: false,
-      stillFrames,
+      stillFrames: [],
       events: [],
       eventTimers: [],
-      recorder,
-      chunks,
-      stream,
-      canvasStream,
-      audioStream,
-      audioContext,
-      audioProcessor,
-      audioChunks,
-      audioSampleRate,
-      drawTimer,
-      stillTimer,
-      videoEl,
+      recorder: null,
+      chunks: [],
+      stream: null,
+      canvasStream: null,
+      audioStream: null,
+      audioContext: null,
+      audioProcessor: null,
+      audioChunks: [],
+      audioSampleRate: 16000,
+      drawTimer: null,
+      stillTimer: null,
+      videoEl: null,
     }
+    recordSessionRef.current = newSession
     setRecordingPaused(false)
     setRecordingElapsedMs(0)
     setRecording(true)
+
+    const isCancelled = () => !mountedRef.current || recordSessionRef.current?.captureId !== newSession.captureId
+
+    try {
+      const firstStill = await window.harness.recording.captureStill().catch(() => null)
+      if (isCancelled()) return
+      if (firstStill) newSession.stillFrames.push({ timeSec: 0, dataUrl: firstStill })
+
+      // Mic is on by default; gracefully degrades when no mic is available (e.g., headless E2E).
+      try {
+        newSession.audioStream = await navigator.mediaDevices.getUserMedia({
+          audio: micDeviceId ? { deviceId: { ideal: micDeviceId } } : true,
+          video: false,
+        })
+        if (isCancelled()) {
+          teardownRecordSession(newSession)
+          return
+        }
+        for (const track of newSession.audioStream.getAudioTracks()) track.enabled = !micMutedRef.current
+        newSession.audioContext = new AudioContext({ sampleRate: 16000 })
+        newSession.audioSampleRate = newSession.audioContext.sampleRate
+        const source = newSession.audioContext.createMediaStreamSource(newSession.audioStream)
+        newSession.audioProcessor = newSession.audioContext.createScriptProcessor(4096, 1, 1)
+        newSession.audioProcessor.onaudioprocess = (event) => {
+          if (recordSessionRef.current?.captureId !== newSession.captureId || recordSessionRef.current.paused) return
+          const input = event.inputBuffer.getChannelData(0)
+          // Push silence while muted so transcript timestamps stay aligned with the video clock.
+          newSession.audioChunks.push(micMutedRef.current ? new Float32Array(input.length) : new Float32Array(input))
+        }
+        source.connect(newSession.audioProcessor)
+        newSession.audioProcessor.connect(newSession.audioContext.destination)
+      } catch {
+        teardownAudio(newSession.audioStream, newSession.audioContext, newSession.audioProcessor)
+        newSession.audioStream = null
+        newSession.audioContext = null
+        newSession.audioProcessor = null
+      }
+      if (isCancelled()) {
+        teardownRecordSession(newSession)
+        return
+      }
+
+      if (started.sourceId) {
+        try {
+          newSession.stream = await navigator.mediaDevices.getUserMedia({
+            audio: false,
+            video: {
+              mandatory: {
+                chromeMediaSource: 'desktop',
+                chromeMediaSourceId: started.sourceId,
+              },
+            } as unknown as MediaTrackConstraints,
+          })
+          if (isCancelled()) {
+            teardownRecordSession(newSession)
+            return
+          }
+          const crop = started.cropBounds
+          if (crop.width > 0 && crop.height > 0) {
+            const videoEl = document.createElement('video')
+            videoEl.srcObject = newSession.stream
+            videoEl.muted = true
+            newSession.videoEl = videoEl
+            await videoEl.play()
+            if (isCancelled()) {
+              teardownRecordSession(newSession)
+              return
+            }
+            const srcW = started.fullSource ? videoEl.videoWidth || crop.width : crop.width
+            const srcH = started.fullSource ? videoEl.videoHeight || crop.height : crop.height
+            const scale = Math.min(1, KEYFRAME_MAX_WIDTH / Math.max(1, srcW))
+            const canvas = document.createElement('canvas')
+            canvas.width = Math.max(2, Math.round(srcW * scale))
+            canvas.height = Math.max(2, Math.round(srcH * scale))
+            const ctx = canvas.getContext('2d')
+            const dpr = window.devicePixelRatio || 1
+            newSession.drawTimer = window.setInterval(() => {
+              if (!ctx || !videoEl || videoEl.readyState < 2 || recordSessionRef.current?.paused) return
+              if (started.fullSource) {
+                ctx.drawImage(
+                  videoEl,
+                  0,
+                  0,
+                  videoEl.videoWidth || srcW,
+                  videoEl.videoHeight || srcH,
+                  0,
+                  0,
+                  canvas.width,
+                  canvas.height,
+                )
+              } else {
+                ctx.drawImage(videoEl, crop.x * dpr, crop.y * dpr, crop.width * dpr, crop.height * dpr, 0, 0, canvas.width, canvas.height)
+              }
+            }, 100)
+            newSession.canvasStream = canvas.captureStream(10)
+            const recorder = new MediaRecorder(newSession.canvasStream, { mimeType: 'video/webm' })
+            recorder.ondataavailable = (event) => {
+              if (event.data.size > 0) newSession.chunks.push(event.data)
+            }
+            recorder.start(250)
+            newSession.recorder = recorder
+          }
+        } catch {
+          // Headless/E2E or denied desktop capture falls back to periodic Stage still keyframes.
+        }
+      }
+      if (isCancelled()) {
+        teardownRecordSession(newSession)
+        return
+      }
+
+      newSession.stillTimer = window.setInterval(() => {
+        const current = recordSessionRef.current
+        if (!current || current.paused || current.captureId !== newSession.captureId) return
+        void window.harness.recording.captureStill().then((dataUrl) => {
+          const live = recordSessionRef.current
+          if (dataUrl && live?.captureId === newSession.captureId && !live.paused) {
+            live.stillFrames.push({
+              timeSec:
+                computeRecordingElapsedMs({
+                  startedAt: live.startedAt,
+                  now: Date.now(),
+                  pausedAt: live.pausedAt,
+                  totalPausedMs: live.totalPausedMs,
+                }) / 1000,
+              dataUrl,
+            })
+          }
+        }).catch(() => undefined)
+      }, 1500)
+    } catch {
+      if (recordSessionRef.current?.captureId === newSession.captureId) {
+        discardActiveRecording()
+      } else {
+        teardownRecordSession(newSession)
+        void window.harness.recording.discard(activeProject, newSession.captureId).catch(() => undefined)
+      }
+    }
   }
 
   toggleRecordingRef.current = () => {
@@ -723,7 +763,9 @@ export function Stage() {
   }
 
   useEffect(() => {
+    mountedRef.current = true
     return () => {
+      mountedRef.current = false
       window.harness.stage.stopAnnotate()
       if (recordSessionRef.current) teardownRecordSession(recordSessionRef.current)
     }

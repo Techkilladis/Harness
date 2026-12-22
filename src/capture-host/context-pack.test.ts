@@ -183,6 +183,10 @@ describe('buildContextPack', () => {
 
     expect(existsSync(join(pack.dir, 'audio.wav'))).toBe(true)
     expect(pack.note).toContain('whisper.cpp unavailable')
+    expect(pack.contextMd).toContain('- **Note:** whisper.cpp unavailable')
+    const timeline = pack.contextMd.slice(pack.contextMd.indexOf('## Timeline'))
+    expect(timeline).not.toContain('whisper.cpp unavailable')
+    expect(timeline).not.toContain('**Event** (note)')
   })
 
   it('builds deterministic event keyframes with click rings from fixture WAV and event log', async () => {

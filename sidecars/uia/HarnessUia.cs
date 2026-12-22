@@ -161,6 +161,27 @@ internal static class HarnessUia
         public int TargetPid;
     }
 
+    private sealed class HookStartState
+    {
+        public readonly object Sync = new object();
+        public readonly ManualResetEvent Ready = new ManualResetEvent(false);
+        public bool TimedOut;
+        public bool Disposed;
+        public string InstallError;
+
+        public void Complete(string error)
+        {
+            lock (Sync)
+            {
+                InstallError = error;
+                if (!Disposed)
+                {
+                    Ready.Set();
+                }
+            }
+        }
+    }
+
     private static readonly object HookStateLock = new object();
     private static readonly object QueueLock = new object();
     private static readonly Queue<PendingHookEvent> EventQueue = new Queue<PendingHookEvent>();
@@ -617,7 +638,9 @@ internal static class HarnessUia
             }
             try
             {
-                IntPtr rectHwnd = (ev.TargetHwnd != IntPtr.Zero && IsWindow(ev.TargetHwnd)) ? ev.TargetHwnd : ev.HitRootHwnd;
+                IntPtr rectHwnd = (ev.HitRootHwnd != IntPtr.Zero && IsWindow(ev.HitRootHwnd))
+                    ? ev.HitRootHwnd
+                    : ((ev.TargetHwnd != IntPtr.Zero && IsWindow(ev.TargetHwnd)) ? ev.TargetHwnd : IntPtr.Zero);
                 RECT winRect = new RECT();
                 bool hasRect = rectHwnd != IntPtr.Zero && GetWindowRect(rectHwnd, out winRect);
                 int viewportW = hasRect ? Math.Max(0, winRect.Right - winRect.Left) : 0;
@@ -640,6 +663,16 @@ internal static class HarnessUia
                     }
                     int relX = hasRect ? ev.X - winRect.Left : ev.X;
                     int relY = hasRect ? ev.Y - winRect.Top : ev.Y;
+                    if (hasRect && viewportW > 0 && viewportH > 0)
+                    {
+                        relX = Math.Max(0, Math.Min(viewportW, relX));
+                        relY = Math.Max(0, Math.Min(viewportH, relY));
+                    }
+                    else
+                    {
+                        relX = Math.Max(0, relX);
+                        relY = Math.Max(0, relY);
+                    }
                     var payload = new Dictionary<string, object>
                     {
                         { "event", "input" },
@@ -773,41 +806,61 @@ internal static class HarnessUia
             WorkerThread.SetApartmentState(ApartmentState.MTA);
             WorkerThread.Start();
 
-            string installError = null;
-            var ready = new ManualResetEvent(false);
+            var state = new HookStartState();
 
             HookThread = new Thread(() =>
             {
                 MSG msg;
                 PeekMessage(out msg, IntPtr.Zero, 0, 0, 0);
-                HookThreadId = GetCurrentThreadId();
+                uint tid = GetCurrentThreadId();
+                lock (state.Sync)
+                {
+                    if (state.TimedOut) return;
+                    HookThreadId = tid;
+                }
+
                 MouseProcDelegate = MouseHookCallback;
                 KeyboardProcDelegate = KeyboardHookCallback;
                 IntPtr hMod = GetModuleHandle(null);
+                string err = null;
                 MouseHookHandle = SetWindowsHookEx(WH_MOUSE_LL, MouseProcDelegate, hMod, 0);
                 if (MouseHookHandle == IntPtr.Zero)
                 {
-                    installError = "SetWindowsHookEx(WH_MOUSE_LL) failed: " + Marshal.GetLastWin32Error();
+                    err = "SetWindowsHookEx(WH_MOUSE_LL) failed: " + Marshal.GetLastWin32Error();
                 }
                 else
                 {
                     KeyboardHookHandle = SetWindowsHookEx(WH_KEYBOARD_LL, KeyboardProcDelegate, hMod, 0);
                     if (KeyboardHookHandle == IntPtr.Zero)
                     {
-                        installError = "SetWindowsHookEx(WH_KEYBOARD_LL) failed: " + Marshal.GetLastWin32Error();
+                        err = "SetWindowsHookEx(WH_KEYBOARD_LL) failed: " + Marshal.GetLastWin32Error();
                     }
                 }
 
-                if (installError != null)
+                if (err != null)
                 {
                     if (MouseHookHandle != IntPtr.Zero) { UnhookWindowsHookEx(MouseHookHandle); MouseHookHandle = IntPtr.Zero; }
                     if (KeyboardHookHandle != IntPtr.Zero) { UnhookWindowsHookEx(KeyboardHookHandle); KeyboardHookHandle = IntPtr.Zero; }
-                    ready.Set();
+                    state.Complete(err);
                     return;
                 }
 
-                HooksRunning = true;
-                ready.Set();
+                bool aborted;
+                lock (state.Sync)
+                {
+                    aborted = state.TimedOut;
+                    if (!aborted)
+                    {
+                        HooksRunning = true;
+                    }
+                }
+                if (aborted)
+                {
+                    if (MouseHookHandle != IntPtr.Zero) { UnhookWindowsHookEx(MouseHookHandle); MouseHookHandle = IntPtr.Zero; }
+                    if (KeyboardHookHandle != IntPtr.Zero) { UnhookWindowsHookEx(KeyboardHookHandle); KeyboardHookHandle = IntPtr.Zero; }
+                    return;
+                }
+                state.Complete(null);
 
                 while (GetMessage(out msg, IntPtr.Zero, 0, 0) > 0)
                 {
@@ -822,8 +875,22 @@ internal static class HarnessUia
             HookThread.IsBackground = true;
             HookThread.Start();
 
-            ready.WaitOne(3000);
-            ready.Close();
+            bool signaled = state.Ready.WaitOne(3000);
+            string installError;
+            lock (state.Sync)
+            {
+                if (!signaled)
+                {
+                    state.TimedOut = true;
+                }
+                installError = state.InstallError;
+                state.Disposed = true;
+                state.Ready.Close();
+            }
+            if (installError == null && !signaled)
+            {
+                installError = "Timed out installing input hooks";
+            }
 
             if (installError != null)
             {

@@ -108,7 +108,12 @@ describe('UIA sidecar path resolution and bridge', () => {
     expect(parseUiaInputEvent({ event: 'other', kind: 'click', x: 1, y: 2 })).toBeNull()
     expect(parseUiaInputEvent({ event: 'input', kind: 'scroll', x: 1, y: 2 })).toBeNull()
     expect(parseUiaInputEvent({ event: 'input', kind: 'click', x: Number.NaN, y: 2 })).toBeNull()
+    expect(parseUiaInputEvent({ event: 'input', kind: 'click', x: -1, y: 2 })).toBeNull()
+    expect(parseUiaInputEvent({ event: 'input', kind: 'click', x: 1, y: -2 })).toBeNull()
     expect(parseUiaInputEvent({ event: 'input', kind: 'key', key: '' })).toBeNull()
+    expect(
+      parseUiaInputEvent({ event: 'input', kind: 'click', x: 0, y: 0, viewportWidth: 0, viewportHeight: -10 }),
+    ).toEqual({ kind: 'click', x: 0, y: 0 })
 
     const clickWithBadEl = parseUiaInputEvent({
       event: 'input',
@@ -185,6 +190,7 @@ rl.on('line', (line) => {
     }
     process.stdout.write(JSON.stringify({ id: msg.id, ok: true }) + '\\n');
     process.stdout.write(JSON.stringify({ event: 'input', kind: 'click', x: 'bad' }) + '\\n');
+    process.stdout.write(JSON.stringify({ event: 'input', kind: 'click', x: -5, y: 10 }) + '\\n');
     process.stdout.write(JSON.stringify({
       event: 'input',
       kind: 'click',
@@ -200,6 +206,14 @@ rl.on('line', (line) => {
         rect: { x: 40, y: 60, width: 60, height: 30 },
         ancestorPath: [{ automationId: 'MainWin', controlType: 'Window', name: 'App' }]
       }
+    }) + '\\n');
+    process.stdout.write(JSON.stringify({
+      event: 'input',
+      kind: 'key',
+      key: 'Ctrl+S',
+      viewportWidth: 500,
+      viewportHeight: 400,
+      element: null
     }) + '\\n');
   } else if (msg.cmd === 'stop-hooks') {
     process.stdout.write(JSON.stringify({ id: msg.id, ok: true }) + '\\n');
@@ -218,9 +232,13 @@ rl.on('line', (line) => {
         })
         expect(await sidecar.startHooks({ pid: 1234, hwnd: '0x123' })).toEqual({ ok: true })
         expect(await sidecar.ping()).toBe(true)
-        expect(received).toHaveLength(1)
+        expect(received).toHaveLength(2)
         expect(received[0]?.kind).toBe('click')
         expect(received[0]?.element?.automationId).toBe('RunBtn')
+        expect(received[1]).toEqual({ kind: 'key', key: 'Ctrl+S', viewportWidth: 500, viewportHeight: 400 })
+        // Pause and resume cycle.
+        expect(await sidecar.stopHooks()).toBe(true)
+        expect(await sidecar.startHooks({ pid: 1234, hwnd: '0x123' })).toEqual({ ok: true })
         expect(await sidecar.stopHooks()).toBe(true)
       } finally {
         unsub()
@@ -230,15 +248,17 @@ rl.on('line', (line) => {
   )
 
   it.skipIf(process.platform !== 'win32' || !existsSync(join(process.cwd(), 'resources', 'bin', 'harness-uia.exe')))(
-    'starts and stops low-level hooks cleanly on resources/bin/harness-uia.exe',
+    'starts, pauses/resumes, and stops low-level hooks cleanly on resources/bin/harness-uia.exe',
     async () => {
       const sidecar = createUiaSidecar()
       try {
         expect(await sidecar.ping()).toBe(true)
         const invalid = await sidecar.startHooks({ pid: 0 })
         expect(invalid.ok).toBe(false)
-        const started = await sidecar.startHooks({ pid: process.pid })
-        expect(started).toEqual({ ok: true })
+        // Start -> pause (stopHooks) -> resume (startHooks) -> stop (stopHooks).
+        expect(await sidecar.startHooks({ pid: process.pid })).toEqual({ ok: true })
+        expect(await sidecar.stopHooks()).toBe(true)
+        expect(await sidecar.startHooks({ pid: process.pid })).toEqual({ ok: true })
         expect(await sidecar.stopHooks()).toBe(true)
         expect(await sidecar.ping()).toBe(true)
       } finally {

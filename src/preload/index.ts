@@ -89,6 +89,7 @@ const api: HarnessApi = {
   recording: {
     start: (folder) => ipcRenderer.invoke(IPC.recordingStart, folder),
     captureStill: () => ipcRenderer.invoke(IPC.recordingCaptureStill),
+    setPaused: (paused) => ipcRenderer.invoke(IPC.recordingSetPaused, paused),
     stop: (payload) => ipcRenderer.invoke(IPC.recordingStop, payload),
     discard: (folder, captureId) => ipcRenderer.invoke(IPC.recordingDiscard, folder, captureId),
     prepareAgy: (folder, captureId) => ipcRenderer.invoke(IPC.recordingPrepareAgy, folder, captureId),

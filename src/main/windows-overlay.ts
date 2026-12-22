@@ -248,6 +248,7 @@ export function createWindowsOverlayController(
   let active: WindowsWindowInfo | null = null
   let lastSyncedBounds: StageBounds | null = null
   let lastStatus: WindowsStageStatus = 'idle'
+  let syncInFlight = false
 
   const emitStatus = (event: Extract<WindowsStageEvent, { type: 'status' }>) => {
     lastStatus = event.status
@@ -284,44 +285,51 @@ export function createWindowsOverlayController(
     },
 
     async sync(args) {
-      if (!active) return
+      if (!active || syncInFlight) return
       const target = active
-
-      if (args.visible && !args.minimized && isStageTooSmall(args.bounds, target.minSize)) {
-        const mirrorDataUrl = await options.captureMirror(target)
-        emitStatus({ type: 'status', status: 'too-small', window: target, mirrorDataUrl })
-        return
-      }
-
-      let result: SyncWindowResult
+      syncInFlight = true
       try {
-        result = await bridge.sync({ ...args, hwnd: target.hwnd })
-      } catch (err) {
-        result = { ok: false, reason: err instanceof Error ? err.message : String(err) }
-      }
-
-      if (!result.ok) {
-        if (result.reason === 'closed') {
-          active = null
-          lastSyncedBounds = null
-          options.onEvent({ type: 'closed', window: target, unexpected: true })
-          emitStatus({ type: 'status', status: 'closed', window: target })
+        if (args.visible && !args.minimized && isStageTooSmall(args.bounds, target.minSize)) {
+          const mirrorDataUrl = await options.captureMirror(target)
+          if (active !== target) return
+          emitStatus({ type: 'status', status: 'too-small', window: target, mirrorDataUrl })
           return
         }
-        const mirrorDataUrl = await options.captureMirror(target)
-        emitStatus({
-          type: 'status',
-          status: 'mirror-fallback',
-          window: target,
-          mirrorDataUrl,
-          reason: result.reason,
-        })
-        return
-      }
 
-      if (!lastSyncedBounds || hasWindowDrifted(lastSyncedBounds, args.bounds, 0) || lastStatus !== 'tracking') {
-        lastSyncedBounds = args.bounds
-        emitStatus({ type: 'status', status: 'tracking', window: target })
+        let result: SyncWindowResult
+        try {
+          result = await bridge.sync({ ...args, hwnd: target.hwnd })
+        } catch (err) {
+          result = { ok: false, reason: err instanceof Error ? err.message : String(err) }
+        }
+        if (active !== target) return
+
+        if (!result.ok) {
+          if (result.reason === 'closed') {
+            active = null
+            lastSyncedBounds = null
+            options.onEvent({ type: 'closed', window: target, unexpected: true })
+            emitStatus({ type: 'status', status: 'closed', window: target })
+            return
+          }
+          const mirrorDataUrl = await options.captureMirror(target)
+          if (active !== target) return
+          emitStatus({
+            type: 'status',
+            status: 'mirror-fallback',
+            window: target,
+            mirrorDataUrl,
+            reason: result.reason,
+          })
+          return
+        }
+
+        if (!lastSyncedBounds || hasWindowDrifted(lastSyncedBounds, args.bounds, 0) || lastStatus !== 'tracking') {
+          lastSyncedBounds = args.bounds
+          emitStatus({ type: 'status', status: 'tracking', window: target })
+        }
+      } finally {
+        syncInFlight = false
       }
     },
 

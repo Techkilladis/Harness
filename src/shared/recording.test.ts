@@ -292,7 +292,7 @@ describe('recording helpers', () => {
     )
   })
 
-  it('notes Windows hook failures in both metadata and timeline when hooksFailed is true', () => {
+  it('notes Windows hook failures in both metadata and timeline when hooksFailed is true, without emitting generic notes to timeline', () => {
     const md = buildContextMarkdown({
       id: 'cap-hooks-failed',
       durationSec: 3.0,
@@ -304,11 +304,24 @@ describe('recording helpers', () => {
       ],
       transcript: [],
       events: [],
-      note: WINDOWS_HOOKS_FAILED_NOTE,
+      hooksFailed: true,
     })
 
     expect(md).toContain(`- **Note:** ${WINDOWS_HOOKS_FAILED_NOTE}`)
     expect(md).toContain('## Timeline')
-    expect(md.slice(md.indexOf('## Timeline'))).toContain(WINDOWS_HOOKS_FAILED_NOTE)
+    expect(md.slice(md.indexOf('## Timeline'))).toContain(`**Event** (note) — ${WINDOWS_HOOKS_FAILED_NOTE}`)
+
+    const webMd = buildContextMarkdown({
+      id: 'cap-web-note',
+      durationSec: 2.0,
+      url: 'http://127.0.0.1:5173/',
+      keyframes: [{ filename: 'keyframe-01.png', path: '/tmp/keyframe-01.png', timeSec: 0, reason: 'first' }],
+      transcript: [],
+      events: [],
+      note: 'whisper.cpp unavailable; audio saved without transcript',
+    })
+    expect(webMd).toContain('- **Note:** whisper.cpp unavailable; audio saved without transcript')
+    expect(webMd.slice(webMd.indexOf('## Timeline'))).not.toContain('whisper.cpp unavailable')
+    expect(webMd.slice(webMd.indexOf('## Timeline'))).not.toContain('**Event** (note)')
   })
 })

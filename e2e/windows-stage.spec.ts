@@ -304,7 +304,7 @@ test('Windows Recording: captures Target App window, enriches clicks with UIA el
   const folder = tempDir()
   writeFileSync(join(folder, 'HarnessFixture.csproj'), '<Project Sdk="Microsoft.NET.Sdk"></Project>')
 
-  const { harness, window, panel } = await openProject('test/fixtures/claude/image.jsonl', 'Claude', {
+  const { harness, window, panel } = await openProject('test/fixtures/claude/two-turn-text.jsonl', 'Claude', {
     userData,
     folder,
   })
@@ -346,6 +346,14 @@ test('Windows Recording: captures Target App window, enriches clicks with UIA el
     const stopBtn = window.getByRole('button', { name: 'Stop recording' })
     await expect(stopBtn).toBeVisible()
     await window.waitForTimeout(350)
+
+    // Pause and resume recording cleanly (suspends and re-enables Windows input hooks).
+    const pauseBtn = window.getByRole('button', { name: 'Pause recording' })
+    await pauseBtn.click()
+    const resumeBtn = window.getByRole('button', { name: 'Resume recording' })
+    await expect(resumeBtn).toBeVisible()
+    await resumeBtn.click()
+    await expect(pauseBtn).toBeVisible()
 
     // Emit a UIA-enriched click input event as delivered from the UIA sidecar to the main window.
     await harness.evaluate(({ BrowserWindow }) => {
@@ -404,11 +412,20 @@ test('Windows Recording: captures Target App window, enriches clicks with UIA el
     await expect.poll(() => readLastUserPrompt(userData)).not.toBeNull()
     const delivered = readLastUserPrompt(userData)!
     expect(delivered.text).toContain('## Recordings (1)')
+    expect(delivered.images?.length).toBeGreaterThanOrEqual(1)
   } finally {
+    await window
+      .evaluate(() => {
+        const g = globalThis as unknown as { harness?: { windowsStage?: { detach?: () => void } } }
+        g.harness?.windowsStage?.detach?.()
+      })
+      .catch(() => undefined)
     await harness
       .evaluate(() => {
-        const w = (globalThis as Record<string, unknown>).__testTargetWin as { destroy?: () => void } | undefined
-        w?.destroy?.()
+        const w = (globalThis as Record<string, unknown>).__testTargetWin as
+          | { isDestroyed?: () => boolean; destroy?: () => void }
+          | undefined
+        if (w && !w.isDestroyed?.()) w.destroy?.()
       })
       .catch(() => undefined)
     await harness.close()
@@ -483,10 +500,18 @@ test('Windows Recording: hook failure fallback yields scene-only keyframes and n
     expect(pack.keyframes.length).toBeGreaterThanOrEqual(1)
     expect(pack.keyframes.every((k) => k.reason !== 'event')).toBe(true)
   } finally {
+    await window
+      .evaluate(() => {
+        const g = globalThis as unknown as { harness?: { windowsStage?: { detach?: () => void } } }
+        g.harness?.windowsStage?.detach?.()
+      })
+      .catch(() => undefined)
     await harness
       .evaluate(() => {
-        const w = (globalThis as Record<string, unknown>).__testTargetWin as { destroy?: () => void } | undefined
-        w?.destroy?.()
+        const w = (globalThis as Record<string, unknown>).__testTargetWin as
+          | { isDestroyed?: () => boolean; destroy?: () => void }
+          | undefined
+        if (w && !w.isDestroyed?.()) w.destroy?.()
       })
       .catch(() => undefined)
     await harness.close()

@@ -36,6 +36,13 @@ export interface UiaTree {
   nodes: UiaNode[]
 }
 
+/** Formats a concise display label for a UIA element (`Name (ControlType)` or `ControlType`). */
+export function formatUiaElementLabel(el: UiaAncestor): string {
+  const controlType = el.controlType.trim() || 'Custom'
+  const name = el.name.trim()
+  return name ? `${name} (${controlType})` : controlType
+}
+
 /** Formats a compact, stable selector for a UIA element. */
 export function formatUiaSelector(el: UiaAncestor): string {
   const controlType = el.controlType.trim() || 'Custom'

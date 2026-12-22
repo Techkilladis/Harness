@@ -519,25 +519,62 @@ void app.whenReady().then(() => {
   const capturesDirFor = (folder: string) => join(projectDir(userData, folder), 'captures')
   let activeCaptureId: string | null = null
   let activeRecordingMode: 'web' | 'windows' | null = null
+  let activeWindowsHooksFailed = false
   let windowsHooksActive = false
+  let windowsHooksPending = false
+  let windowsRecordingSeq = 0
 
   const stopWindowsHooks = async () => {
-    if (!windowsHooksActive) return
+    if (!windowsHooksActive && !windowsHooksPending) return
     windowsHooksActive = false
+    windowsHooksPending = false
     await uiaSidecar.stopHooks().catch(() => undefined)
   }
+
+  const startWindowsHooksForTarget = async (
+    activeWin: WindowsWindowInfo,
+    captureId: string,
+    seq: number,
+  ): Promise<{ ok: boolean; aborted: boolean }> => {
+    windowsHooksPending = true
+    const hookStart = await uiaSidecar
+      .startHooks({ pid: activeWin.pid, hwnd: activeWin.hwnd })
+      .catch((err) => ({ ok: false, error: err instanceof Error ? err.message : String(err) }))
+    windowsHooksPending = false
+    if (
+      seq !== windowsRecordingSeq ||
+      activeCaptureId !== captureId ||
+      windowsOverlay.getActive()?.hwnd !== activeWin.hwnd
+    ) {
+      if (hookStart.ok) void uiaSidecar.stopHooks().catch(() => undefined)
+      return { ok: false, aborted: true }
+    }
+    windowsHooksActive = hookStart.ok
+    return { ok: hookStart.ok, aborted: false }
+  }
+
   window.on('closed', () => {
     void stopWindowsHooks()
   })
 
   ipcMain.handle(IPC.recordingStart, async (_event, folder: string) => {
+    const seq = ++windowsRecordingSeq
     const captureId = `cap-${Date.now()}-${randomBytes(3).toString('hex')}`
     activeCaptureId = captureId
+    activeWindowsHooksFailed = false
     const activeWin = windowsOverlay.getActive()
     if (activeWin) {
       activeRecordingMode = 'windows'
       setRecordingActive(false)
       await stopWindowsHooks()
+      if (seq !== windowsRecordingSeq || activeCaptureId !== captureId || windowsOverlay.getActive()?.hwnd !== activeWin.hwnd) {
+        return {
+          captureId,
+          sourceId: null,
+          cropBounds: getStageViewport(),
+          capturesDir: capturesDirFor(folder),
+        }
+      }
       let sourceId: string | null = null
       try {
         const sources = await desktopCapturer.getSources({
@@ -548,6 +585,14 @@ void app.whenReady().then(() => {
       } catch {
         sourceId = null
       }
+      if (seq !== windowsRecordingSeq || activeCaptureId !== captureId || windowsOverlay.getActive()?.hwnd !== activeWin.hwnd) {
+        return {
+          captureId,
+          sourceId: null,
+          cropBounds: getStageViewport(),
+          capturesDir: capturesDirFor(folder),
+        }
+      }
       const fullSource = sourceId !== null
       const fallbackBounds =
         lastWindowsBounds.width > 0 && lastWindowsBounds.height > 0 ? { ...lastWindowsBounds } : getStageViewport()
@@ -555,19 +600,24 @@ void app.whenReady().then(() => {
         ? { x: 0, y: 0, width: Math.max(1, activeWin.bounds.width), height: Math.max(1, activeWin.bounds.height) }
         : fallbackBounds
 
-      const hookStart = await uiaSidecar
-        .startHooks({ pid: activeWin.pid, hwnd: activeWin.hwnd })
-        .catch((err) => ({ ok: false, error: err instanceof Error ? err.message : String(err) }))
-      windowsHooksActive = hookStart.ok
+      const hookStart = await startWindowsHooksForTarget(activeWin, captureId, seq)
+      if (hookStart.aborted) {
+        return {
+          captureId,
+          sourceId: null,
+          cropBounds,
+          capturesDir: capturesDirFor(folder),
+        }
+      }
+      activeWindowsHooksFailed = !hookStart.ok
 
       return {
         captureId,
-        sourceId: sourceId ?? window.getMediaSourceId(),
+        sourceId,
         cropBounds,
         capturesDir: capturesDirFor(folder),
         fullSource,
-        captureTarget: 'windows' as const,
-        ...(!hookStart.ok ? { hooksFailed: true, ...(hookStart.error ? { hooksError: hookStart.error } : {}) } : {}),
+        ...(!hookStart.ok ? { hooksFailed: true } : {}),
       }
     }
 
@@ -579,12 +629,31 @@ void app.whenReady().then(() => {
       sourceId: window.getMediaSourceId(),
       cropBounds: getStageViewport(),
       capturesDir: capturesDirFor(folder),
-      captureTarget: 'web' as const,
     }
   })
   ipcMain.handle(IPC.recordingCaptureStill, () => {
     if (windowsOverlay.getActive()) return windowsOverlay.freeze()
     return captureStageStill()
+  })
+  ipcMain.handle(IPC.recordingSetPaused, async (_event, paused: boolean) => {
+    const seq = ++windowsRecordingSeq
+    if (activeCaptureId === null || activeRecordingMode !== 'windows') return
+    if (paused) {
+      await stopWindowsHooks()
+      return
+    }
+    if (activeWindowsHooksFailed) return
+    const activeWin = windowsOverlay.getActive()
+    if (!activeWin) return
+    const captureId = activeCaptureId
+    await stopWindowsHooks()
+    if (seq !== windowsRecordingSeq || activeCaptureId !== captureId || windowsOverlay.getActive()?.hwnd !== activeWin.hwnd) {
+      return
+    }
+    const started = await startWindowsHooksForTarget(activeWin, captureId, seq)
+    if (!started.aborted && !started.ok) {
+      activeWindowsHooksFailed = true
+    }
   })
   ipcMain.handle(IPC.recordingGetMicDevice, () => projects.loadMicDeviceId())
   ipcMain.handle(IPC.recordingSetMicDevice, (_event, deviceId: string | null) =>
@@ -592,8 +661,10 @@ void app.whenReady().then(() => {
   )
   ipcMain.handle(IPC.recordingStop, async (_event, payload: RecordingStopPayload) => {
     if (activeCaptureId === payload.captureId) {
+      windowsRecordingSeq++
       activeCaptureId = null
       activeRecordingMode = null
+      activeWindowsHooksFailed = false
     }
     setRecordingActive(false)
     await stopWindowsHooks()
@@ -608,13 +679,14 @@ void app.whenReady().then(() => {
       ...(payload.stillFrames ? { stillFrames: payload.stillFrames } : {}),
       ...(payload.events ? { events: payload.events } : {}),
       ...(payload.hooksFailed ? { hooksFailed: payload.hooksFailed } : {}),
-      ...(payload.note ? { note: payload.note } : {}),
     })
   })
   ipcMain.handle(IPC.recordingDiscard, async (_event, folder: string, captureId: string) => {
     if (activeCaptureId === captureId) {
+      windowsRecordingSeq++
       activeCaptureId = null
       activeRecordingMode = null
+      activeWindowsHooksFailed = false
       setRecordingActive(false)
       await stopWindowsHooks()
     }
@@ -659,7 +731,7 @@ void app.whenReady().then(() => {
   let lastWindowsVisible = false
   const uiaSidecar = createUiaSidecar()
   uiaSidecar.onInputEvent((inputEvent) => {
-    if (activeCaptureId === null || activeRecordingMode !== 'windows') return
+    if (activeCaptureId === null || activeRecordingMode !== 'windows' || !windowsHooksActive) return
     if (window.isDestroyed() || !windowsOverlay.getActive()) return
     window.webContents.send(IPC.recordingInputEvent, toWindowsRecordingInputEvent(inputEvent))
   })
@@ -725,7 +797,10 @@ void app.whenReady().then(() => {
   })
   ipcMain.on(IPC.windowsStageDetach, () => {
     windowsOverlay.detach()
-    if (activeRecordingMode === 'windows') void stopWindowsHooks()
+    if (activeRecordingMode === 'windows') {
+      windowsRecordingSeq++
+      void stopWindowsHooks()
+    }
   })
   ipcMain.handle(IPC.windowsStageFreeze, () => windowsOverlay.freeze())
   ipcMain.handle(IPC.windowsStageElementAt, async (_event, nx: number, ny: number) => {

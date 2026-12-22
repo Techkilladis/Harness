@@ -155,6 +155,7 @@ export const IPC = {
   windowsStageEvent: 'windows-stage:event',
   recordingStart: 'recording:start',
   recordingCaptureStill: 'recording:capture-still',
+  recordingSetPaused: 'recording:set-paused',
   recordingStop: 'recording:stop',
   recordingDiscard: 'recording:discard',
   recordingPrepareAgy: 'recording:prepare-agy',
@@ -182,13 +183,11 @@ export type StageConsoleEvent =
 
 export interface RecordingStartResult {
   captureId: string
-  sourceId: string
+  sourceId: string | null
   cropBounds: StageBounds
   capturesDir: string
   fullSource?: boolean
-  captureTarget?: 'web' | 'windows'
   hooksFailed?: boolean
-  hooksError?: string
 }
 
 export interface RecordingStopPayload {
@@ -201,7 +200,6 @@ export interface RecordingStopPayload {
   stillFrames?: StillFrameInput[]
   events?: RecordingEvent[]
   hooksFailed?: boolean
-  note?: string
 }
 
 export interface StorageStats {
@@ -299,6 +297,7 @@ export interface HarnessApi {
   recording: {
     start(folder: string): Promise<RecordingStartResult>
     captureStill(): Promise<string | null>
+    setPaused(paused: boolean): Promise<void>
     stop(payload: RecordingStopPayload): Promise<ContextPack>
     discard(folder: string, captureId: string): Promise<void>
     prepareAgy(folder: string, captureId: string): Promise<string>

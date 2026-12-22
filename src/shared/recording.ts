@@ -1,5 +1,5 @@
 // Shared Recording types, keyframe selection, Context Pack markdown, and prompt formatting (P3.1 + P3.5).
-import { formatUiaAncestorPath, formatUiaSelector, type UiaElementInfo } from './uia'
+import { formatUiaAncestorPath, formatUiaElementLabel, formatUiaSelector, type UiaElementInfo } from './uia'
 
 export type KeyframeReason = 'first' | 'last' | 'scene' | 'event'
 
@@ -327,13 +327,7 @@ export function formatEventLabel(event: RecordingEvent): string {
   const parts: string[] = []
   const uiaSelector = event.element ? formatUiaSelector(event.element) : undefined
   const selector = event.selector ?? uiaSelector
-  const label =
-    event.label ??
-    (event.element
-      ? event.element.name.trim()
-        ? `${event.element.name.trim()} (${event.element.controlType})`
-        : event.element.controlType
-      : undefined)
+  const label = event.label ?? (event.element ? formatUiaElementLabel(event.element) : undefined)
   if (label) parts.push(label)
   if (selector && !label?.includes(selector)) parts.push(`\`${selector}\``)
   if (event.element && event.element.ancestorPath.length > 0) {
@@ -353,6 +347,7 @@ export function buildContextMarkdown(input: {
   keyframes: readonly RecordingKeyframe[]
   transcript: readonly TranscriptSegment[]
   events: readonly RecordingEvent[]
+  hooksFailed?: boolean
   note?: string
 }): string {
   const lines: string[] = [
@@ -363,7 +358,8 @@ export function buildContextMarkdown(input: {
   ]
   if (input.url) lines.push(`- **URL:** ${input.url}`)
   lines.push(`- **Keyframes:** ${input.keyframes.length}`)
-  if (input.note) lines.push(`- **Note:** ${input.note}`)
+  const effectiveNote = input.note ?? (input.hooksFailed ? WINDOWS_HOOKS_FAILED_NOTE : undefined)
+  if (effectiveNote) lines.push(`- **Note:** ${effectiveNote}`)
 
   type TimelineItem = { timeSec: number; order: number; text: string }
   const timeline: TimelineItem[] = []
@@ -383,11 +379,14 @@ export function buildContextMarkdown(input: {
       text: `**Event** (${ev.kind})${detail}`,
     })
   }
-  if (input.note && !input.events.some((ev) => ev.kind === 'note' && ev.label?.includes(input.note!))) {
+  if (
+    input.hooksFailed &&
+    !input.events.some((ev) => ev.kind === 'note' && ev.label?.includes(WINDOWS_HOOKS_FAILED_NOTE))
+  ) {
     timeline.push({
       timeSec: 0,
       order: 1,
-      text: `**Event** (note) — ${input.note}`,
+      text: `**Event** (note) — ${WINDOWS_HOOKS_FAILED_NOTE}`,
     })
   }
   for (const seg of input.transcript) {
@@ -447,7 +446,6 @@ export type MainToCaptureHost = {
   events?: RecordingEvent[]
   transcript?: TranscriptSegment[]
   hooksFailed?: boolean
-  note?: string
 }
 
 export type CaptureHostToMain =

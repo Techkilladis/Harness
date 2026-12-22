@@ -135,7 +135,7 @@ function parseHwndDecimal(hwnd: string): string | null {
   const trimmed = hwnd.trim()
   if (!trimmed) return null
   try {
-    const val = trimmed.toLowerCase().startsWith('0x') ? BigInt(trimmed) : BigInt(trimmed)
+    const val = BigInt(trimmed)
     return val > 0n ? val.toString(10) : null
   } catch {
     return null

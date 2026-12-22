@@ -6,7 +6,7 @@ import { createInterface } from 'node:readline'
 import type { Readable, Writable } from 'node:stream'
 import type { Rect } from '../shared/annotations'
 import type { CapturedRecordingInputEvent } from '../shared/recording'
-import { formatUiaSelector, type UiaAncestor, type UiaElementInfo } from '../shared/uia'
+import { formatUiaElementLabel, formatUiaSelector, type UiaAncestor, type UiaElementInfo } from '../shared/uia'
 
 export interface UiaElementHitResult {
   element: UiaElementInfo
@@ -91,7 +91,7 @@ export function parseUiaElementHitResult(resp: unknown): UiaElementHitResult | n
 }
 
 function isFiniteNonNeg(value: unknown): value is number {
-  return typeof value === 'number' && Number.isFinite(value)
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0
 }
 
 /** Validates and extracts an async low-level hook input event emitted by the UIA sidecar. */
@@ -135,8 +135,7 @@ export function toWindowsRecordingInputEvent(event: UiaHookInputEvent): Captured
   let label: string
   if (event.kind === 'click') {
     if (event.element) {
-      const name = event.element.name.trim()
-      label = name ? `${name} (${event.element.controlType})` : `${event.element.controlType} (${selector})`
+      label = formatUiaElementLabel(event.element)
     } else {
       label = event.button === 'right' ? 'Right click' : 'Click'
     }
