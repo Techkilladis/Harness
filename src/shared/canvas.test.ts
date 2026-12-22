@@ -4,6 +4,9 @@ import {
   createCanvasHistory,
   DEFAULT_FRAME_WIDTH,
   frameUrl,
+  formatManualEditsLabel,
+  formatManualEditSummary,
+  formatPromptWithManualEdits,
   injectFrameBridge,
   normalizeStageMode,
   parseDesignTokens,
@@ -361,5 +364,63 @@ describe('normalizeStageMode', () => {
     expect(normalizeStageMode('app')).toBe('app')
     expect(normalizeStageMode(undefined)).toBe('app')
     expect(normalizeStageMode('invalid')).toBe('app')
+  })
+})
+
+describe('manual canvas edits formatting', () => {
+  it('formats singular and plural chip labels', () => {
+    expect(formatManualEditsLabel('mobile-login.html', 1)).toBe(
+      '1 manual edit to mobile-login.html since your last prompt',
+    )
+    expect(formatManualEditsLabel('mobile-login.html', 3)).toBe(
+      '3 manual edits to mobile-login.html since your last prompt',
+    )
+  })
+
+  it('summarizes text, style, and delete edits and appends grouped Markdown block', () => {
+    const edits = [
+      {
+        kind: 'text' as const,
+        frame: 'mobile-login.html',
+        file: 'design/mobile-login.html',
+        dataId: 'el-1',
+        from: 'Sign in',
+        to: 'Welcome back',
+      },
+      {
+        kind: 'style' as const,
+        frame: 'mobile-login.html',
+        file: 'design/mobile-login.html',
+        dataId: 'el-1',
+        property: 'color' as const,
+        from: null,
+        to: 'var(--canvas-accent)',
+      },
+      {
+        kind: 'delete' as const,
+        frame: 'home.html',
+        file: 'design/home.html',
+        selector: 'p.subtitle',
+        offset: 10,
+        html: '<p class="subtitle">Old</p>',
+      },
+    ]
+    expect(formatManualEditSummary(edits[0]!)).toBe('text on [data-id="el-1"]: "Sign in" -> "Welcome back"')
+    expect(formatManualEditSummary(edits[1]!)).toBe('style color on [data-id="el-1"]: (unset) -> var(--canvas-accent)')
+    expect(formatManualEditSummary(edits[2]!)).toBe('deleted p.subtitle')
+
+    expect(formatPromptWithManualEdits('Review these', [])).toBe('Review these')
+    const out = formatPromptWithManualEdits('Review these', edits)
+    expect(out).toBe(
+      [
+        'Review these',
+        '## Manual Canvas edits (3)',
+        '### `design/mobile-login.html`\n- text on [data-id="el-1"]: "Sign in" -> "Welcome back"\n- style color on [data-id="el-1"]: (unset) -> var(--canvas-accent)',
+        '### `design/home.html`\n- deleted p.subtitle',
+      ].join('\n\n'),
+    )
+    expect(formatPromptWithManualEdits('', edits.slice(0, 1))).toBe(
+      '## Manual Canvas edits (1)\n\n### `design/mobile-login.html`\n- text on [data-id="el-1"]: "Sign in" -> "Welcome back"',
+    )
   })
 })

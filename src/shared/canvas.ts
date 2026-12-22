@@ -126,6 +126,39 @@ export interface CanvasHistory {
   future: CanvasHistoryEntry[]
 }
 
+export type ManualCanvasEdit = Exclude<CanvasHistoryEntry, { kind: 'move' }>
+
+export function formatManualEditsLabel(frame: string, count: number): string {
+  return `${count} manual ${count === 1 ? 'edit' : 'edits'} to ${frame} since your last prompt`
+}
+
+export function formatManualEditSummary(edit: ManualCanvasEdit): string {
+  if (edit.kind === 'text') {
+    return `text on [data-id="${edit.dataId}"]: ${JSON.stringify(edit.from)} -> ${JSON.stringify(edit.to)}`
+  }
+  if (edit.kind === 'style') {
+    return `style ${edit.property} on [data-id="${edit.dataId}"]: ${edit.from ?? '(unset)'} -> ${edit.to ?? '(unset)'}`
+  }
+  const target = edit.dataId ? `[data-id="${edit.dataId}"]` : edit.selector
+  return `deleted ${target}`
+}
+
+export function formatPromptWithManualEdits(prompt: string, edits: readonly ManualCanvasEdit[]): string {
+  if (edits.length === 0) return prompt
+  const grouped = new Map<string, ManualCanvasEdit[]>()
+  for (const edit of edits) {
+    const list = grouped.get(edit.file)
+    if (list) list.push(edit)
+    else grouped.set(edit.file, [edit])
+  }
+  const sections: string[] = [`## Manual Canvas edits (${edits.length})`]
+  for (const [file, list] of grouped) {
+    sections.push(`### \`${file}\`\n${list.map((edit) => `- ${formatManualEditSummary(edit)}`).join('\n')}`)
+  }
+  const block = sections.join('\n\n')
+  return prompt.trim() ? `${prompt}\n\n${block}` : block
+}
+
 export function roundPosition(pos: FramePosition): FramePosition {
   return { x: Math.round(pos.x) || 0, y: Math.round(pos.y) || 0 }
 }

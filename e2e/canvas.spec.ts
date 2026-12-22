@@ -790,3 +790,93 @@ test('Overlap badge shows on a Frame touched by an Agent turn-diff and last writ
     await harness.close()
   }
 })
+
+test('Manual-edits chip: shows count, attachable, never auto-sent, detaches cleanly, resets on send', async () => {
+  const userData = tempDir()
+  const folder = tempDir()
+  cpSync(fixtureDesignDir, join(folder, 'design'), { recursive: true })
+  const mobilePath = join(folder, 'design', 'mobile-login.html')
+  writeFileSync(
+    join(folder, 'design', 'board.json'),
+    JSON.stringify({
+      positions: {
+        'mobile-login.html': { x: 0, y: 0 },
+        'home.html': { x: 1600, y: 0 },
+        'pricing.html': { x: 3200, y: 0 },
+        'standalone.html': { x: 4800, y: 0 },
+      },
+    }),
+    'utf8',
+  )
+
+  const { harness, window: win, panel: claude } = await openProject(
+    'test/fixtures/claude/two-turn-text.jsonl',
+    'Claude',
+    { userData, folder },
+  )
+  try {
+    await win.getByRole('button', { name: 'Canvas' }).click()
+    const canvas = win.getByRole('region', { name: 'Design Canvas' })
+    await expect(canvas).toBeVisible()
+    await canvas.getByRole('button', { name: 'Reset view' }).click()
+    await canvas.getByRole('button', { name: 'Select' }).click()
+    const overlay = canvas.locator('[data-frame-overlay="mobile-login.html"]')
+    await expect(overlay).toHaveAttribute('data-frozen', 'true', { timeout: 5000 })
+
+    const mobileFrame = canvas.locator('[data-frame-name="mobile-login.html"] iframe').contentFrame()
+    const headingBox = await mobileFrame.locator('h1').boundingBox()
+    expect(headingBox).not.toBeNull()
+
+    // 1. Text edit -> 1 manual edit chip appears
+    await win.mouse.click(headingBox!.x + headingBox!.width / 2, headingBox!.y + headingBox!.height / 2)
+    const commentDialog = canvas.getByRole('dialog', { name: 'Add annotation' })
+    await commentDialog.getByRole('tab', { name: 'Text' }).click()
+    const textDialog = canvas.getByRole('dialog', { name: 'Edit text' })
+    await textDialog.getByRole('textbox', { name: 'Element text' }).fill('Welcome back')
+    await textDialog.getByRole('button', { name: 'Save text' }).click()
+    await expect.poll(() => readFileSync(mobilePath, 'utf8'), { timeout: 5000 }).toContain('Welcome back')
+
+    const chips = claude.getByRole('list', { name: 'Manual Canvas edits' })
+    await expect(chips).toContainText('1 manual edit to mobile-login.html since your last prompt')
+
+    // 2. Colour edit -> chip updates to 2 manual edits
+    await expect(overlay).toHaveAttribute('data-frozen', 'true', { timeout: 5000 })
+    const headingBox2 = await mobileFrame.locator('h1').boundingBox()
+    expect(headingBox2).not.toBeNull()
+    await new Promise((r) => setTimeout(r, 1100))
+    await win.mouse.click(headingBox2!.x + headingBox2!.width / 2, headingBox2!.y + headingBox2!.height / 2)
+    await expect(commentDialog).toBeVisible()
+    await commentDialog.getByRole('tab', { name: 'Colour' }).click()
+    await canvas.getByRole('dialog', { name: 'Edit colour' }).getByRole('button', { name: 'Set Text colour to --canvas-accent' }).click()
+    await expect.poll(() => readFileSync(mobilePath, 'utf8'), { timeout: 5000 }).toContain('var(--canvas-accent)')
+    await expect(chips).toContainText('2 manual edits to mobile-login.html since your last prompt')
+
+    // 3. Sending without attaching does NOT send edits and does NOT reset the chip
+    await sendPrompt(claude, 'Just checking in')
+    await expect(claude.locator('.message.user').first()).toContainText('Just checking in')
+    await expect(claude.locator('.message.user').first()).not.toContainText('Manual Canvas edits')
+    await expect(chips).toContainText('2 manual edits to mobile-login.html since your last prompt')
+
+    // Wait for first turn to finish so next prompt sends immediately
+    await expect(claude.locator('.working')).toBeHidden({ timeout: 10000 })
+
+    // 4. Attach -> detach keeps count -> re-attach -> send includes edits and resets chip
+    await chips.getByRole('button', { name: '2 manual edits to mobile-login.html since your last prompt' }).click()
+    await expect(chips.locator('.manual-edit-chip.attached')).toHaveCount(1)
+    await chips.getByRole('button', { name: 'Detach manual edits for mobile-login.html' }).click()
+    await expect(chips.locator('.manual-edit-chip.attached')).toHaveCount(0)
+    await expect(chips).toContainText('2 manual edits to mobile-login.html since your last prompt')
+
+    await chips.getByRole('button', { name: '2 manual edits to mobile-login.html since your last prompt' }).click()
+    await expect(chips.locator('.manual-edit-chip.attached')).toHaveCount(1)
+    await sendPrompt(claude, 'Please review my tweaks')
+    const secondMsg = claude.locator('.message.user').nth(1)
+    await expect(secondMsg).toContainText('Please review my tweaks')
+    await expect(secondMsg).toContainText('## Manual Canvas edits (2)')
+    await expect(secondMsg).toContainText('Welcome back')
+    await expect(secondMsg).toContainText('var(--canvas-accent)')
+    await expect(chips).toBeHidden()
+  } finally {
+    await harness.close()
+  }
+})

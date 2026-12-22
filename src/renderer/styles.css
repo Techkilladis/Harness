@@ -3156,6 +3156,42 @@ details[open] > summary > .disclosure {
   white-space: nowrap;
 }
 
+.manual-edit-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0 0 6px;
+  padding: 0;
+  list-style: none;
+}
+
+.manual-edit-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.manual-edit-chip.attached {
+  padding-right: 6px;
+  background: var(--accent-soft, var(--surface-3));
+  color: var(--fg);
+}
+
+.manual-edit-chip-action {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
 /* Design Canvas (P4.1) */
 .stage-mode-switch {
   display: inline-flex;
