@@ -10,6 +10,7 @@ import type {
 } from '../shared/agent'
 import type { FileDiff, LoggedEvent } from '../shared/event-log'
 import type { QueuedPrompt } from '../shared/prompt-queue'
+import type { ContextPack } from '../shared/recording'
 
 export interface ToolCall {
   id: string
@@ -45,6 +46,7 @@ export interface PermissionRequest {
 
 export type ChatItem =
   | { kind: 'user'; id: string; text: string; images?: readonly ImageAttachment[] }
+  | { kind: 'recordings'; id: string; recordings: ContextPack[] }
   | { kind: 'assistant'; id: string; text: string; streaming: boolean }
   /** Consecutive tool calls, shown as one collapsed group. */
   | { kind: 'tools'; id: string; calls: ToolCall[] }
@@ -115,6 +117,9 @@ export function applyLoggedEvent(panel: PanelState, event: LoggedEvent): PanelSt
     }
   }
   if (event.type === 'annotation-batch') return panel
+  if (event.type === 'recording-batch') {
+    return { ...panel, items: [...panel.items, { kind: 'recordings', id: event.id, recordings: event.recordings }] }
+  }
   return applyAgentEvent(panel, event)
 }
 

@@ -43,6 +43,7 @@ export type RendererToHost =
       prompt: string
       images?: readonly ImageAttachment[]
       annotations?: readonly AnnotationRecord[]
+      recordings?: readonly ContextPack[]
     }
   /** Stop or Esc: the Agent stops the open turn natively. */
   | { type: 'interrupt-turn'; panelId: string }
@@ -116,9 +117,12 @@ export const IPC = {
   recordingStop: 'recording:stop',
   recordingDiscard: 'recording:discard',
   recordingPrepareAgy: 'recording:prepare-agy',
+  recordingSetKept: 'recording:set-kept',
   recordingGetMicDevice: 'recording:get-mic-device',
   recordingSetMicDevice: 'recording:set-mic-device',
   recordingInputEvent: 'recording:input-event',
+  storageGetStats: 'storage:get-stats',
+  storageClearRawVideo: 'storage:clear-raw-video',
   listProjectFiles: 'project:list-files',
   updateReady: 'update:ready',
   updateRestart: 'update:restart',
@@ -151,6 +155,19 @@ export interface RecordingStopPayload {
   wavBytes?: Uint8Array
   stillFrames?: StillFrameInput[]
   events?: RecordingEvent[]
+}
+
+export interface StorageStats {
+  totalBytes: number
+  rawMediaBytes: number
+  packCount: number
+  keptCount: number
+  rawFileCount: number
+}
+
+export interface ClearRawVideoResult {
+  deletedRawBytes: number
+  deletedRawFiles: number
 }
 
 /** Exposed on `window.harness` by the preload. */
@@ -226,10 +243,15 @@ export interface HarnessApi {
     stop(payload: RecordingStopPayload): Promise<ContextPack>
     discard(folder: string, captureId: string): Promise<void>
     prepareAgy(folder: string, captureId: string): Promise<string>
+    setKept(folder: string, captureId: string, kept: boolean): Promise<void>
     getMicDevice(): Promise<string | null>
     setMicDevice(deviceId: string | null): Promise<void>
     /** Subscribes to DOM click and key input events captured from the Stage while recording. */
     onInputEvent(listener: (event: CapturedRecordingInputEvent) => void): () => void
+  }
+  storage: {
+    getStats(): Promise<StorageStats>
+    clearRawVideo(): Promise<ClearRawVideoResult>
   }
   update: {
     /** Calls `listener` with the new version when an update is downloaded and ready to install. */

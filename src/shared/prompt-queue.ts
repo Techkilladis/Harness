@@ -2,6 +2,7 @@
 // in the order they were sent (P1.13). Until then each can be edited or cancelled.
 import type { ImageAttachment } from './agent'
 import type { AnnotationRecord } from './annotations'
+import type { ContextPack } from './recording'
 
 export interface QueuedPrompt {
   id: string
@@ -10,6 +11,8 @@ export interface QueuedPrompt {
   images?: readonly ImageAttachment[]
   /** Sent Annotation batch carried into the Event Log when this queued prompt runs (P2.5). */
   annotations?: readonly AnnotationRecord[]
+  /** Sent Recording batch carried into the Event Log when this queued prompt runs (P3.7). */
+  recordings?: readonly ContextPack[]
 }
 
 export function enqueue(queue: readonly QueuedPrompt[], prompt: QueuedPrompt): readonly QueuedPrompt[] {

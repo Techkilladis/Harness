@@ -304,12 +304,20 @@ function serve(port: MessagePortMain): void {
           await panel.diffTracker.beginTurn()
           const images = message.images ?? []
           const annotations = message.annotations ?? []
+          const recordings = message.recordings ?? []
           const promptId = panel.nextPrompt++
           if (annotations.length > 0) {
             record(panel, {
               type: 'annotation-batch',
               id: `annotations-${promptId}`,
               annotations: [...annotations],
+            })
+          }
+          if (recordings.length > 0) {
+            record(panel, {
+              type: 'recording-batch',
+              id: `recordings-${promptId}`,
+              recordings: recordings.map(({ status: _status, ...rest }) => rest),
             })
           }
           record(panel, {

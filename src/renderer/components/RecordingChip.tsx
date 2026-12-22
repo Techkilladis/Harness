@@ -12,9 +12,13 @@ interface RecordingChipProps {
   queued?: boolean
   /** Optional custom remove button aria-label. */
   removeLabel?: string
+  /** When true, hides the remove (×) button (e.g. for Event Log replay). */
+  readOnly?: boolean
   /** Called when the chip's read-only popover opens or closes (e.g. so the Stage pauses its native view). */
   onPopoverChange?: (open: boolean) => void
-  onRemove: () => void
+  /** Called when the user toggles Keep to hold raw video/audio against retention deletion. */
+  onToggleKeep?: () => void
+  onRemove?: () => void
 }
 
 /** Recording Context Pack chip with a read-only preview popover (duration, first keyframes, transcript start). */
@@ -22,7 +26,9 @@ export function RecordingChip({
   pack,
   queued = false,
   removeLabel,
+  readOnly = false,
   onPopoverChange,
+  onToggleKeep,
   onRemove,
 }: RecordingChipProps) {
   const [open, setOpen] = useState(false)
@@ -82,17 +88,30 @@ export function RecordingChip({
         )}
         <span className="recording-chip-label">{label}</span>
       </button>
-      <button
-        type="button"
-        className="ghost attachment-remove"
-        aria-label={removeLabel ?? `Remove recording ${pack.id}`}
-        onClick={() => {
-          setOpenNotify(false)
-          onRemove()
-        }}
-      >
-        ×
-      </button>
+      {onToggleKeep && !isProcessing && (
+        <button
+          type="button"
+          className={`ghost recording-chip-keep${pack.kept ? ' kept' : ''}`}
+          aria-pressed={Boolean(pack.kept)}
+          aria-label={`${pack.kept ? 'Release keep for' : 'Keep'} recording ${pack.id}`}
+          onClick={onToggleKeep}
+        >
+          {pack.kept ? 'Kept' : 'Keep'}
+        </button>
+      )}
+      {!readOnly && onRemove && (
+        <button
+          type="button"
+          className="ghost attachment-remove"
+          aria-label={removeLabel ?? `Remove recording ${pack.id}`}
+          onClick={() => {
+            setOpenNotify(false)
+            onRemove()
+          }}
+        >
+          ×
+        </button>
+      )}
       {open && !isProcessing && (
         <div className="recording-chip-popover" role="region" aria-label="Recording preview">
           <div className="recording-preview-header">

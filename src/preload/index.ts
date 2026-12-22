@@ -72,6 +72,7 @@ const api: HarnessApi = {
     stop: (payload) => ipcRenderer.invoke(IPC.recordingStop, payload),
     discard: (folder, captureId) => ipcRenderer.invoke(IPC.recordingDiscard, folder, captureId),
     prepareAgy: (folder, captureId) => ipcRenderer.invoke(IPC.recordingPrepareAgy, folder, captureId),
+    setKept: (folder, captureId, kept) => ipcRenderer.invoke(IPC.recordingSetKept, folder, captureId, kept),
     getMicDevice: () => ipcRenderer.invoke(IPC.recordingGetMicDevice),
     setMicDevice: (deviceId) => ipcRenderer.invoke(IPC.recordingSetMicDevice, deviceId),
     onInputEvent: (listener) => {
@@ -81,6 +82,10 @@ const api: HarnessApi = {
         ipcRenderer.removeListener(IPC.recordingInputEvent, handler)
       }
     },
+  },
+  storage: {
+    getStats: () => ipcRenderer.invoke(IPC.storageGetStats),
+    clearRawVideo: () => ipcRenderer.invoke(IPC.storageClearRawVideo),
   },
   update: {
     onReady: (listener) => {

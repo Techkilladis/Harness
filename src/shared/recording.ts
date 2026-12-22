@@ -68,6 +68,8 @@ export interface ContextPack {
   audioPath?: string
   createdAt: number
   note?: string
+  /** True when the user pinned Keep so retention sweeps preserve raw video/audio. */
+  kept?: boolean
   /** Renderer-only transient state while the Capture host builds the pack (`processing` -> `ready`). */
   status?: 'processing' | 'ready'
 }

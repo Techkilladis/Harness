@@ -109,6 +109,7 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
   const clearAttachedLogs = useHarness((s) => s.clearAttachedLogs)
   const panelRecordings = useHarness((s) => s.attachedRecordings[panel.id] ?? EMPTY_RECORDINGS)
   const discardRecording = useHarness((s) => s.discardRecording)
+  const setRecordingKept = useHarness((s) => s.setRecordingKept)
   const clearAttachedRecordings = useHarness((s) => s.clearAttachedRecordings)
   const project = useHarness((s) => s.project)
   const panelAnnotations = allAnnotations.filter(
@@ -358,6 +359,7 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
         includePaths: isAgy,
       })
     }
+    const loggedRecordings = panelRecordings.map(({ status: _status, ...rest }) => rest)
     const baseImages = [...images, ...recordingImages]
     if (panelAnnotations.length > 0) {
       const budget = Math.max(0, MAX_ANNOTATION_IMAGES - baseImages.length)
@@ -377,10 +379,16 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
         if (crop) snapshots.push(crop)
       }
       const batch = panelAnnotations.map(({ panelId: _panelId, status: _status, ...rest }) => rest)
-      sendPrompt(panel.id, formatAnnotationsPrompt(promptBody, panelAnnotations), [...baseImages, ...snapshots], batch)
+      sendPrompt(
+        panel.id,
+        formatAnnotationsPrompt(promptBody, panelAnnotations),
+        [...baseImages, ...snapshots],
+        batch,
+        loggedRecordings,
+      )
       markAnnotationsSent(panelAnnotations.map((annotation) => annotation.id))
     } else {
-      sendPrompt(panel.id, promptBody, baseImages)
+      sendPrompt(panel.id, promptBody, baseImages, [], loggedRecordings)
     }
     setDraft('')
     setImages([])
@@ -629,6 +637,20 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
                 </div>
               )
             }
+            case 'recordings':
+              return (
+                <ul key={item.id} className="recording-chips message-recordings" aria-label="Sent clips">
+                  {item.recordings.map((pack) => (
+                    <li key={pack.id}>
+                      <RecordingChip
+                        pack={pack}
+                        readOnly
+                        onToggleKeep={() => void setRecordingKept(pack.id, !pack.kept)}
+                      />
+                    </li>
+                  ))}
+                </ul>
+              )
             case 'assistant':
               return (
                 <div key={item.id} className="message assistant" data-streaming={item.streaming}>
@@ -913,6 +935,7 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
                 <RecordingChip
                   pack={pack}
                   queued={queuedForRecording}
+                  onToggleKeep={() => void setRecordingKept(pack.id, !pack.kept)}
                   onRemove={() => {
                     if (pack.status === 'processing') setQueuedForRecording(false)
                     void discardRecording(panel.id, pack.id)
