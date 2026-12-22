@@ -115,8 +115,10 @@ interface HarnessState {
   attachedRecordings: Record<string, ContextPack[]>
   /** Recording Context Packs waiting on the Stage toolbar while no Agent Panel is open. */
   unassignedRecordings: ContextPack[]
-  /** Unsent manual Canvas edits grouped by Frame filename (e.g. `mobile-login.html`). */
+  /** Manual Canvas edits grouped by Frame filename (e.g. `mobile-login.html`). */
   manualCanvasEdits: Record<string, ManualCanvasEdit[]>
+  /** Per-panel count of edits already sent for each Frame, so panels reset independently. */
+  manualEditCursor: Record<string, Record<string, number>>
   /** Frame filenames whose manual-edits chip is explicitly attached to each panel's composer. */
   attachedManualEdits: Record<string, string[]>
   loadRecentProjects(): Promise<void>
@@ -205,10 +207,9 @@ interface HarnessState {
   clearAttachedRecordings(panelId: string): void
   clearAttachedLogs(panelId: string): void
   recordManualCanvasEdit(edit: ManualCanvasEdit): void
-  popManualCanvasEdit(frame: string): void
   attachManualEdits(panelId: string, frame: string): void
   detachManualEdits(panelId: string, frame: string): void
-  resetManualCanvasEdits(frames: readonly string[]): void
+  resetManualCanvasEdits(panelId: string, frames: readonly string[]): void
 }
 
 const DEFAULT_AGENT_SETTINGS: Record<AgentId, AgentSettings> = {
@@ -335,6 +336,7 @@ export const useHarness = create<HarnessState>((set, get) => ({
   attachedRecordings: {},
   unassignedRecordings: [],
   manualCanvasEdits: {},
+  manualEditCursor: {},
   attachedManualEdits: {},
 
   async loadRecentProjects() {
@@ -384,6 +386,7 @@ export const useHarness = create<HarnessState>((set, get) => ({
   attachedRecordings: {},
   unassignedRecordings: [],
       manualCanvasEdits: {},
+      manualEditCursor: {},
       attachedManualEdits: {},
     })
     void window.harness.project.addRecent(folder).then((recentProjects) => set({ recentProjects }))
@@ -1183,31 +1186,11 @@ export const useHarness = create<HarnessState>((set, get) => ({
     }))
   },
 
-  popManualCanvasEdit(frame) {
-    set((current) => {
-      const list = current.manualCanvasEdits[frame]
-      if (!list || list.length === 0) return current
-      if (list.length === 1) {
-        const { [frame]: _removed, ...rest } = current.manualCanvasEdits
-        const attachedManualEdits: Record<string, string[]> = {}
-        for (const [panelId, frames] of Object.entries(current.attachedManualEdits)) {
-          const next = frames.filter((f) => f !== frame)
-          if (next.length > 0) attachedManualEdits[panelId] = next
-        }
-        return { manualCanvasEdits: rest, attachedManualEdits }
-      }
-      return {
-        manualCanvasEdits: {
-          ...current.manualCanvasEdits,
-          [frame]: list.slice(0, -1),
-        },
-      }
-    })
-  },
-
   attachManualEdits(panelId, frame) {
     set((current) => {
-      if (!current.manualCanvasEdits[frame]?.length) return current
+      const total = current.manualCanvasEdits[frame]?.length ?? 0
+      const sent = current.manualEditCursor[panelId]?.[frame] ?? 0
+      if (total <= sent) return current
       const existing = current.attachedManualEdits[panelId] ?? []
       if (existing.includes(frame)) return current
       return {
@@ -1237,20 +1220,22 @@ export const useHarness = create<HarnessState>((set, get) => ({
     })
   },
 
-  resetManualCanvasEdits(frames) {
+  resetManualCanvasEdits(panelId, frames) {
     if (frames.length === 0) return
     const target = new Set(frames)
     set((current) => {
-      const manualCanvasEdits: Record<string, ManualCanvasEdit[]> = {}
-      for (const [frame, edits] of Object.entries(current.manualCanvasEdits)) {
-        if (!target.has(frame)) manualCanvasEdits[frame] = edits
+      const nextCursor = { ...current.manualEditCursor[panelId] }
+      for (const frame of target) {
+        nextCursor[frame] = current.manualCanvasEdits[frame]?.length ?? 0
       }
-      const attachedManualEdits: Record<string, string[]> = {}
-      for (const [panelId, list] of Object.entries(current.attachedManualEdits)) {
-        const next = list.filter((frame) => !target.has(frame))
-        if (next.length > 0) attachedManualEdits[panelId] = next
+      const nextAttached = (current.attachedManualEdits[panelId] ?? []).filter((frame) => !target.has(frame))
+      const attachedManualEdits = { ...current.attachedManualEdits }
+      if (nextAttached.length > 0) attachedManualEdits[panelId] = nextAttached
+      else delete attachedManualEdits[panelId]
+      return {
+        manualEditCursor: { ...current.manualEditCursor, [panelId]: nextCursor },
+        attachedManualEdits,
       }
-      return { manualCanvasEdits, attachedManualEdits }
     })
   },
 }))

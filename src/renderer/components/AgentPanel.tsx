@@ -60,6 +60,7 @@ function readImage(file: File): Promise<ImageAttachment | null> {
 const hasFiles = (event: DragEvent) => event.dataTransfer.types.includes('Files')
 const EMPTY_LOGS: readonly import('../../shared/console').AttachedLogChip[] = []
 const EMPTY_MANUAL_EDIT_FRAMES: readonly string[] = []
+const EMPTY_MANUAL_EDIT_CURSOR: Readonly<Record<string, number>> = {}
 
 export function AgentPanel({ panel }: { panel: PanelState }) {
   const focusedPanelId = useHarness((s) => s.focusedPanelId)
@@ -114,15 +115,21 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
   const setRecordingKept = useHarness((s) => s.setRecordingKept)
   const clearAttachedRecordings = useHarness((s) => s.clearAttachedRecordings)
   const manualCanvasEdits = useHarness((s) => s.manualCanvasEdits)
+  const manualEditCursor = useHarness((s) => s.manualEditCursor[panel.id] ?? EMPTY_MANUAL_EDIT_CURSOR)
   const attachedManualFrames = useHarness((s) => s.attachedManualEdits[panel.id] ?? EMPTY_MANUAL_EDIT_FRAMES)
   const attachManualEdits = useHarness((s) => s.attachManualEdits)
   const detachManualEdits = useHarness((s) => s.detachManualEdits)
   const resetManualCanvasEdits = useHarness((s) => s.resetManualCanvasEdits)
   const project = useHarness((s) => s.project)
-  const manualEditFrames = Object.keys(manualCanvasEdits).filter((frame) => (manualCanvasEdits[frame]?.length ?? 0) > 0)
+  const pendingEditsByFrame = new Map(
+    Object.entries(manualCanvasEdits)
+      .map(([frame, edits]) => [frame, edits.slice(manualEditCursor[frame] ?? 0)] as const)
+      .filter(([, edits]) => edits.length > 0),
+  )
+  const manualEditFrames = [...pendingEditsByFrame.keys()]
   const offeredManualEditFrames = manualEditFrames.filter((frame) => !attachedManualFrames.includes(frame))
   const attachedActiveManualFrames = manualEditFrames.filter((frame) => attachedManualFrames.includes(frame))
-  const attachedManualEditsList = attachedActiveManualFrames.flatMap((frame) => manualCanvasEdits[frame] ?? [])
+  const attachedManualEditsList = attachedActiveManualFrames.flatMap((frame) => pendingEditsByFrame.get(frame) ?? [])
   const panelAnnotations = allAnnotations.filter(
     (annotation) => annotation.panelId === panel.id && annotation.status !== 'sent',
   )
@@ -329,30 +336,21 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
     }
   }, [queuedForRecording, hasProcessingRecording, panelRecordings])
 
+  const hasAttachments =
+    images.length > 0 ||
+    panelAnnotations.length > 0 ||
+    panelLogs.length > 0 ||
+    panelRecordings.length > 0 ||
+    attachedManualEditsList.length > 0
+
   async function send() {
     const prompt = draft.trim()
-    if (
-      !prompt &&
-      images.length === 0 &&
-      panelAnnotations.length === 0 &&
-      panelLogs.length === 0 &&
-      panelRecordings.length === 0 &&
-      attachedManualEditsList.length === 0
-    ) {
-      return
-    }
+    if (!prompt && !hasAttachments) return
     if (hasProcessingRecording) {
       setQueuedForRecording(true)
       return
     }
-    const bareCommand =
-      images.length === 0 &&
-      panelAnnotations.length === 0 &&
-      panelLogs.length === 0 &&
-      panelRecordings.length === 0 &&
-      attachedManualEditsList.length === 0
-        ? /^\/([^\s]+)$/.exec(prompt)
-        : null
+    const bareCommand = !hasAttachments ? /^\/([^\s]+)$/.exec(prompt) : null
     if (bareCommand) {
       const entry = allCommands.find((c) => c.name === bareCommand[1])
       if (entry && (entry.action === 'map' || entry.action === 'hint')) {
@@ -419,7 +417,7 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
     setImages([])
     if (panelLogs.length > 0) clearAttachedLogs(panel.id)
     if (panelRecordings.length > 0) clearAttachedRecordings(panel.id)
-    if (attachedActiveManualFrames.length > 0) resetManualCanvasEdits(attachedActiveManualFrames)
+    if (attachedActiveManualFrames.length > 0) resetManualCanvasEdits(panel.id, attachedActiveManualFrames)
     setAttachError(null)
     setTrigger(null)
     setTerminalHint(null)
@@ -993,7 +991,7 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
         {(offeredManualEditFrames.length > 0 || attachedActiveManualFrames.length > 0) && (
           <ul className="manual-edit-chips" aria-label="Manual Canvas edits">
             {offeredManualEditFrames.map((frame) => {
-              const count = manualCanvasEdits[frame]?.length ?? 0
+              const count = pendingEditsByFrame.get(frame)?.length ?? 0
               const label = formatManualEditsLabel(frame, count)
               return (
                 <li key={frame} className="manual-edit-chip">
@@ -1009,7 +1007,7 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
               )
             })}
             {attachedActiveManualFrames.map((frame) => {
-              const count = manualCanvasEdits[frame]?.length ?? 0
+              const count = pendingEditsByFrame.get(frame)?.length ?? 0
               const label = formatManualEditsLabel(frame, count)
               return (
                 <li key={frame} className="manual-edit-chip attached">
@@ -1216,14 +1214,7 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
               className="round-button send"
               aria-label="Send"
               onClick={send}
-              disabled={
-                !draft.trim() &&
-                images.length === 0 &&
-                panelAnnotations.length === 0 &&
-                panelLogs.length === 0 &&
-                panelRecordings.length === 0 &&
-                attachedManualEditsList.length === 0
-              }
+              disabled={!draft.trim() && !hasAttachments}
               title={panel.working ? 'Queues until the current turn ends' : 'Send (Enter)'}
             >
               <ArrowUp aria-hidden="true" />

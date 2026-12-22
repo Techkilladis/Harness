@@ -3172,14 +3172,14 @@ details[open] > summary > .disclosure {
   padding: 2px 8px;
   border-radius: var(--radius-pill);
   background: var(--surface-2);
-  color: var(--muted);
+  color: var(--fg-2);
   font-size: 12.5px;
 }
 
 .manual-edit-chip.attached {
   padding-right: 6px;
-  background: var(--accent-soft, var(--surface-3));
-  color: var(--fg);
+  background: var(--fg);
+  color: var(--bg);
 }
 
 .manual-edit-chip-action {

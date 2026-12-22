@@ -126,7 +126,6 @@ export function Canvas({ folder }: CanvasProps) {
   const setFrameDetachedPins = useHarness((s) => s.setFrameDetachedPins)
   const updateAnnotationRect = useHarness((s) => s.updateAnnotationRect)
   const recordManualCanvasEdit = useHarness((s) => s.recordManualCanvasEdit)
-  const popManualCanvasEdit = useHarness((s) => s.popManualCanvasEdit)
   const [frames, setFrames] = useState<CanvasFrame[]>([])
   const [designTokens, setDesignTokens] = useState<DesignToken[]>([])
   const [framesLoaded, setFramesLoaded] = useState(false)
@@ -404,7 +403,6 @@ export function Canvas({ folder }: CanvasProps) {
       const applyHistoryPatch = (
         action: Promise<{ status: 'error'; message: string } | { status: string }>,
         label: string,
-        onApplied: () => void,
       ) => {
         void action
           .then((patchResult) => {
@@ -413,13 +411,8 @@ export function Canvas({ folder }: CanvasProps) {
               return
             }
             historyRef.current = nextHistory
-            onApplied()
           })
           .catch((error: unknown) => console.error(`Failed to undo/redo canvas ${label}:`, error))
-      }
-      const syncManualEdit = (entry: Exclude<typeof result.entry, { kind: 'move' }>) => {
-        if (event.shiftKey) recordManualCanvasEdit(entry)
-        else popManualCanvasEdit(entry.frame)
       }
       if (result.entry.kind === 'move') {
         historyRef.current = nextHistory
@@ -434,7 +427,6 @@ export function Canvas({ folder }: CanvasProps) {
             text: nextText,
           }),
           'text edit',
-          () => syncManualEdit(entry),
         )
       } else if (result.entry.kind === 'style') {
         const entry = result.entry
@@ -447,7 +439,6 @@ export function Canvas({ folder }: CanvasProps) {
             value: nextValue,
           }),
           'style edit',
-          () => syncManualEdit(entry),
         )
       } else if (result.entry.kind === 'delete') {
         const entry = result.entry
@@ -461,12 +452,12 @@ export function Canvas({ folder }: CanvasProps) {
               html: entry.html,
               ...(entry.dataId ? { dataId: entry.dataId } : {}),
             })
-        applyHistoryPatch(action, 'element delete', () => syncManualEdit(entry))
+        applyHistoryPatch(action, 'element delete')
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [activePinId, dismissPending, folder, inlineEdit, pending, popManualCanvasEdit, recordManualCanvasEdit, showToastError])
+  }, [activePinId, dismissPending, folder, inlineEdit, pending, showToastError])
 
   useEffect(() => {
     const onMessage = (event: MessageEvent<unknown>) => {
