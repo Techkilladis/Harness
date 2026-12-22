@@ -67,6 +67,10 @@ function ensureOuterHtmlDataId(outerHtml: string, dataId: string): string {
   return `${outerHtml.slice(0, insertAt)} data-id="${escaped}"${outerHtml.slice(insertAt)}`
 }
 
+function targetForNode(selector: string, node?: TreeNode): { selector: string; dataId?: string } {
+  return { selector, ...(node?.dataId ? { dataId: node.dataId } : {}) }
+}
+
 interface CanvasProps {
   folder: string | null
 }
@@ -382,11 +386,12 @@ export function Canvas({ folder }: CanvasProps) {
       const result = event.shiftKey ? redoCanvasHistory(historyRef.current) : undoCanvasHistory(historyRef.current)
       if (!result.entry) return
       event.preventDefault()
-      historyRef.current = result.history
       if (result.entry.kind === 'move') {
+        historyRef.current = result.history
         moveFrameAndSave(result.entry.frame, event.shiftKey ? result.entry.to : result.entry.from)
       } else if (result.entry.kind === 'text') {
         const entry = result.entry
+        const nextHistory = result.history
         const nextText = event.shiftKey ? entry.to : entry.from
         void window.harness.canvas
           .patchText(folder, entry.file, {
@@ -395,7 +400,11 @@ export function Canvas({ folder }: CanvasProps) {
             text: nextText,
           })
           .then((patchResult) => {
-            if (patchResult.status === 'error') showToastError(patchResult.message)
+            if (patchResult.status === 'error') {
+              showToastError(patchResult.message)
+              return
+            }
+            historyRef.current = nextHistory
           })
           .catch((error: unknown) => console.error('Failed to undo/redo canvas text edit:', error))
       }
@@ -539,11 +548,7 @@ export function Canvas({ folder }: CanvasProps) {
     const sessionGen = selectSessionGenRef.current
     setSubmitting(true)
     try {
-      const ok = await applyTextEdit(
-        pending.frame,
-        { selector: pending.target.selector, ...(pending.target.node?.dataId ? { dataId: pending.target.node.dataId } : {}) },
-        textDraft,
-      )
+      const ok = await applyTextEdit(pending.frame, targetForNode(pending.target.selector, pending.target.node), textDraft)
       if (popoverGenRef.current !== gen || selectSessionGenRef.current !== sessionGen) return
       if (ok) dismissPending()
     } finally {
@@ -556,16 +561,16 @@ export function Canvas({ folder }: CanvasProps) {
   async function commitInlineEdit() {
     if (!inlineEdit || submitting) return
     const current = inlineEdit
+    const sessionGen = selectSessionGenRef.current
     setSubmitting(true)
     try {
-      const ok = await applyTextEdit(
-        current.frame,
-        { selector: current.node.selector, ...(current.node.dataId ? { dataId: current.node.dataId } : {}) },
-        current.value,
-      )
+      const ok = await applyTextEdit(current.frame, targetForNode(current.node.selector, current.node), current.value)
+      if (selectSessionGenRef.current !== sessionGen) return
       if (ok) setInlineEdit(null)
     } finally {
-      setSubmitting(false)
+      if (selectSessionGenRef.current === sessionGen) {
+        setSubmitting(false)
+      }
     }
   }
 

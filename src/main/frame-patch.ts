@@ -83,11 +83,11 @@ function decodeHtmlEntities(value: string): string {
   return value.replace(/&(#x[0-9a-fA-F]+|#[0-9]+|[a-zA-Z]+);/g, (match, entity: string) => {
     if (entity.startsWith('#x') || entity.startsWith('#X')) {
       const code = Number.parseInt(entity.slice(2), 16)
-      return Number.isFinite(code) ? String.fromCodePoint(code) : match
+      return Number.isFinite(code) && code >= 0 && code <= 0x10ffff ? String.fromCodePoint(code) : match
     }
     if (entity.startsWith('#')) {
       const code = Number.parseInt(entity.slice(1), 10)
-      return Number.isFinite(code) ? String.fromCodePoint(code) : match
+      return Number.isFinite(code) && code >= 0 && code <= 0x10ffff ? String.fromCodePoint(code) : match
     }
     return NAMED_ENTITIES[entity.toLowerCase()] ?? match
   })
@@ -364,25 +364,46 @@ function findFirstTextRange(html: string, el: ParsedElement): { start: number; e
   if (el.selfClosing || VOID_TAGS.has(el.tag) || el.openTagEnd === null) return null
   const limit = el.closeTagStart ?? html.length
   let cursor = el.openTagEnd
+  let textStart = -1
   let sawChildTag = false
 
   while (cursor < limit) {
     const lt = html.indexOf('<', cursor)
+    if (lt !== -1 && lt < limit) {
+      if (html.startsWith('<!--', lt)) {
+        if (textStart !== -1) {
+          const seg = html.slice(textStart, lt)
+          if (/\S/.test(seg)) {
+            const leading = seg.search(/\S/)
+            const trailing = seg.length - seg.trimEnd().length
+            return { start: textStart + leading, end: lt - trailing }
+          }
+          textStart = -1
+        }
+        const commentEnd = html.indexOf('-->', lt + 4)
+        cursor = commentEnd === -1 || commentEnd + 3 > limit ? limit : commentEnd + 3
+        continue
+      }
+      // Treat `<` not followed by a tag start (e.g. `a < b`) as literal text.
+      const nextCh = html[lt + 1] ?? ''
+      if (!/[a-zA-Z/!?]/.test(nextCh)) {
+        if (textStart === -1) textStart = cursor
+        cursor = lt + 1
+        continue
+      }
+    }
+
+    const segStart = textStart !== -1 ? textStart : cursor
     const segEnd = lt === -1 || lt > limit ? limit : lt
-    if (segEnd > cursor) {
-      const seg = html.slice(cursor, segEnd)
+    if (segEnd > segStart) {
+      const seg = html.slice(segStart, segEnd)
       if (/\S/.test(seg)) {
         const leading = seg.search(/\S/)
         const trailing = seg.length - seg.trimEnd().length
-        return { start: cursor + leading, end: segEnd - trailing }
+        return { start: segStart + leading, end: segEnd - trailing }
       }
     }
     if (lt === -1 || lt >= limit) break
-    if (html.startsWith('<!--', lt)) {
-      const commentEnd = html.indexOf('-->', lt + 4)
-      cursor = commentEnd === -1 || commentEnd + 3 > limit ? limit : commentEnd + 3
-      continue
-    }
     sawChildTag = true
     break
   }
@@ -391,6 +412,27 @@ function findFirstTextRange(html: string, el: ParsedElement): { start: number; e
     return { start: el.openTagEnd, end: el.closeTagStart }
   }
   return null
+}
+
+function insertDataId(html: string, element: ParsedElement, dataId: string): string {
+  const insertion = ` data-id="${escapeAttrValue(dataId)}"`
+  return `${html.slice(0, element.insertAt)}${insertion}${html.slice(element.insertAt)}`
+}
+
+function withFrameFile<T extends { status: string; html?: string }>(
+  projectFolder: string,
+  frameFile: string,
+  patch: (current: string) => T,
+): T | { status: 'error'; reason: 'missing'; message: string } {
+  const framePath = resolveFrameFilePath(projectFolder, frameFile)
+  if (!framePath) {
+    return { status: 'error', reason: 'missing', message: `Frame "${frameFile}" not found in design/.` }
+  }
+  const result = patch(readFileSync(framePath, 'utf8'))
+  if (result.status === 'patched' && result.html !== undefined) {
+    writeFileSync(framePath, result.html, 'utf8')
+  }
+  return result
 }
 
 function resolveFrameFilePath(projectFolder: string, frameFile: string): string | null {
@@ -414,12 +456,7 @@ export function patchFrameAddDataId(html: string, target: FramePatchTarget): Fra
   if (dataIdCounts.has(dataId)) {
     return { status: 'error', reason: 'duplicate', message: `data-id="${dataId}" already exists in Frame.` }
   }
-  const insertion = ` data-id="${escapeAttrValue(dataId)}"`
-  return {
-    status: 'patched',
-    html: `${html.slice(0, element.insertAt)}${insertion}${html.slice(element.insertAt)}`,
-    dataId,
-  }
+  return { status: 'patched', html: insertDataId(html, element, dataId), dataId }
 }
 
 /** Replaces the targeted element's direct text node (and inserts a `data-id` if missing) byte-preservingly. */
@@ -450,10 +487,7 @@ export function patchFrameText(html: string, target: FrameTextPatchTarget): Fram
   let next = textChanged
     ? `${html.slice(0, range.start)}${escapeTextContent(target.text)}${html.slice(range.end)}`
     : html
-  if (needsDataId) {
-    const insertion = ` data-id="${escapeAttrValue(dataId)}"`
-    next = `${next.slice(0, element.insertAt)}${insertion}${next.slice(element.insertAt)}`
-  }
+  if (needsDataId) next = insertDataId(next, element, dataId)
   return { status: 'patched', html: next, dataId, previousText, text: target.text }
 }
 
@@ -463,14 +497,8 @@ export function patchFrameFileDataId(
   frameFile: string,
   target: FramePatchTarget,
 ): FrameFilePatchResult {
-  const framePath = resolveFrameFilePath(projectFolder, frameFile)
-  if (!framePath) {
-    return { status: 'error', reason: 'missing', message: `Frame "${frameFile}" not found in design/.` }
-  }
-  const current = readFileSync(framePath, 'utf8')
-  const result = patchFrameAddDataId(current, target)
+  const result = withFrameFile(projectFolder, frameFile, (current) => patchFrameAddDataId(current, target))
   if (result.status === 'error') return result
-  if (result.status === 'patched') writeFileSync(framePath, result.html, 'utf8')
   return { status: result.status, dataId: result.dataId }
 }
 
@@ -480,14 +508,8 @@ export function patchFrameFileText(
   frameFile: string,
   target: FrameTextPatchTarget,
 ): FrameTextPatchResult {
-  const framePath = resolveFrameFilePath(projectFolder, frameFile)
-  if (!framePath) {
-    return { status: 'error', reason: 'missing', message: `Frame "${frameFile}" not found in design/.` }
-  }
-  const current = readFileSync(framePath, 'utf8')
-  const result = patchFrameText(current, target)
+  const result = withFrameFile(projectFolder, frameFile, (current) => patchFrameText(current, target))
   if (result.status === 'error') return result
-  if (result.status === 'patched') writeFileSync(framePath, result.html, 'utf8')
   return {
     status: result.status,
     dataId: result.dataId,

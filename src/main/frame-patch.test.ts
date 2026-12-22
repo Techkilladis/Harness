@@ -243,6 +243,28 @@ describe('patchFrameText (golden files)', () => {
     })
   })
 
+  it('handles out-of-range numeric entities without throwing and treats bare < as literal text', () => {
+    const entityInput = '<body><p data-id="e1">Bad &#99999999; ref</p></body>'
+    const entityRes = patchFrameText(entityInput, { selector: '[data-id="e1"]', dataId: 'e1', text: 'Fixed' })
+    expect(entityRes).toEqual({
+      status: 'patched',
+      html: '<body><p data-id="e1">Fixed</p></body>',
+      dataId: 'e1',
+      previousText: 'Bad &#99999999; ref',
+      text: 'Fixed',
+    })
+
+    const bareLtInput = '<body><p data-id="lt">a < b</p></body>'
+    const bareLtRes = patchFrameText(bareLtInput, { selector: '[data-id="lt"]', dataId: 'lt', text: 'x <= y' })
+    expect(bareLtRes).toEqual({
+      status: 'patched',
+      html: '<body><p data-id="lt">x &lt;= y</p></body>',
+      dataId: 'lt',
+      previousText: 'a < b',
+      text: 'x <= y',
+    })
+  })
+
   it('re-reads the frame file before patching and refuses paths outside design/', () => {
     const dir = mkdtempSync(join(tmpdir(), 'harness-patch-text-'))
     try {

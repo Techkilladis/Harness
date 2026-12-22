@@ -496,7 +496,7 @@ test('Canvas text edit and patch engine: popover edit, double-click inline edit,
       .poll(() => readFileSync(mobilePath, 'utf8'), { timeout: 5000 })
       .toContain(`<h1 data-id="${generatedId}">Log in now</h1>`)
 
-    // 4. Duplicate data-id on disk refuses patch with a toast
+    // 4. Duplicate data-id on disk refuses patch with a toast (and keeps the undo entry on the stack)
     const withDup = readFileSync(mobilePath, 'utf8').replace(
       '</body>',
       `<span data-id="${generatedId}">Dup</span></body>`,
@@ -508,9 +508,9 @@ test('Canvas text edit and patch engine: popover edit, double-click inline edit,
     await expect(toast).toContainText(/duplicate/i)
     await toast.getByRole('button', { name: 'Dismiss' }).click()
 
-    // 5. Missing element on disk shows a toast on undo/redo
+    // 5. Missing element on disk shows a toast on undo (still retrying the same preserved entry)
     writeFileSync(mobilePath, readFileSync(mobilePath, 'utf8').replaceAll(`data-id="${generatedId}"`, ''), 'utf8')
-    await win.keyboard.press('Control+Shift+Z')
+    await win.keyboard.press('Control+z')
     await expect(toast).toBeVisible({ timeout: 5000 })
     await expect(toast).toContainText(/not found/i)
   } finally {
