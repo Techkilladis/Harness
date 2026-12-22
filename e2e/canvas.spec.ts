@@ -48,6 +48,18 @@ test('Canvas tracer: switches mode, renders sandboxed frames, pans/zooms, reload
     .poll(async () => Number(await canvas.locator('[data-frame-name="mobile-login.html"]').getAttribute('data-frame-height')))
     .not.toBe(900)
 
+  // Target App-specific toolbar controls are hidden in Canvas mode
+  await expect(win.getByRole('textbox', { name: 'Stage URL' })).toBeHidden()
+  await expect(win.getByRole('button', { name: 'Reload Stage' })).toBeHidden()
+  await expect(win.getByRole('button', { name: 'Annotate' })).toBeHidden()
+  await expect(win.getByRole('button', { name: 'Record' })).toBeHidden()
+
+  // tokens.css actually loaded inside the sandboxed home.html frame
+  const homeFrame = canvas.locator('[data-frame-name="home.html"] iframe').contentFrame()
+  await expect(homeFrame.locator('#title')).toHaveText('Home Frame')
+  const surfaceVar = await homeFrame.locator('body').evaluate((el) => getComputedStyle(el).getPropertyValue('--canvas-surface').trim())
+  expect(surfaceVar).toBe('#f5f5f4')
+
   // Pan by dragging background (bottom-left gutter is empty background)
   const beforePanX = Number(await canvas.getAttribute('data-pan-x'))
   const box = await canvas.boundingBox()

@@ -49,6 +49,12 @@ describe('injectFrameBridge', () => {
     const out = injectFrameBridge('<body></body>', 'weird"name.html')
     expect(out).toContain('"weird\\"name.html"')
   })
+
+  it('does not interpret replacement patterns like $& in frame names', () => {
+    const out = injectFrameBridge('<body><h1>Hi</h1></BODY>', 'price-$&-check.html')
+    expect(out).toContain('"price-$&-check.html"')
+    expect(out.endsWith('</BODY>')).toBe(true)
+  })
 })
 
 describe('autoPlaceFrames', () => {

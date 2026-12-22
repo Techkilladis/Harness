@@ -1,5 +1,5 @@
 // Main-process helpers for the Design Canvas: frame listing, safe asset resolution, README/pointer setup, and watching.
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, watch, writeFileSync, type FSWatcher } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, watch, writeFileSync, type FSWatcher } from 'node:fs'
 import { extname, join, resolve, sep } from 'node:path'
 import {
   autoPlaceFrames,
@@ -66,25 +66,37 @@ function readBoardPositions(designDir: string): Record<string, FramePosition> {
 export function listCanvasFrames(projectFolder: string): CanvasFrame[] {
   const designDir = join(projectFolder, DESIGN_DIR_NAME)
   if (!existsSync(designDir)) return []
-  const hasTokensCss = existsSync(join(designDir, 'tokens.css'))
+  let hasTokensCss = false
+  let tokensMtime = 0
+  try {
+    tokensMtime = Math.floor(statSync(join(designDir, 'tokens.css')).mtimeMs)
+    hasTokensCss = true
+  } catch {
+    // tokens.css is optional
+  }
   const existingPositions = readBoardPositions(designDir)
 
   const entries = readdirSync(designDir, { withFileTypes: true })
     .filter((entry) => entry.isFile() && entry.name.toLowerCase().endsWith('.html'))
     .sort((a, b) => a.name.localeCompare(b.name))
 
-  const parsed = entries.map((entry) => {
+  const parsed: { name: string; file: string; width: number; version: number; hasTokensCss: boolean }[] = []
+  for (const entry of entries) {
     const fullPath = join(designDir, entry.name)
-    const html = readFileSync(fullPath, 'utf8')
-    const stat = statSync(fullPath)
-    return {
-      name: entry.name,
-      file: `${DESIGN_DIR_NAME}/${entry.name}`,
-      width: parseFrameWidth(html),
-      version: Math.floor(stat.mtimeMs),
-      hasTokensCss,
+    try {
+      const html = readFileSync(fullPath, 'utf8')
+      const stat = statSync(fullPath)
+      parsed.push({
+        name: entry.name,
+        file: `${DESIGN_DIR_NAME}/${entry.name}`,
+        width: parseFrameWidth(html),
+        version: Math.max(Math.floor(stat.mtimeMs), tokensMtime),
+        hasTokensCss,
+      })
+    } catch {
+      // Skip files that disappeared or became unreadable mid-scan.
     }
-  })
+  }
 
   const positions = autoPlaceFrames(parsed, existingPositions)
   return parsed.map((frame) => {
@@ -112,16 +124,20 @@ export function resolveCanvasAsset(projectFolder: string, requestPathname: strin
   if (!relative || relative.includes('\0')) return null
   const target = resolve(designDir, relative)
   if (!target.startsWith(`${designDir}${sep}`)) return null
+  let realTarget: string
   try {
-    if (!statSync(target).isFile()) return null
+    const realDesignDir = realpathSync(designDir)
+    realTarget = realpathSync(target)
+    if (!realTarget.startsWith(`${realDesignDir}${sep}`)) return null
+    if (!statSync(realTarget).isFile()) return null
   } catch {
     return null
   }
   const isTopLevelHtml =
     extname(target).toLowerCase() === '.html' && resolve(target, '..') === designDir
   return isTopLevelHtml
-    ? { path: target, isFrame: true, frameName: relative }
-    : { path: target, isFrame: false }
+    ? { path: realTarget, isFrame: true, frameName: relative }
+    : { path: realTarget, isFrame: false }
 }
 
 /** Creates `design/README.md` on first open. Returns true only if the file was newly written. */

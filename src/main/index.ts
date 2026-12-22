@@ -414,15 +414,19 @@ void app.whenReady().then(() => {
     const url = new URL(request.url)
     const asset = resolveCanvasAsset(activeCanvasProject, url.pathname)
     if (!asset) return new Response('Not found', { status: 404 })
-    if (asset.isFrame && asset.frameName) {
-      const html = injectFrameBridge(readFileSync(asset.path, 'utf8'), asset.frameName)
-      return new Response(html, {
-        headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' },
+    try {
+      if (asset.isFrame && asset.frameName) {
+        const html = injectFrameBridge(readFileSync(asset.path, 'utf8'), asset.frameName)
+        return new Response(html, {
+          headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' },
+        })
+      }
+      return new Response(readFileSync(asset.path), {
+        headers: { 'content-type': getCanvasMimeType(asset.path), 'cache-control': 'no-store' },
       })
+    } catch {
+      return new Response('Not found', { status: 404 })
     }
-    return new Response(readFileSync(asset.path), {
-      headers: { 'content-type': getCanvasMimeType(asset.path), 'cache-control': 'no-store' },
-    })
   })
   ipcMain.handle(IPC.canvasOpen, (_event, folder: string) => {
     activeCanvasProject = folder
@@ -434,6 +438,7 @@ void app.whenReady().then(() => {
     return { frames, readmeCreated, instructionFiles, hasTokensCss }
   })
   ipcMain.on(IPC.canvasClose, () => {
+    activeCanvasProject = null
     canvasWatcher.close()
   })
   ipcMain.handle(IPC.canvasAddPointers, (_event, folder: string, files: string[]) =>

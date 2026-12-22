@@ -177,4 +177,16 @@ describe('project store', () => {
     expect(await createProjectStore(root).loadStageUrls('C:\\work\\app')).toEqual([])
     expect(await createProjectStore(root).loadStageMode('C:\\work\\other')).toBe('app')
   })
+
+  it('serializes concurrent saveStageUrls and saveStageMode writes without clobbering stage.json', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'harness-store-'))
+    const store = createProjectStore(root)
+    await Promise.all([
+      store.saveStageUrls('C:\\work\\app', [entry]),
+      store.saveStageMode('C:\\work\\app', 'canvas'),
+    ])
+    const reopened = createProjectStore(root)
+    expect(await reopened.loadStageUrls('C:\\work\\app')).toEqual([entry])
+    expect(await reopened.loadStageMode('C:\\work\\app')).toBe('canvas')
+  })
 })
