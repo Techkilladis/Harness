@@ -13,6 +13,13 @@ import {
   type AndroidUiTree,
 } from '../shared/android-uia'
 import {
+  buildAdbReverseArgs,
+  buildAdbReverseRemoveArgs,
+  enrichAndroidHitWithRn,
+  RN_DEVTOOLS_PORT,
+} from '../shared/react-native-devtools'
+import type { RnDevtoolsHost } from './rn-devtools-host'
+import {
   buildHeadlessEmulatorArgs,
   buildScrcpyKeyPacket,
   buildScrcpyTextPacket,
@@ -77,6 +84,7 @@ export interface AndroidStageControllerOptions {
   bridge?: AndroidBridge
   scrcpyServerPath?: string
   port?: number
+  rnDevtools?: RnDevtoolsHost
   bootTimeoutMs?: number
   bootPollMs?: number
   onEvent(event: AndroidStageEvent): void
@@ -311,6 +319,7 @@ export function createAndroidStageController(
 
   let active: AndroidDeviceInfo | null = null
   let activeSerial: string | null = null
+  let reversedSerial: string | null = null
   let status: AndroidStageStatus = 'idle'
   let scrcpy: AndroidScrcpySession | null = null
   let logcat: AndroidLogcatHandle | null = null
@@ -333,6 +342,13 @@ export function createAndroidStageController(
     logcat = null
     scrcpy?.close()
     scrcpy = null
+    if (reversedSerial) {
+      const serial = reversedSerial
+      const rnPort = options.rnDevtools?.getPort() ?? RN_DEVTOOLS_PORT
+      reversedSerial = null
+      void bridge.execAdb(buildAdbReverseRemoveArgs(serial, rnPort)).catch(() => undefined)
+    }
+    options.rnDevtools?.reset()
     frozenTree = null
     inFlightDump = null
     videoSize = null
@@ -440,6 +456,14 @@ export function createAndroidStageController(
       activeSerial = serial
       emitStatus('connecting', { device: active })
 
+      // Expose Harness's React Native devtools host (port 8097) to physical devices and emulators.
+      const rnPort = options.rnDevtools?.getPort() ?? RN_DEVTOOLS_PORT
+      const revRes = await bridge.execAdb(buildAdbReverseArgs(serial, rnPort)).catch(() => ({ code: 1, stdout: '', stderr: '' }))
+      if (gen !== attachGeneration) return
+      if (revRes.code === 0) {
+        reversedSerial = serial
+      }
+
       logcat = bridge.startLogcat(serial, packageName, (line) => {
         if (gen !== attachGeneration) return
         const parsed = parseLogcatLine(line)
@@ -505,15 +529,19 @@ export function createAndroidStageController(
 
     async elementAt(nx, ny) {
       if (!Number.isFinite(nx) || !Number.isFinite(ny)) return null
+      const enrich = (hit: AndroidElementHit | null): AndroidElementHit | null => {
+        if (!hit || !options.rnDevtools) return hit
+        return enrichAndroidHitWithRn(hit, options.rnDevtools.matchElement(hit.element))
+      }
       if (inFlightDump) {
         const pending = await inFlightDump
         if (!pending) return null
-        return hitTestAndroidUiTree(pending, nx, ny)
+        return enrich(hitTestAndroidUiTree(pending, nx, ny))
       }
       if (frozenTree === 'empty') return null
       const tree = frozenTree ?? (await dumpUiTree())
       if (!tree) return null
-      return hitTestAndroidUiTree(tree, nx, ny)
+      return enrich(hitTestAndroidUiTree(tree, nx, ny))
     },
 
     detach() {

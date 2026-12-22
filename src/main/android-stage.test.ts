@@ -232,4 +232,53 @@ describe('createAndroidStageController', () => {
     expect(await ctrl.elementAt(0.5, 0.25)).toBeNull()
     expect(dumpCalls).toBe(2)
   })
+
+  it('sets up adb reverse for RN devtools on attach, enriches elementAt, and removes reverse on detach', async () => {
+    const fixtureXml = readFileSync(
+      join(process.cwd(), 'test/fixtures/android/uiautomator-fixture.xml'),
+      'utf8',
+    )
+    const adbCalls: string[][] = []
+    const fake = createFakeBridge({
+      execAdb: vi.fn(async (args: string[]) => {
+        adbCalls.push(args)
+        if (args.includes('uiautomator')) {
+          return { code: 0, stdout: fixtureXml, stderr: '' }
+        }
+        return { code: 0, stdout: '', stderr: '' }
+      }),
+    })
+    const rnDevtools = {
+      start: vi.fn(async () => ({ port: 8097, listening: true })),
+      stop: vi.fn(async () => undefined),
+      getPort: () => 8097,
+      isConnected: () => true,
+      getTree: () => null,
+      matchElement: vi.fn(() => ({
+        componentPath: ['App', 'Pressable'],
+        componentName: 'Pressable',
+        source: 'test/fixtures/android-rn/App.tsx:17',
+      })),
+      reset: vi.fn(),
+    }
+
+    const ctrl = createAndroidStageController({
+      bridge: fake.bridge,
+      scrcpyServerPath: '/fake/scrcpy-server.jar',
+      rnDevtools,
+      onEvent: () => undefined,
+    })
+
+    await ctrl.attach({ id: 'RZ8M12345', kind: 'device', label: 'Galaxy', state: 'device' })
+    expect(adbCalls).toContainEqual(['-s', 'RZ8M12345', 'reverse', 'tcp:8097', 'tcp:8097'])
+
+    await ctrl.freeze()
+    const hit = await ctrl.elementAt(0.5, 0.25)
+    expect(hit?.reactPath).toEqual(['App', 'Pressable'])
+    expect(hit?.source).toBe('test/fixtures/android-rn/App.tsx:17')
+
+    ctrl.detach()
+    expect(adbCalls).toContainEqual(['-s', 'RZ8M12345', 'reverse', '--remove', 'tcp:8097'])
+    expect(rnDevtools.reset).toHaveBeenCalled()
+  })
 })

@@ -37,6 +37,8 @@ export interface AndroidElementCandidate {
   selector: string
   outerHtml: string
   normalizedRect: Rect
+  reactPath?: string[]
+  source?: string
 }
 
 export interface AndroidElementHit extends AndroidElementCandidate {
@@ -237,6 +239,8 @@ export function androidUiTreeToFrozenTree(tree: AndroidUiTree): FrozenTree {
 
 export interface AndroidResolvedTarget extends ResolvedTarget {
   element?: AndroidElementInfo
+  reactPath?: string[]
+  source?: string
 }
 
 /** Resolves a gesture against a uiautomator tree using the shared Annotation target contract. */

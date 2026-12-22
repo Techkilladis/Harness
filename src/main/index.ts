@@ -17,6 +17,7 @@ import type { StageUrlEntry } from '../shared/stage-urls'
 import { uiaElementToHit } from '../shared/uia'
 import { findWindowsCaptureSource, findWindowsCaptureSourceId, windowBoundsToScreen, type WindowsWindowInfo } from '../shared/windows-stage'
 import { createAndroidStageController } from './android-stage'
+import { createRnDevtoolsHost } from './rn-devtools-host'
 import { createUiaSidecar, toWindowsRecordingInputEvent } from './uia-sidecar'
 import { createWindowsOverlayController } from './windows-overlay'
 import {
@@ -818,7 +819,10 @@ void app.whenReady().then(() => {
     syncWindowsOverlay()
   })
 
+  const rnDevtools = createRnDevtoolsHost()
+  void rnDevtools.start()
   const androidStage = createAndroidStageController({
+    rnDevtools,
     onEvent: (event) => {
       if (!window.isDestroyed()) window.webContents.send(IPC.androidStageEvent, event)
     },
@@ -870,6 +874,7 @@ void app.whenReady().then(() => {
       uiaSidecar.dispose()
       windowsOverlay.dispose()
       androidStage.dispose()
+      void rnDevtools.stop()
       captureHost.kill()
       agentHost.kill()
       app.quit()

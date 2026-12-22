@@ -317,3 +317,86 @@ test('Android Stage: element Annotation hit-tests uiautomator dump, captures ele
     await harness.close()
   }
 })
+
+test('Android Stage: React Native element Annotation includes component path and source', async () => {
+  const userData = tempDir()
+  const folder = tempDir()
+  mkdirSync(join(folder, 'android', 'app'), { recursive: true })
+  writeFileSync(
+    join(folder, 'android', 'app', 'build.gradle'),
+    `android { defaultConfig { applicationId "com.harness.fixture" } }`,
+  )
+
+  const { harness, window, panel } = await openProject('test/fixtures/claude/two-turn-text.jsonl', 'Claude', {
+    userData,
+    folder,
+  })
+  try {
+    await harness.evaluate(({ ipcMain }) => {
+      ipcMain.removeHandler('android-stage:list')
+      ipcMain.handle('android-stage:list', () => [
+        { id: 'emulator-5554', kind: 'emulator', label: 'Pixel 8', state: 'device', model: 'Pixel 8' },
+      ])
+      ipcMain.removeAllListeners('android-stage:attach')
+      ipcMain.on('android-stage:attach', (event, dev) => {
+        event.sender.send('android-stage:event', {
+          type: 'status',
+          status: 'streaming',
+          device: dev,
+          videoWidth: 1080,
+          videoHeight: 2400,
+        })
+      })
+      ipcMain.removeAllListeners('android-stage:detach')
+      ipcMain.on('android-stage:detach', () => undefined)
+      ipcMain.removeAllListeners('android-stage:input')
+      ipcMain.on('android-stage:input', () => undefined)
+      ipcMain.removeHandler('android-stage:freeze')
+      ipcMain.handle('android-stage:freeze', () => undefined)
+      ipcMain.removeHandler('android-stage:element-at')
+      ipcMain.handle('android-stage:element-at', () => ({
+        selector: '#increment-button',
+        outerHtml:
+          '<Button resource-id="com.harness.fixture:id/increment-button" class="android.widget.Button" text="Increment" bounds="[96,540][984,680]" />',
+        normalizedRect: { x: 96 / 1080, y: 540 / 2400, width: 888 / 1080, height: 140 / 2400 },
+        reactPath: ['App', 'Pressable'],
+        source: 'test/fixtures/android-rn/App.tsx:17',
+        element: {
+          resourceId: 'com.harness.fixture:id/increment-button',
+          className: 'android.widget.Button',
+          text: 'Increment',
+          rect: { x: 96, y: 540, width: 888, height: 140 },
+          ancestorPath: [],
+        },
+      }))
+    })
+
+    await window.getByRole('button', { name: 'Android device picker' }).click()
+    await window.getByRole('menu', { name: 'Android devices' }).getByRole('menuitem', { name: /Pixel 8/ }).click()
+    await expect(window.getByLabel('Android screen: Pixel 8')).toBeVisible()
+
+    await window.getByRole('button', { name: 'Annotate' }).click()
+    const overlay = window.getByLabel('Android region annotation overlay')
+    await expect(overlay).toBeVisible()
+
+    const box = (await overlay.boundingBox())!
+    await window.mouse.click(box.x + box.width * 0.5, box.y + box.height * 0.25)
+
+    const popover = overlay.getByRole('dialog', { name: 'Add annotation' })
+    await expect(popover).toBeVisible()
+    await expect(popover).toContainText('#increment-button')
+    await expect(popover).toContainText('App > Pressable')
+    await expect(popover).toContainText('test/fixtures/android-rn/App.tsx:17')
+
+    await popover.getByLabel('Annotation comment').fill('Increase tap area')
+    await popover.getByRole('button', { name: 'Add' }).click()
+
+    await expect(overlay.locator('.annotate-pin')).toHaveText('1')
+    await expect(panel.getByText(/#1.*#increment-button/)).toBeVisible()
+    await expect(
+      panel.locator('.annotation-selector'),
+    ).toHaveAttribute('title', '#increment-button (test/fixtures/android-rn/App.tsx:17)')
+  } finally {
+    await harness.close()
+  }
+})

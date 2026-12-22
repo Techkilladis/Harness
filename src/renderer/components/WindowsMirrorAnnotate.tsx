@@ -18,6 +18,8 @@ export interface MirrorElementCandidate {
   selector: string
   outerHtml: string
   uiaPath?: string[]
+  reactPath?: string[]
+  source?: string
   normalizedRect: Rect
 }
 
@@ -32,6 +34,8 @@ interface DraftTarget {
   selector: string
   outerHtml?: string
   uiaPath?: string[]
+  reactPath?: string[]
+  source?: string
   rect: Rect
   viewport: { width: number; height: number }
   ancestors?: MirrorElementCandidate[]
@@ -178,6 +182,8 @@ export function WindowsMirrorAnnotate(props: {
           selector: candidate.selector,
           outerHtml: candidate.outerHtml,
           uiaPath: candidate.uiaPath,
+          reactPath: candidate.reactPath,
+          source: candidate.source,
           rect: candidateRectToImage(candidate.normalizedRect, imgRect.width, imgRect.height),
           ancestorIndex: next,
         }
@@ -260,6 +266,8 @@ export function WindowsMirrorAnnotate(props: {
               selector: hit.selector,
               outerHtml: hit.outerHtml,
               uiaPath: hit.uiaPath,
+              reactPath: hit.reactPath,
+              source: hit.source,
               rect: candidateRectToImage(hit.normalizedRect, imgRect.width, imgRect.height),
               viewport,
               ...(ancestors ? { ancestors, ancestorIndex: ancestors.length - 1 } : {}),
@@ -291,6 +299,8 @@ export function WindowsMirrorAnnotate(props: {
         kind: 'element',
         outerHtml: draft.outerHtml ?? '',
         ...(draft.uiaPath && draft.uiaPath.length > 0 ? { uiaPath: draft.uiaPath } : {}),
+        ...(draft.reactPath && draft.reactPath.length > 0 ? { reactPath: draft.reactPath } : {}),
+        ...(draft.source ? { source: draft.source } : {}),
       })
     } else {
       onAdd({
@@ -392,6 +402,10 @@ export function WindowsMirrorAnnotate(props: {
               {draft.uiaPath && draft.uiaPath.length > 0 && (
                 <div className="win-annotate-path">{draft.uiaPath.join(' > ')}</div>
               )}
+              {draft.reactPath && draft.reactPath.length > 0 && (
+                <div className="win-annotate-path">{draft.reactPath.join(' > ')}</div>
+              )}
+              {draft.source && <div className="win-annotate-path">{draft.source}</div>}
             </div>
             <textarea
               ref={inputRef}
