@@ -1,4 +1,11 @@
-import { useEffect, useRef, useState, type FormEvent, type PointerEvent as ReactPointerEvent } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type PointerEvent as ReactPointerEvent,
+} from 'react'
 import {
   resolveGesture,
   type Annotation,
@@ -16,6 +23,26 @@ interface DraftTarget {
   viewport: { width: number; height: number }
 }
 
+function computeContainedImageRect(
+  containerWidth: number,
+  containerHeight: number,
+  naturalWidth: number,
+  naturalHeight: number,
+): Rect {
+  if (naturalWidth <= 0 || naturalHeight <= 0 || containerWidth <= 0 || containerHeight <= 0) {
+    return { x: 0, y: 0, width: Math.max(0, containerWidth), height: Math.max(0, containerHeight) }
+  }
+  const scale = Math.min(containerWidth / naturalWidth, containerHeight / naturalHeight)
+  const width = naturalWidth * scale
+  const height = naturalHeight * scale
+  return {
+    x: (containerWidth - width) / 2,
+    y: (containerHeight - height) / 2,
+    width,
+    height,
+  }
+}
+
 export function WindowsMirrorAnnotate(props: {
   snapshot: string | null
   title: string
@@ -31,6 +58,30 @@ export function WindowsMirrorAnnotate(props: {
   const [dragRect, setDragRect] = useState<Rect | null>(null)
   const [draft, setDraft] = useState<DraftTarget | null>(null)
   const [comment, setComment] = useState('')
+  const [containerSize, setContainerSize] = useState({ width: 0, height: 0 })
+  const [naturalSize, setNaturalSize] = useState({ width: 0, height: 0 })
+
+  const cancelDraft = useCallback(() => {
+    setDraft(null)
+    setComment('')
+  }, [])
+
+  useEffect(() => {
+    setNaturalSize({ width: 0, height: 0 })
+  }, [snapshot])
+
+  useEffect(() => {
+    const el = containerRef.current
+    if (!el) return
+    const sync = () => {
+      const bounds = el.getBoundingClientRect()
+      setContainerSize({ width: bounds.width, height: bounds.height })
+    }
+    sync()
+    const observer = new ResizeObserver(sync)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [])
 
   useEffect(() => {
     onPopoverChange(draft !== null)
@@ -44,18 +95,32 @@ export function WindowsMirrorAnnotate(props: {
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return
       event.stopPropagation()
-      setDraft(null)
-      setComment('')
+      cancelDraft()
     }
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
-  }, [draft])
+  }, [draft, cancelDraft])
+
+  const getImageRect = (): { left: number; top: number; containerW: number; containerH: number; rect: Rect } => {
+    const bounds = containerRef.current?.getBoundingClientRect()
+    const containerW = bounds?.width ?? containerSize.width
+    const containerH = bounds?.height ?? containerSize.height
+    return {
+      left: bounds?.left ?? 0,
+      top: bounds?.top ?? 0,
+      containerW,
+      containerH,
+      rect: computeContainedImageRect(containerW, containerH, naturalSize.width, naturalSize.height),
+    }
+  }
 
   const localPoint = (event: ReactPointerEvent<HTMLDivElement>): Point => {
-    const bounds = containerRef.current?.getBoundingClientRect()
+    const { left, top, rect } = getImageRect()
+    const rawX = event.clientX - (left + rect.x)
+    const rawY = event.clientY - (top + rect.y)
     return {
-      x: Math.round(event.clientX - (bounds?.left ?? 0)),
-      y: Math.round(event.clientY - (bounds?.top ?? 0)),
+      x: Math.round(Math.min(Math.max(0, rawX), Math.max(0, rect.width))),
+      y: Math.round(Math.min(Math.max(0, rawY), Math.max(0, rect.height))),
     }
   }
 
@@ -89,10 +154,10 @@ export function WindowsMirrorAnnotate(props: {
       event.currentTarget.releasePointerCapture(event.pointerId)
     }
     const end = localPoint(event)
-    const bounds = containerRef.current?.getBoundingClientRect()
+    const { rect: imgRect } = getImageRect()
     const viewport = {
-      width: Math.max(1, Math.round(bounds?.width ?? 0)),
-      height: Math.max(1, Math.round(bounds?.height ?? 0)),
+      width: Math.max(1, Math.round(imgRect.width)),
+      height: Math.max(1, Math.round(imgRect.height)),
     }
     const emptyTree: FrozenTree = { url: targetUrl, viewport, nodes: [] }
     const moved = Math.hypot(end.x - start.x, end.y - start.y)
@@ -118,22 +183,26 @@ export function WindowsMirrorAnnotate(props: {
       comment: trimmed,
       snapshot: snapshot ?? '',
     })
-    setDraft(null)
-    setComment('')
+    cancelDraft()
   }
 
-  const cancelDraft = () => {
-    setDraft(null)
-    setComment('')
-  }
+  const imgRect = computeContainedImageRect(
+    containerSize.width,
+    containerSize.height,
+    naturalSize.width,
+    naturalSize.height,
+  )
 
   const popoverStyle = draft
     ? {
-        left: Math.min(Math.max(8, draft.rect.x), Math.max(8, draft.viewport.width - 276)),
+        left: Math.min(
+          Math.max(8, imgRect.x + draft.rect.x),
+          Math.max(8, containerSize.width - 280),
+        ),
         top:
-          draft.rect.y + draft.rect.height + 148 > draft.viewport.height
-            ? Math.max(8, draft.rect.y - 140)
-            : draft.rect.y + draft.rect.height + 8,
+          imgRect.y + draft.rect.y + draft.rect.height + 148 > containerSize.height
+            ? Math.max(8, imgRect.y + draft.rect.y - 140)
+            : imgRect.y + draft.rect.y + draft.rect.height + 8,
       }
     : undefined
 
@@ -147,7 +216,16 @@ export function WindowsMirrorAnnotate(props: {
       onPointerUp={handlePointerUp}
     >
       {snapshot ? (
-        <img className="stage-still win-annotate-image" src={snapshot} alt={title} draggable={false} />
+        <img
+          className="stage-still win-annotate-image"
+          src={snapshot}
+          alt={title}
+          draggable={false}
+          onLoad={(event) => {
+            const img = event.currentTarget
+            setNaturalSize({ width: img.naturalWidth, height: img.naturalHeight })
+          }}
+        />
       ) : (
         <div className="win-annotate-empty">Frozen mirror unavailable — drag to annotate a region</div>
       )}
@@ -157,26 +235,42 @@ export function WindowsMirrorAnnotate(props: {
       {pins.map((pin) => (
         <div
           key={pin.id}
-          className={`win-annotate-pin${pin.status === 'sent' ? ' sent' : ''}`}
-          style={{ left: pin.rect.x, top: pin.rect.y }}
+          className={`annotate-pin win-annotate-pin${pin.status === 'sent' ? ' sent' : ''}`}
+          style={{ left: imgRect.x + pin.rect.x, top: imgRect.y + pin.rect.y }}
           title={pin.comment}
         >
-          #{pin.id}
+          {pin.id}
         </div>
       ))}
       {dragRect && (
         <div
           className="win-annotate-marquee"
-          style={{ left: dragRect.x, top: dragRect.y, width: dragRect.width, height: dragRect.height }}
+          style={{
+            left: imgRect.x + dragRect.x,
+            top: imgRect.y + dragRect.y,
+            width: dragRect.width,
+            height: dragRect.height,
+          }}
         />
       )}
       {draft && (
         <>
           <div
             className="win-annotate-marquee active"
-            style={{ left: draft.rect.x, top: draft.rect.y, width: draft.rect.width, height: draft.rect.height }}
+            style={{
+              left: imgRect.x + draft.rect.x,
+              top: imgRect.y + draft.rect.y,
+              width: draft.rect.width,
+              height: draft.rect.height,
+            }}
           />
-          <form className="win-annotate-popover" style={popoverStyle} onSubmit={handleSubmit}>
+          <form
+            className="annotate-popover win-annotate-popover"
+            role="dialog"
+            aria-label="Add annotation"
+            style={popoverStyle}
+            onSubmit={handleSubmit}
+          >
             <div className="win-annotate-meta">{draft.selector}</div>
             <textarea
               ref={inputRef}

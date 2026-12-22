@@ -3978,7 +3978,7 @@ button.canvas-pin {
   position: relative;
 }
 
-.stage-reload.lit {
+.stage-reload.restart-needed {
   color: var(--fg);
   background: var(--surface-2);
 }
@@ -4037,28 +4037,12 @@ button.canvas-pin {
   background: var(--bg);
   color: var(--fg);
   font-size: 12.5px;
-  box-shadow: var(--shadow-menu);
   pointer-events: none;
 }
 
 .win-annotate-pin {
-  position: absolute;
   z-index: 12;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 22px;
-  height: 22px;
-  padding: 0 6px;
-  border-radius: var(--radius-pill);
-  background: var(--fg);
-  color: var(--bg);
-  font-size: 11px;
-  font-weight: 600;
-  line-height: 1;
-  transform: translate(-50%, -50%);
-  box-shadow: 0 2px 6px rgb(0 0 0 / 0.32);
-  pointer-events: none;
+  border-radius: 999px;
 }
 
 .win-annotate-pin.sent {
@@ -4078,17 +4062,7 @@ button.canvas-pin {
 }
 
 .win-annotate-popover {
-  position: absolute;
   z-index: 20;
-  width: 268px;
-  padding: 10px;
-  border-radius: var(--radius-control-l);
-  background: var(--bg);
-  box-shadow: var(--shadow-float);
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  cursor: default;
 }
 
 .win-annotate-meta {
@@ -4102,9 +4076,9 @@ button.canvas-pin {
   box-sizing: border-box;
   resize: none;
   padding: 6px 8px;
-  border: 1px solid var(--border);
+  border: 0;
   border-radius: var(--radius-control);
-  background: var(--surface);
+  background: var(--surface-2);
   color: var(--fg);
   font: inherit;
   font-size: 12.5px;

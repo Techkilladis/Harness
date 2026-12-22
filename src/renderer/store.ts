@@ -28,7 +28,13 @@ import {
 import { cancelQueued, editQueued, enqueue, takeNext } from '../shared/prompt-queue'
 import type { ManualCanvasEdit, StageMode } from '../shared/canvas'
 import { findLocalUrls, markAllSeen, recordDetectedUrl, selectStageUrl, shouldAutoSwitch, type StageUrls } from '../shared/stage-urls'
-import { pickReattachWindow, type WindowsStageStatus, type WindowsWindowInfo } from '../shared/windows-stage'
+import {
+  decideWindowsRestartAction,
+  findRestartableWindowsCommand,
+  pickReattachWindow,
+  type WindowsStageStatus,
+  type WindowsWindowInfo,
+} from '../shared/windows-stage'
 import {
   emptySavedRunCommands,
   toggleAutoStartId,
@@ -1039,15 +1045,14 @@ export const useHarness = create<HarnessState>((set, get) => ({
   async restartWindowsTarget() {
     const { project, runCommands, runCommandStates } = get()
     if (!project) return
-    const winCmd =
-      runCommands.commands.find((c) => c.id === runCommands.activeTargetId && c.kind === 'windows') ??
-      runCommands.commands.find((c) => c.kind === 'windows')
+    const winCmd = findRestartableWindowsCommand(
+      runCommands.commands,
+      runCommandStates,
+      runCommands.activeTargetId,
+    )
     set({ windowsRestartNeeded: false })
     if (!winCmd) return
-    const status = runCommandStates[winCmd.id]?.status
-    if (status === 'running' || status === 'attached') {
-      await window.harness.runCommands.stop(project, winCmd.id)
-    }
+    await window.harness.runCommands.stop(project, winCmd.id)
     await window.harness.runCommands.start(project, winCmd)
   },
 
@@ -1588,15 +1593,14 @@ onHostMessage((message) => {
       if (state.stageUrls.current) {
         window.harness.stage.reload()
       }
-      const hasLiveWindowsCmd = state.runCommands.commands.some((cmd) => {
-        if (cmd.kind !== 'windows') return false
-        const status = state.runCommandStates[cmd.id]?.status
-        return status === 'running' || status === 'attached'
-      })
-      if (state.windowsTarget || hasLiveWindowsCmd) {
-        if (state.runCommands.autoRestart) void state.restartWindowsTarget()
-        else useHarness.setState({ windowsRestartNeeded: true })
-      }
+      const restartAction = decideWindowsRestartAction(
+        state.runCommands.commands,
+        state.runCommandStates,
+        state.runCommands.activeTargetId,
+        state.runCommands.autoRestart,
+      )
+      if (restartAction === 'restart') void state.restartWindowsTarget()
+      else if (restartAction === 'notify') useHarness.setState({ windowsRestartNeeded: true })
     }
     return
   }

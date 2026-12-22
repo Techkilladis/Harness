@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
+  decideWindowsRestartAction,
+  findRestartableWindowsCommand,
   hasWindowDrifted,
   isStageTooSmall,
   pickReattachWindow,
@@ -8,6 +10,7 @@ import {
   windowsTargetUrl,
   type WindowsWindowInfo,
 } from './windows-stage'
+import type { RunCommand } from './run-commands'
 
 const sampleWindow = (overrides: Partial<WindowsWindowInfo> = {}): WindowsWindowInfo => ({
   hwnd: '0x1001',
@@ -71,5 +74,54 @@ describe('windows-stage helpers', () => {
     )
     expect(windowsTargetUrl({ processName: '', title: 'My App Window' })).toBe('windows://My%20App%20Window')
     expect(windowsTargetUrl({ processName: '  ', title: '' })).toBe('windows://window')
+  })
+
+  it('finds a restartable Windows Run Command when live, preferring activeTargetId', () => {
+    const winA: RunCommand = { id: 'win-a', name: 'WinA', command: 'dotnet run a', kind: 'windows' }
+    const winB: RunCommand = { id: 'win-b', name: 'WinB', command: 'dotnet run b', kind: 'windows' }
+    const web: RunCommand = { id: 'web', name: 'Web', command: 'npm run dev', kind: 'web' }
+
+    // Prefers activeTargetId when it is a live windows command.
+    expect(
+      findRestartableWindowsCommand(
+        [winA, winB, web],
+        { 'win-a': { status: 'running' }, 'win-b': { status: 'attached' }, web: { status: 'running' } },
+        'win-b',
+      ),
+    ).toEqual(winB)
+
+    // Falls back to another live windows command when activeTargetId is web or stopped.
+    expect(
+      findRestartableWindowsCommand(
+        [winA, winB, web],
+        { 'win-a': { status: 'running' }, 'win-b': { status: 'stopped' }, web: { status: 'running' } },
+        'win-b',
+      ),
+    ).toEqual(winA)
+    expect(
+      findRestartableWindowsCommand(
+        [winA, web],
+        { 'win-a': { status: 'running' }, web: { status: 'running' } },
+        'web',
+      ),
+    ).toEqual(winA)
+
+    // Bare picker window / no windows commands -> null.
+    expect(findRestartableWindowsCommand([], {}, null)).toBeNull()
+    expect(findRestartableWindowsCommand([winA], { 'win-a': { status: 'stopped' } }, 'win-a')).toBeNull()
+
+    // Web-only command -> null.
+    expect(findRestartableWindowsCommand([web], { web: { status: 'running' } }, 'web')).toBeNull()
+  })
+
+  it('decides the turn-diff Windows restart action from live command and autoRestart', () => {
+    const win: RunCommand = { id: 'win', name: 'Win', command: 'dotnet run', kind: 'windows' }
+    const web: RunCommand = { id: 'web', name: 'Web', command: 'npm run dev', kind: 'web' }
+
+    expect(decideWindowsRestartAction([win], { win: { status: 'running' } }, 'win', false)).toBe('notify')
+    expect(decideWindowsRestartAction([win], { win: { status: 'attached' } }, 'win', true)).toBe('restart')
+    expect(decideWindowsRestartAction([win], { win: { status: 'stopped' } }, 'win', true)).toBe('none')
+    expect(decideWindowsRestartAction([web], { web: { status: 'running' } }, 'web', true)).toBe('none')
+    expect(decideWindowsRestartAction([], {}, null, true)).toBe('none')
   })
 })

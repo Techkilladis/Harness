@@ -100,7 +100,7 @@ test('Windows Stage: Annotate swaps to frozen mirror, drags region annotation, a
 
     // Annotation chip lands in the Agent Panel and pin renders on the frozen mirror.
     await expect(window.getByText('Fix button spacing here')).toBeVisible()
-    await expect(overlay.getByText('#1')).toBeVisible()
+    await expect(overlay.getByText('1', { exact: true })).toBeVisible()
 
     // Exit Annotate -> restores tracking view.
     await annotateBtn.click()

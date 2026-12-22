@@ -99,6 +99,33 @@ export function normalizeSavedWindowsTarget(value: unknown): SavedWindowsTarget 
   }
 }
 
+export type WindowsRestartAction = 'none' | 'notify' | 'restart'
+
+export function findRestartableWindowsCommand(
+  commands: readonly RunCommand[],
+  states: Record<string, { status: string } | undefined>,
+  activeTargetId: string | null,
+): RunCommand | null {
+  const isLive = (cmd: RunCommand) => {
+    const status = states[cmd.id]?.status
+    return status === 'running' || status === 'attached'
+  }
+  const active = activeTargetId
+    ? commands.find((cmd) => cmd.id === activeTargetId && cmd.kind === 'windows' && isLive(cmd))
+    : undefined
+  return active ?? commands.find((cmd) => cmd.kind === 'windows' && isLive(cmd)) ?? null
+}
+
+export function decideWindowsRestartAction(
+  commands: readonly RunCommand[],
+  states: Record<string, { status: string } | undefined>,
+  activeTargetId: string | null,
+  autoRestart: boolean | undefined,
+): WindowsRestartAction {
+  if (!findRestartableWindowsCommand(commands, states, activeTargetId)) return 'none'
+  return autoRestart ? 'restart' : 'notify'
+}
+
 export function windowsTargetUrl(win: Pick<WindowsWindowInfo, 'processName' | 'title'>): string {
   const name = win.processName.trim() || win.title.trim() || 'window'
   return `windows://${encodeURIComponent(name)}`

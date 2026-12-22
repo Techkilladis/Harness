@@ -17,7 +17,11 @@ import {
 } from '../../shared/recording'
 import type { RunCommand } from '../../shared/run-commands'
 import type { StageUrlEntry } from '../../shared/stage-urls'
-import { windowsTargetUrl, type WindowsWindowInfo } from '../../shared/windows-stage'
+import {
+  findRestartableWindowsCommand,
+  windowsTargetUrl,
+  type WindowsWindowInfo,
+} from '../../shared/windows-stage'
 import { AGENT_NAMES } from '../agents'
 import { panelOptionLabel, useHarness } from '../store'
 import { Canvas } from './Canvas'
@@ -267,11 +271,15 @@ export function Stage() {
     window.harness.stage.resume()
   }
 
+  function exitAnnotate() {
+    setAnnotating(false)
+    setWinFrozenMirror(null)
+    if (!windowsTarget) window.harness.stage.stopAnnotate()
+  }
+
   async function toggleAnnotate() {
     if (annotating) {
-      setAnnotating(false)
-      setWinFrozenMirror(null)
-      if (!windowsTarget) window.harness.stage.stopAnnotate()
+      exitAnnotate()
       return
     }
     if (menuOpen) closeMenu()
@@ -309,9 +317,7 @@ export function Stage() {
     if (!annotating) return
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || winPopoverOpenRef.current) return
-      setAnnotating(false)
-      setWinFrozenMirror(null)
-      if (!windowsTarget) window.harness.stage.stopAnnotate()
+      exitAnnotate()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -714,8 +720,8 @@ export function Stage() {
   const hasSuggestions = !runCommands.confirmed && runCommandSuggestions.length > 0
   const activeTarget = runCommands.commands.find((c) => c.id === runCommands.activeTargetId)
   const activeTargetStatus = activeTarget ? runCommandStates[activeTarget.id]?.status : undefined
-  const hasWindowsRunCmd = runCommands.commands.some((cmd) => cmd.kind === 'windows')
-  const showWindowsRestart = Boolean(windowsTarget || (hasWindowsRunCmd && activeTarget?.kind === 'windows'))
+  const showWindowsRestart =
+    findRestartableWindowsCommand(runCommands.commands, runCommandStates, runCommands.activeTargetId) !== null
   const currentWindowsUrl = windowsTarget ? windowsTargetUrl(windowsTarget) : ''
   const windowsPins = currentWindowsUrl ? annotations.filter((a) => a.url === currentWindowsUrl) : []
   const resolvedTarget =
@@ -774,7 +780,7 @@ export function Stage() {
         </div>
         <button
           type="button"
-          className={`icon-button stage-reload${showWindowsRestart && windowsRestartNeeded ? ' lit' : ''}`}
+          className={`icon-button stage-reload${showWindowsRestart && windowsRestartNeeded ? ' restart-needed' : ''}`}
           aria-label={showWindowsRestart ? 'Restart Stage' : 'Reload Stage'}
           disabled={showWindowsRestart ? false : !stageUrls.current}
           title={
@@ -1317,14 +1323,16 @@ function RunCommandsMenu(props: {
           )
         })}
       </ul>
-      <label className="run-suggestion-row run-auto-restart">
-        <input
-          type="checkbox"
-          checked={Boolean(runCommands.autoRestart)}
-          onChange={(event) => setAutoRestart(event.target.checked)}
-        />
-        <span className="run-row-name">Auto-restart after Agent turns</span>
-      </label>
+      {runCommands.commands.some((cmd) => cmd.kind === 'windows') && (
+        <label className="run-suggestion-row run-auto-restart">
+          <input
+            type="checkbox"
+            checked={Boolean(runCommands.autoRestart)}
+            onChange={(event) => setAutoRestart(event.target.checked)}
+          />
+          <span className="run-row-name">Auto-restart after Agent turns</span>
+        </label>
+      )}
       <div className="run-attach-row">
         <input
           className="run-attach-input"
