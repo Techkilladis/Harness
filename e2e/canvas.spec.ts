@@ -161,7 +161,12 @@ test('Board layout: drag writes board.json, Agent edits picked up, unpositioned 
       .poll(() => JSON.parse(readFileSync(boardPath, 'utf8')).positions['home.html'], { timeout: 5000 })
       .toEqual({ x: 200, y: 80 })
 
-    // Agent editing board.json externally is picked up by the board
+    // Concurrent home.html + board.json edits are both picked up (no watcher suppression race)
+    const homePath = join(folder, 'design', 'home.html')
+    const homeIframe = homeCard.locator('iframe')
+    const srcBefore = await homeIframe.getAttribute('src')
+    await new Promise((r) => setTimeout(r, 1100))
+    writeFileSync(homePath, readFileSync(homePath, 'utf8').replace('Home Frame', 'Home Frame Concurrent'), 'utf8')
     writeFileSync(
       boardPath,
       JSON.stringify({ positions: { 'home.html': { x: 320, y: 140 } } }, null, 2),
@@ -169,6 +174,7 @@ test('Board layout: drag writes board.json, Agent edits picked up, unpositioned 
     )
     await expect(homeCard).toHaveCSS('left', '320px', { timeout: 5000 })
     await expect(homeCard).toHaveCSS('top', '140px', { timeout: 5000 })
+    await expect.poll(async () => homeIframe.getAttribute('src'), { timeout: 5000 }).not.toBe(srcBefore)
 
     // Adding an unpositioned frame auto-places it to the right of home.html (320 + 1440 = 1760)
     writeFileSync(

@@ -406,20 +406,8 @@ void app.whenReady().then(() => {
   const captureHost = startCaptureHost()
   const { window, getStageViewport, captureStageStill, setRecordingActive } = createWindow(agentHost)
   let activeCanvasProject: string | null = null
-  let lastWrittenBoardJson: string | null = null
-  const canvasWatcher = createCanvasWatcher((filename) => {
+  const canvasWatcher = createCanvasWatcher(() => {
     if (!activeCanvasProject || window.isDestroyed()) return
-    const normalized = filename?.replace(/\\/g, '/') ?? null
-    if (normalized === 'board.json' && lastWrittenBoardJson !== null) {
-      try {
-        if (readFileSync(join(activeCanvasProject, 'design', 'board.json'), 'utf8') === lastWrittenBoardJson) {
-          return
-        }
-      } catch {
-        // File removed or unreadable — fall through and refresh.
-      }
-      lastWrittenBoardJson = null
-    }
     window.webContents.send(IPC.canvasChanged, listCanvasFrames(activeCanvasProject))
   })
   protocol.handle(CANVAS_PROTOCOL, (request) => {
@@ -443,7 +431,6 @@ void app.whenReady().then(() => {
   })
   ipcMain.handle(IPC.canvasOpen, (_event, folder: string) => {
     activeCanvasProject = folder
-    lastWrittenBoardJson = null
     const readmeCreated = ensureCanvasReadme(folder)
     const hasTokensCss = existsSync(join(folder, 'design', 'tokens.css'))
     const instructionFiles = findInstructionFilesMissingPointer(folder)
@@ -453,14 +440,13 @@ void app.whenReady().then(() => {
   })
   ipcMain.on(IPC.canvasClose, () => {
     activeCanvasProject = null
-    lastWrittenBoardJson = null
     canvasWatcher.close()
   })
   ipcMain.handle(IPC.canvasAddPointers, (_event, folder: string, files: string[]) =>
     addCanvasPointerToInstructionFiles(folder, files),
   )
   ipcMain.handle(IPC.canvasSavePositions, (_event, folder: string, positions: Record<string, FramePosition>) => {
-    lastWrittenBoardJson = updateBoardPositions(folder, positions)
+    updateBoardPositions(folder, positions)
   })
   window.on('closed', () => canvasWatcher.close())
   const capturesDirFor = (folder: string) => join(projectDir(userData, folder), 'captures')
