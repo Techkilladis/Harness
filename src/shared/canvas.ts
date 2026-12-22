@@ -42,6 +42,52 @@ export interface CanvasBridgeMessage {
   height: number
 }
 
+// Discriminated union so future edit kinds (text, colour, delete) share the same undo/redo stack.
+export type CanvasHistoryEntry = {
+  kind: 'move'
+  frame: string
+  from: FramePosition
+  to: FramePosition
+}
+
+export interface CanvasHistory {
+  past: CanvasHistoryEntry[]
+  future: CanvasHistoryEntry[]
+}
+
+export function roundPosition(pos: FramePosition): FramePosition {
+  return { x: Math.round(pos.x) || 0, y: Math.round(pos.y) || 0 }
+}
+
+export function createCanvasHistory(): CanvasHistory {
+  return { past: [], future: [] }
+}
+
+export function pushCanvasHistory(history: CanvasHistory, entry: CanvasHistoryEntry): CanvasHistory {
+  if (entry.kind === 'move' && entry.from.x === entry.to.x && entry.from.y === entry.to.y) {
+    return history
+  }
+  return { past: [...history.past, entry], future: [] }
+}
+
+export function undoCanvasHistory(history: CanvasHistory): { history: CanvasHistory; entry: CanvasHistoryEntry | null } {
+  if (history.past.length === 0) return { history, entry: null }
+  const entry = history.past[history.past.length - 1]!
+  return {
+    history: { past: history.past.slice(0, -1), future: [...history.future, entry] },
+    entry,
+  }
+}
+
+export function redoCanvasHistory(history: CanvasHistory): { history: CanvasHistory; entry: CanvasHistoryEntry | null } {
+  if (history.future.length === 0) return { history, entry: null }
+  const entry = history.future[history.future.length - 1]!
+  return {
+    history: { past: [...history.past, entry], future: history.future.slice(0, -1) },
+    entry,
+  }
+}
+
 const META_TAG_RE = /<meta\b[^>]*>/gi
 const NAME_ATTR_RE = /\bname\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i
 const CONTENT_ATTR_RE = /\bcontent\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i
@@ -98,7 +144,8 @@ export function autoPlaceFrames(
     const existing = existingPositions[frame.name]
     if (existing && Number.isFinite(existing.x) && Number.isFinite(existing.y)) {
       positions[frame.name] = { x: existing.x, y: existing.y }
-      startX = Math.max(startX, existing.x + frame.width + BOARD_GAP_X)
+      const rightEdge = existing.x + frame.width + BOARD_GAP_X
+      startX = hasExisting ? Math.max(startX, rightEdge) : rightEdge
       startY = hasExisting ? Math.min(startY, existing.y) : existing.y
       hasExisting = true
     }

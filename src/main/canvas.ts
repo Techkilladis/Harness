@@ -5,6 +5,7 @@ import {
   autoPlaceFrames,
   CANVAS_POINTER_LINE,
   parseFrameWidth,
+  roundPosition,
   type CanvasBoard,
   type CanvasFrame,
   type FramePosition,
@@ -45,22 +46,56 @@ export function getCanvasMimeType(filePath: string): string {
   return MIME_TYPES[extname(filePath).toLowerCase()] ?? 'application/octet-stream'
 }
 
+function sanitizePositions(value: unknown): Record<string, FramePosition> {
+  if (!value || typeof value !== 'object') return {}
+  const out: Record<string, FramePosition> = {}
+  for (const [name, pos] of Object.entries(value as Record<string, unknown>)) {
+    const p = pos as Partial<FramePosition> | null
+    if (p && typeof p.x === 'number' && typeof p.y === 'number' && Number.isFinite(p.x) && Number.isFinite(p.y)) {
+      out[name] = { x: p.x, y: p.y }
+    }
+  }
+  return out
+}
+
 function readBoardPositions(designDir: string): Record<string, FramePosition> {
   const boardPath = join(designDir, 'board.json')
   if (!existsSync(boardPath)) return {}
   try {
     const raw = JSON.parse(readFileSync(boardPath, 'utf8')) as CanvasBoard
-    if (!raw || typeof raw !== 'object' || !raw.positions || typeof raw.positions !== 'object') return {}
-    const out: Record<string, FramePosition> = {}
-    for (const [name, pos] of Object.entries(raw.positions)) {
-      if (pos && typeof pos.x === 'number' && typeof pos.y === 'number' && Number.isFinite(pos.x) && Number.isFinite(pos.y)) {
-        out[name] = { x: pos.x, y: pos.y }
-      }
-    }
-    return out
+    if (!raw || typeof raw !== 'object') return {}
+    return sanitizePositions(raw.positions)
   } catch {
     return {}
   }
+}
+
+/** Merges rounded frame positions into `<project>/design/board.json`, preserving unknown top-level keys. */
+export function updateBoardPositions(projectFolder: string, updates: Record<string, FramePosition>): string {
+  const designDir = join(projectFolder, DESIGN_DIR_NAME)
+  const boardPath = join(designDir, 'board.json')
+  mkdirSync(designDir, { recursive: true })
+
+  let base: Record<string, unknown> = {}
+  if (existsSync(boardPath)) {
+    try {
+      const parsed: unknown = JSON.parse(readFileSync(boardPath, 'utf8'))
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        base = parsed as Record<string, unknown>
+      }
+    } catch {
+      // Recover cleanly from malformed board.json
+    }
+  }
+
+  const positions = sanitizePositions(base.positions)
+  for (const [name, pos] of Object.entries(sanitizePositions(updates))) {
+    positions[name] = roundPosition(pos)
+  }
+
+  const content = `${JSON.stringify({ ...base, positions }, null, 2)}\n`
+  writeFileSync(boardPath, content, 'utf8')
+  return content
 }
 
 export function listCanvasFrames(projectFolder: string): CanvasFrame[] {

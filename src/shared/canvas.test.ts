@@ -1,11 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import {
   autoPlaceFrames,
+  createCanvasHistory,
   DEFAULT_FRAME_WIDTH,
   frameUrl,
   injectFrameBridge,
   normalizeStageMode,
   parseFrameWidth,
+  pushCanvasHistory,
+  redoCanvasHistory,
+  roundPosition,
+  undoCanvasHistory,
 } from './canvas'
 
 describe('parseFrameWidth', () => {
@@ -88,6 +93,101 @@ describe('autoPlaceFrames', () => {
     expect(placed['home.html']).toEqual({ x: 100, y: 50 })
     expect(placed['new.html']!.x).toBeGreaterThan(100 + 1440)
     expect(placed['new.html']!.y).toBe(50)
+  })
+
+  it('places unpositioned frames to the right of positioned frames even at negative x', () => {
+    const placed = autoPlaceFrames(
+      [
+        { name: 'old.html', width: 400, height: 600 },
+        { name: 'new.html', width: 390, height: 800 },
+      ],
+      { 'old.html': { x: -800, y: 20 } },
+    )
+    expect(placed['old.html']).toEqual({ x: -800, y: 20 })
+    expect(placed['new.html']).toEqual({ x: -336, y: 20 })
+  })
+})
+
+describe('roundPosition', () => {
+  it('rounds coordinates to clean integers and normalizes -0 to 0', () => {
+    expect(roundPosition({ x: 12.4, y: 12.6 })).toEqual({ x: 12, y: 13 })
+    expect(Object.is(roundPosition({ x: -0.2, y: -0.4 }).x, 0)).toBe(true)
+  })
+})
+
+describe('CanvasHistory', () => {
+  it('undoes and redoes move entries in LIFO order', () => {
+    let history = createCanvasHistory()
+    history = pushCanvasHistory(history, {
+      kind: 'move',
+      frame: 'home.html',
+      from: { x: 0, y: 0 },
+      to: { x: 120, y: 40 },
+    })
+    history = pushCanvasHistory(history, {
+      kind: 'move',
+      frame: 'home.html',
+      from: { x: 120, y: 40 },
+      to: { x: 300, y: 80 },
+    })
+
+    const firstUndo = undoCanvasHistory(history)
+    expect(firstUndo.entry).toEqual({
+      kind: 'move',
+      frame: 'home.html',
+      from: { x: 120, y: 40 },
+      to: { x: 300, y: 80 },
+    })
+    expect(firstUndo.history.past).toHaveLength(1)
+    expect(firstUndo.history.future).toHaveLength(1)
+
+    const secondUndo = undoCanvasHistory(firstUndo.history)
+    expect(secondUndo.entry).toEqual({
+      kind: 'move',
+      frame: 'home.html',
+      from: { x: 0, y: 0 },
+      to: { x: 120, y: 40 },
+    })
+    expect(undoCanvasHistory(secondUndo.history).entry).toBeNull()
+
+    const firstRedo = redoCanvasHistory(secondUndo.history)
+    expect(firstRedo.entry).toEqual({
+      kind: 'move',
+      frame: 'home.html',
+      from: { x: 0, y: 0 },
+      to: { x: 120, y: 40 },
+    })
+    expect(firstRedo.history.past).toHaveLength(1)
+    expect(firstRedo.history.future).toHaveLength(1)
+  })
+
+  it('clears redo stack when a new entry is pushed and skips zero-delta moves', () => {
+    let history = createCanvasHistory()
+    history = pushCanvasHistory(history, {
+      kind: 'move',
+      frame: 'home.html',
+      from: { x: 10, y: 10 },
+      to: { x: 10, y: 10 },
+    })
+    expect(history.past).toHaveLength(0)
+
+    history = pushCanvasHistory(history, {
+      kind: 'move',
+      frame: 'home.html',
+      from: { x: 0, y: 0 },
+      to: { x: 50, y: 50 },
+    })
+    const undone = undoCanvasHistory(history)
+    expect(undone.history.future).toHaveLength(1)
+
+    const pushed = pushCanvasHistory(undone.history, {
+      kind: 'move',
+      frame: 'about.html',
+      from: { x: 100, y: 0 },
+      to: { x: 200, y: 0 },
+    })
+    expect(pushed.future).toHaveLength(0)
+    expect(pushed.past).toHaveLength(1)
   })
 })
 

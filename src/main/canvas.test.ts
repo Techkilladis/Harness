@@ -10,6 +10,7 @@ import {
   getCanvasMimeType,
   listCanvasFrames,
   resolveCanvasAsset,
+  updateBoardPositions,
 } from './canvas'
 
 function makeProject(): string {
@@ -138,5 +139,52 @@ describe('README and instruction file pointer line', () => {
     expect(addCanvasPointerToInstructionFiles(root, ['AGENTS.md'])).toEqual([])
     const agents = readFileSync(join(root, 'AGENTS.md'), 'utf8')
     expect(agents.split(CANVAS_POINTER_LINE).length - 1).toBe(1)
+  })
+})
+
+describe('updateBoardPositions', () => {
+  it('creates design/ and writes rounded integer positions to board.json', () => {
+    const root = makeProject()
+    const written = updateBoardPositions(root, { 'home.html': { x: 100.6, y: -0.2 } })
+    const boardPath = join(root, 'design', 'board.json')
+    const raw = readFileSync(boardPath, 'utf8')
+    expect(raw).toBe(written)
+    expect(JSON.parse(raw)).toEqual({
+      positions: { 'home.html': { x: 101, y: 0 } },
+    })
+  })
+
+  it('preserves unknown top-level keys and untouched frame positions', () => {
+    const root = makeProject()
+    const design = join(root, 'design')
+    mkdirSync(design)
+    writeFileSync(
+      join(design, 'board.json'),
+      JSON.stringify({
+        notes: 'keep me',
+        positions: { 'home.html': { x: 10, y: 20 }, 'about.html': { x: 500, y: 40 } },
+      }),
+    )
+
+    updateBoardPositions(root, { 'home.html': { x: 250, y: 80 } })
+    expect(JSON.parse(readFileSync(join(design, 'board.json'), 'utf8'))).toEqual({
+      notes: 'keep me',
+      positions: { 'home.html': { x: 250, y: 80 }, 'about.html': { x: 500, y: 40 } },
+    })
+  })
+
+  it('recovers from invalid JSON and skips non-finite coordinates', () => {
+    const root = makeProject()
+    const design = join(root, 'design')
+    mkdirSync(design)
+    writeFileSync(join(design, 'board.json'), '{not valid json')
+
+    updateBoardPositions(root, {
+      'home.html': { x: 42, y: 24 },
+      'bad.html': { x: Number.NaN, y: 10 },
+    })
+    expect(JSON.parse(readFileSync(join(design, 'board.json'), 'utf8'))).toEqual({
+      positions: { 'home.html': { x: 42, y: 24 } },
+    })
   })
 })
