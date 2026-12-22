@@ -182,7 +182,7 @@ test('Android Stage: region Annotation freezes the Stage, pins a region, deliver
     await expect(panel.getByText(/#1.*region/)).toBeVisible()
     await expect(panel.getByText(/Tighten Android card spacing/)).toBeVisible()
 
-    // Escape exits Annotate back to live Android canvas.
+    // Escape exits Annotate back to live Android screen.
     await window.keyboard.press('Escape')
     await expect(overlay).toBeHidden()
     await expect(window.getByLabel('Android screen: Pixel 8')).toBeVisible()
@@ -203,6 +203,10 @@ test('Android Stage: region Annotation freezes the Stage, pins a region, deliver
       .poll(async () => harness.evaluate(() => (globalThis as Record<string, unknown>).__androidRunEvents as string[]))
       .toContain('stop:android:android')
     await expect(restartBtn).not.toHaveClass(/restart-needed/)
+
+    // 5. After sending, the Annotation pin remains as a numbered sent pin on re-entering Annotate.
+    await window.getByRole('button', { name: 'Annotate' }).click()
+    await expect(window.getByLabel('Android region annotation overlay').locator('.annotate-pin.sent')).toHaveText('1')
   } finally {
     await harness.close()
   }

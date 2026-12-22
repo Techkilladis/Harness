@@ -1672,22 +1672,29 @@ onHostMessage((message) => {
       if (state.stageUrls.current) {
         window.harness.stage.reload()
       }
-      const restartAction = decideWindowsRestartAction(
+      const windowsRestartAction = decideWindowsRestartAction(
         state.runCommands.commands,
         state.runCommandStates,
         state.runCommands.activeTargetId,
         state.runCommands.autoRestart,
       )
-      if (restartAction === 'restart') void state.restartWindowsTarget()
-      else if (restartAction === 'notify') useHarness.setState({ windowsRestartNeeded: true })
       const androidRestartAction = decideAndroidRestartAction(
         state.runCommands.commands,
         state.runCommandStates,
         state.runCommands.activeTargetId,
         state.runCommands.autoRestart,
       )
-      if (androidRestartAction === 'restart') void state.restartAndroidTarget()
-      else if (androidRestartAction === 'notify') useHarness.setState({ androidRestartNeeded: true })
+      // Match Stage toolbar precedence so only the active/shown Target App restarts or lights up.
+      const useAndroidRestart =
+        androidRestartAction !== 'none' && (Boolean(state.androidDevice) || windowsRestartAction === 'none')
+      if (useAndroidRestart) {
+        if (androidRestartAction === 'restart') void state.restartAndroidTarget()
+        else useHarness.setState({ androidRestartNeeded: true })
+      } else if (windowsRestartAction === 'restart') {
+        void state.restartWindowsTarget()
+      } else if (windowsRestartAction === 'notify') {
+        useHarness.setState({ windowsRestartNeeded: true })
+      }
     }
     return
   }

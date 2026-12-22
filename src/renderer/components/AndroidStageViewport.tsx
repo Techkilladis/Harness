@@ -11,6 +11,7 @@ interface AndroidStageViewportProps {
   reason: string | null
   videoSize: { width: number; height: number } | null
   canvasRef?: RefObject<HTMLCanvasElement | null>
+  hidden?: boolean
 }
 
 /**
@@ -23,6 +24,7 @@ export function AndroidStageViewport({
   reason,
   videoSize,
   canvasRef: externalCanvasRef,
+  hidden = false,
 }: AndroidStageViewportProps) {
   const internalCanvasRef = useRef<HTMLCanvasElement>(null)
   const canvasRef = externalCanvasRef ?? internalCanvasRef
@@ -172,7 +174,12 @@ export function AndroidStageViewport({
             : null
 
   return (
-    <div className="android-stage-host" data-status={status}>
+    <div
+      className="android-stage-host"
+      data-status={status}
+      hidden={hidden}
+      style={hidden ? { display: 'none' } : undefined}
+    >
       {statusText && (
         <div className="android-stage-notice" role="status">
           {statusText}

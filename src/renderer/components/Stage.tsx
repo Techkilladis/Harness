@@ -364,7 +364,7 @@ export function Stage() {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [annotating, windowsTarget])
+  }, [annotating, windowsTarget, androidDevice])
 
   useEffect(() => {
     if (!recording) return
@@ -820,11 +820,12 @@ export function Stage() {
   const hasSuggestions = !runCommands.confirmed && runCommandSuggestions.length > 0
   const activeTarget = runCommands.commands.find((c) => c.id === runCommands.activeTargetId)
   const activeTargetStatus = activeTarget ? runCommandStates[activeTarget.id]?.status : undefined
-  const showWindowsRestart =
+  const hasWindowsRestart =
     findRestartableWindowsCommand(runCommands.commands, runCommandStates, runCommands.activeTargetId) !== null
-  const showAndroidRestart =
-    !showWindowsRestart &&
+  const hasAndroidRestart =
     findRestartableAndroidCommand(runCommands.commands, runCommandStates, runCommands.activeTargetId) !== null
+  const showAndroidRestart = hasAndroidRestart && (Boolean(androidDevice) || !hasWindowsRestart)
+  const showWindowsRestart = hasWindowsRestart && !showAndroidRestart
   const showRestart = showWindowsRestart || showAndroidRestart
   const restartNeeded = showWindowsRestart ? windowsRestartNeeded : showAndroidRestart && androidRestartNeeded
   const currentWindowsUrl = windowsTarget ? windowsTargetUrl(windowsTarget) : ''
@@ -1217,30 +1218,32 @@ export function Stage() {
             )}
           </div>
         ) : androidDevice ? (
-          annotating ? (
-            <div className="android-stage-host" data-status={androidStageStatus}>
-              <WindowsMirrorAnnotate
-                label="Android region annotation overlay"
-                emptyMessage="Frozen Android frame unavailable — drag to annotate a region"
-                snapshot={androidFrozenFrame}
-                title={androidDevice.label}
-                targetUrl={currentAndroidUrl}
-                pins={androidPins}
-                onAdd={(input) => addAnnotation(input)}
-                onPopoverChange={(open) => {
-                  winPopoverOpenRef.current = open
-                }}
-              />
-            </div>
-          ) : (
+          <>
             <AndroidStageViewport
               device={androidDevice}
               status={androidStageStatus}
               reason={androidStageReason}
               videoSize={androidVideoSize}
               canvasRef={androidCanvasRef}
+              hidden={annotating}
             />
-          )
+            {annotating && (
+              <div className="android-stage-host" data-status={androidStageStatus}>
+                <WindowsMirrorAnnotate
+                  label="Android region annotation overlay"
+                  emptyMessage="Frozen Android Snapshot unavailable — drag to annotate a region"
+                  snapshot={androidFrozenFrame}
+                  title={androidDevice.label}
+                  targetUrl={currentAndroidUrl}
+                  pins={androidPins}
+                  onAdd={(input) => addAnnotation(input)}
+                  onPopoverChange={(open) => {
+                    winPopoverOpenRef.current = open
+                  }}
+                />
+              </div>
+            )}
+          </>
         ) : (
           <>
             {still && <img className="stage-still" src={still} alt="" />}
