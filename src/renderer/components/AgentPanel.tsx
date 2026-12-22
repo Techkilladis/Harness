@@ -310,8 +310,11 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
   useEffect(() => {
     if (!queuedForRecording || hasProcessingRecording) return
     setQueuedForRecording(false)
-    void send()
-  }, [queuedForRecording, hasProcessingRecording])
+    // Only auto-send if a recording actually became ready (discard/error cancels the queue).
+    if (panelRecordings.some((pack) => pack.status === 'ready')) {
+      void send()
+    }
+  }, [queuedForRecording, hasProcessingRecording, panelRecordings])
 
   async function send() {
     const prompt = draft.trim()
@@ -920,7 +923,10 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
                   type="button"
                   className="ghost attachment-remove"
                   aria-label={`Remove recording ${pack.id}`}
-                  onClick={() => void discardRecording(panel.id, pack.id)}
+                  onClick={() => {
+                    if (pack.status === 'processing') setQueuedForRecording(false)
+                    void discardRecording(panel.id, pack.id)
+                  }}
                 >
                   ×
                 </button>

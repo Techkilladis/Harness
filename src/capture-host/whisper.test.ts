@@ -1,8 +1,8 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ensureWhisperModel } from './whisper'
+import { createWhisperTranscriber, ensureWhisperModel, resolveWhisperPath } from './whisper'
 
 const tempDirs: string[] = []
 function makeTemp(): string {
@@ -51,5 +51,29 @@ describe('ensureWhisperModel', () => {
     ).rejects.toThrow('503')
     expect(existsSync(join(modelsDir, 'bad.bin'))).toBe(false)
     expect(existsSync(join(modelsDir, 'bad.bin.tmp'))).toBe(false)
+  })
+})
+
+describe('resolveWhisperPath & createWhisperTranscriber', () => {
+  it('prefers resourcesPath/bin/whisper-cli.exe and falls back to PATH name', () => {
+    const resDir = makeTemp()
+    const binDir = join(resDir, 'bin')
+    mkdirSync(binDir, { recursive: true })
+    const exePath = join(binDir, 'whisper-cli.exe')
+    writeFileSync(exePath, '')
+    expect(resolveWhisperPath({ resourcesPath: resDir, cwd: makeTemp() })).toBe(exePath)
+    expect(resolveWhisperPath({ resourcesPath: makeTemp(), cwd: makeTemp() })).toBe('whisper-cli')
+  })
+
+  it('fails fast without downloading the model when the whisper binary is missing', async () => {
+    const fetchFn = vi.fn(async () => new Response(new Uint8Array([1]), { status: 200 }))
+    const transcriber = createWhisperTranscriber({
+      whisperPath: join(makeTemp(), 'missing-whisper-cli.exe'),
+      fetchFn: fetchFn as unknown as typeof fetch,
+    })
+    await expect(
+      transcriber.transcribe({ wavPath: 'test/fixtures/recording/narration.wav', modelsDir: makeTemp() }),
+    ).rejects.toThrow('whisper.cpp binary not found')
+    expect(fetchFn).not.toHaveBeenCalled()
   })
 })

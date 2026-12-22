@@ -169,7 +169,8 @@ export async function buildContextPack(options: BuildContextPackOptions): Promis
 
   const events = options.events ?? []
   let transcript = options.transcript ?? []
-  const notes: string[] = []
+  let whisperNote: string | undefined
+  let ffmpegNote: string | undefined
   if (audioPath && existsSync(audioPath) && transcript.length === 0 && (options.whisperTranscriber || options.modelsDir)) {
     const transcriber = options.whisperTranscriber ?? createWhisperTranscriber()
     try {
@@ -178,7 +179,7 @@ export async function buildContextPack(options: BuildContextPackOptions): Promis
         modelsDir: options.modelsDir ?? join(options.capturesDir, '..', '..', 'models'),
       })
     } catch {
-      notes.push('whisper.cpp unavailable; audio saved without transcript')
+      whisperNote = 'whisper.cpp unavailable; audio saved without transcript'
     }
   }
   let candidates: KeyframeCandidate[] = []
@@ -197,7 +198,7 @@ export async function buildContextPack(options: BuildContextPackOptions): Promis
           maxWidth: KEYFRAME_MAX_WIDTH,
         })
       } catch {
-        notes.push('ffmpeg unavailable; scene-change keyframes skipped')
+        ffmpegNote = 'ffmpeg unavailable; scene-change keyframes skipped'
       }
     }
 
@@ -213,8 +214,7 @@ export async function buildContextPack(options: BuildContextPackOptions): Promis
           dataUrl: frame.dataUrl,
         })
       }
-      const ffmpegIdx = notes.indexOf('ffmpeg unavailable; scene-change keyframes skipped')
-      if (ffmpegIdx !== -1) notes[ffmpegIdx] = 'ffmpeg unavailable; used Stage still keyframes'
+      if (ffmpegNote) ffmpegNote = 'ffmpeg unavailable; used Stage still keyframes'
     }
 
     const selected = selectKeyframes(candidates)
@@ -243,6 +243,7 @@ export async function buildContextPack(options: BuildContextPackOptions): Promis
     if (existsSync(tempFrames)) rmSync(tempFrames, { recursive: true, force: true })
   }
 
+  const notes = [whisperNote, ffmpegNote].filter((n): n is string => Boolean(n))
   const note = notes.length > 0 ? notes.join('; ') : undefined
 
   const contextMd = buildContextMarkdown({

@@ -8,6 +8,8 @@ files:
 extraResources:
   - from: resources/bin/ffmpeg.exe
     to: bin/ffmpeg.exe
+  - from: resources/bin/whisper-cli.exe
+    to: bin/whisper-cli.exe
 win:
   target: nsis
   signAndEditExecutable: false

@@ -29,16 +29,24 @@ interface RecordSession {
   videoEl: HTMLVideoElement | null
 }
 
+function teardownAudio(
+  audioStream: MediaStream | null,
+  audioContext: AudioContext | null,
+  audioProcessor: ScriptProcessorNode | null,
+): void {
+  audioProcessor?.disconnect()
+  audioStream?.getTracks().forEach((t) => t.stop())
+  if (audioContext && audioContext.state !== 'closed') {
+    void audioContext.close().catch(() => undefined)
+  }
+}
+
 function teardownRecordSession(session: RecordSession): void {
   if (session.drawTimer !== null) window.clearInterval(session.drawTimer)
   if (session.stillTimer !== null) window.clearInterval(session.stillTimer)
   session.canvasStream?.getTracks().forEach((t) => t.stop())
   session.stream?.getTracks().forEach((t) => t.stop())
-  session.audioProcessor?.disconnect()
-  session.audioStream?.getTracks().forEach((t) => t.stop())
-  if (session.audioContext && session.audioContext.state !== 'closed') {
-    void session.audioContext.close().catch(() => undefined)
-  }
+  teardownAudio(session.audioStream, session.audioContext, session.audioProcessor)
   session.videoEl?.pause()
 }
 
@@ -293,7 +301,14 @@ export function Stage() {
           focusedPanelId,
           panels.map((p) => p.id),
         )
-        const placeholder: ContextPack = {
+        const attach = {
+          add: (p: ContextPack) => (target ? addRecording(target, p) : addUnassignedRecording(p)),
+          replace: (p: ContextPack) =>
+            target ? replaceRecording(target, session.captureId, p) : replaceUnassignedRecording(session.captureId, p),
+          discard: () =>
+            target ? void discardRecording(target, session.captureId) : void discardUnassignedRecording(session.captureId),
+        }
+        attach.add({
           id: session.captureId,
           dir: '',
           durationSec,
@@ -305,9 +320,7 @@ export function Stage() {
           contextMdPath: '',
           createdAt: Date.now(),
           status: 'processing',
-        }
-        if (target) addRecording(target, placeholder)
-        else addUnassignedRecording(placeholder)
+        })
 
         try {
           const pack = await window.harness.recording.stop({
@@ -319,11 +332,9 @@ export function Stage() {
             ...(wavBytes ? { wavBytes } : {}),
             stillFrames: session.stillFrames,
           })
-          if (target) replaceRecording(target, session.captureId, pack)
-          else replaceUnassignedRecording(session.captureId, pack)
+          attach.replace(pack)
         } catch (err) {
-          if (target) void discardRecording(target, session.captureId)
-          else void discardUnassignedRecording(session.captureId)
+          attach.discard()
           throw err
         }
       } finally {
@@ -371,18 +382,15 @@ export function Stage() {
       const source = audioContext.createMediaStreamSource(audioStream)
       audioProcessor = audioContext.createScriptProcessor(4096, 1, 1)
       audioProcessor.onaudioprocess = (event) => {
-        if (micMutedRef.current) return
         const input = event.inputBuffer.getChannelData(0)
-        audioChunks.push(new Float32Array(input))
+        // Push silence while muted so transcript timestamps stay aligned with the video clock.
+        audioChunks.push(micMutedRef.current ? new Float32Array(input.length) : new Float32Array(input))
       }
       source.connect(audioProcessor)
       audioProcessor.connect(audioContext.destination)
     } catch {
-      audioStream?.getTracks().forEach((t) => t.stop())
+      teardownAudio(audioStream, audioContext, audioProcessor)
       audioStream = null
-      if (audioContext && audioContext.state !== 'closed') {
-        void audioContext.close().catch(() => undefined)
-      }
       audioContext = null
       audioProcessor = null
     }

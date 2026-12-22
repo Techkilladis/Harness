@@ -1070,7 +1070,7 @@ svg.lucide {
 }
 
 .record-mute-btn.muted {
-  color: var(--danger);
+  color: var(--fg-3);
 }
 
 .mic-select {
@@ -1078,14 +1078,14 @@ svg.lucide {
   max-width: 120px;
   padding: 0 6px;
   border: 0;
-  border-radius: 999px;
-  background: var(--surface-muted);
-  color: var(--text);
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
+  color: var(--fg);
   font-size: 12px;
 }
 
 .recording-chip.processing {
-  color: var(--text-muted);
+  color: var(--fg-3);
 }
 
 .record-pill {

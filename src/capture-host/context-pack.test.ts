@@ -130,15 +130,26 @@ describe('buildContextPack', () => {
     expect(existsSync(join(pack.dir, '.frames-tmp'))).toBe(false)
   })
 
-  it('transcribes fixture WAV via whisperTranscriber into the context.md timeline', async () => {
+  it('transcribes fixture WAV alongside a clip and events into the context.md timeline', async () => {
     const capturesDir = makeTemp()
+    const fixtureDir = makeTemp()
+    const pngA = readFileSync('test/fixtures/images/red-square.png')
+    const frameA = join(fixtureDir, 'a.png')
+    writeFileSync(frameA, pngA)
     const wavBytes = new Uint8Array(readFileSync('test/fixtures/recording/narration.wav'))
+    const runner: FfmpegRunner = {
+      async extract() {
+        return [{ timeSec: 0, reason: 'first', signature: new Uint8Array(16).fill(10), sourcePath: frameA }]
+      },
+    }
     const pack = await buildContextPack({
       captureId: 'cap-voice',
       capturesDir,
       durationSec: 3.0,
+      videoBytes: new Uint8Array([0x1a, 0x45, 0xdf, 0xa3]),
       wavBytes,
       events: [{ timeSec: 1.0, kind: 'click', label: '#save' }],
+      ffmpegRunner: runner,
       whisperTranscriber: {
         async transcribe() {
           return [{ startSec: 1.5, endSec: 2.5, text: 'The save button fails here' }]
@@ -146,8 +157,11 @@ describe('buildContextPack', () => {
       },
     })
 
+    expect(pack.keyframes).toHaveLength(1)
     expect(pack.transcript).toEqual([{ startSec: 1.5, endSec: 2.5, text: 'The save button fails here' }])
+    expect(pack.contextMd).toContain('keyframe-01.png')
     expect(pack.contextMd).toContain('The save button fails here')
+    expect(pack.contextMd.indexOf('keyframe-01.png')).toBeLessThan(pack.contextMd.indexOf('#save'))
     expect(pack.contextMd.indexOf('#save')).toBeLessThan(pack.contextMd.indexOf('The save button fails here'))
   })
 
