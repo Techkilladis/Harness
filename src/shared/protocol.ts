@@ -13,6 +13,7 @@ import type {
 } from './agent'
 import type { AgentStatus, SetupAction } from './agent-setup'
 import type { Annotation, AnnotationRecord, LiveAnnotateEvent, OverlayPin, StageFreezeResult } from './annotations'
+import type { CanvasFrame, CanvasOpenResult, StageMode } from './canvas'
 import type { ConsoleLogLevel } from './console'
 import type { DockLayout } from './dock-layout'
 import type { LoggedEvent, TurnDiffEvent } from './event-log'
@@ -95,6 +96,12 @@ export const IPC = {
   stageConsoleEvent: 'stage:console-event',
   loadStageUrls: 'project:load-stage-urls',
   saveStageUrls: 'project:save-stage-urls',
+  loadStageMode: 'project:load-stage-mode',
+  saveStageMode: 'project:save-stage-mode',
+  canvasOpen: 'canvas:open',
+  canvasClose: 'canvas:close',
+  canvasAddPointers: 'canvas:add-pointers',
+  canvasChanged: 'canvas:changed',
   loadSessionNames: 'project:load-session-names',
   saveSessionNames: 'project:save-session-names',
   loadAgentSettings: 'project:load-agent-settings',
@@ -209,6 +216,9 @@ export interface HarnessApi {
     /** The detected Stage URLs this project folder remembers. */
     loadStageUrls(folder: string): Promise<StageUrlEntry[]>
     saveStageUrls(folder: string, urls: StageUrlEntry[]): Promise<void>
+    /** Remembered Stage mode (Target App | Canvas) for this project folder. */
+    loadStageMode(folder: string): Promise<StageMode>
+    saveStageMode(folder: string, mode: StageMode): Promise<void>
     /** Custom Harness display names for Sessions in this project folder. */
     loadSessionNames(folder: string): Promise<Record<string, string>>
     saveSessionNames(folder: string, names: Record<string, string>): Promise<void>
@@ -247,6 +257,12 @@ export interface HarnessApi {
     setMicDevice(deviceId: string | null): Promise<void>
     /** Subscribes to DOM click and key input events captured from the Stage while recording. */
     onInputEvent(listener: (event: CapturedRecordingInputEvent) => void): () => void
+  }
+  canvas: {
+    open(folder: string): Promise<CanvasOpenResult>
+    close(): void
+    addPointers(folder: string, files: string[]): Promise<string[]>
+    onChanged(listener: (frames: CanvasFrame[]) => void): () => void
   }
   storage: {
     getStats(): Promise<StorageStats>

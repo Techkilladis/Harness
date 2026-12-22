@@ -158,4 +158,23 @@ describe('project store', () => {
     await store.saveMicDeviceId(null)
     expect(await createProjectStore(root).loadMicDeviceId()).toBeNull()
   })
+
+  it('stores Stage mode per project folder and preserves urls and mode across saves', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'harness-store-'))
+    const store = createProjectStore(root)
+    expect(await store.loadStageMode('C:\\work\\app')).toBe('app')
+
+    await store.saveStageUrls('C:\\work\\app', [entry])
+    await store.saveStageMode('C:\\work\\app', 'canvas')
+
+    const reopened = createProjectStore(root)
+    expect(await reopened.loadStageMode('c:/Work/App/')).toBe('canvas')
+    expect(await reopened.loadStageUrls('c:/Work/App/')).toEqual([entry])
+
+    // Saving URLs again must not wipe the saved Canvas mode.
+    await reopened.saveStageUrls('C:\\work\\app', [])
+    expect(await createProjectStore(root).loadStageMode('C:\\work\\app')).toBe('canvas')
+    expect(await createProjectStore(root).loadStageUrls('C:\\work\\app')).toEqual([])
+    expect(await createProjectStore(root).loadStageMode('C:\\work\\other')).toBe('app')
+  })
 })

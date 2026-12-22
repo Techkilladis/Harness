@@ -26,6 +26,7 @@ import {
   type DockSide,
 } from '../shared/dock-layout'
 import { cancelQueued, editQueued, enqueue, takeNext } from '../shared/prompt-queue'
+import type { StageMode } from '../shared/canvas'
 import { findLocalUrls, markAllSeen, recordDetectedUrl, selectStageUrl, shouldAutoSwitch, type StageUrls } from '../shared/stage-urls'
 import {
   emptySavedRunCommands,
@@ -89,6 +90,7 @@ interface HarnessState {
   /** Project-relative file paths respecting `.gitignore` for the `@file` picker. */
   projectFiles: string[]
   stageUrls: StageUrls
+  stageMode: StageMode
   /** Whether a server still answers at each detected URL; unknown until probed. */
   serving: Record<string, boolean>
   /** Unsent and unresolved sent Annotations, persisted per project. */
@@ -159,6 +161,7 @@ interface HarnessState {
   dismissUsage(panelId: string): void
   /** Puts a typed or picked URL on the Stage; rejects text that isn't a URL. */
   loadStageUrl(url: string): Promise<void>
+  setStageMode(mode: StageMode): void
   markStageUrlsSeen(): void
   checkStageUrlsServing(): Promise<void>
   addAnnotation(input: LiveAnnotateSubmission): Annotation | null
@@ -213,6 +216,8 @@ let nextCrashId = 1
 const pendingListRequests = new Map<string, AgentId>()
 /** The project whose remembered Stage URLs have been read back; nothing is saved before then. */
 let restoredProject: string | null = null
+/** The project whose remembered Stage mode has been read back; nothing is saved before then. */
+let restoredStageModeProject: string | null = null
 /** The project whose saved Dock layout has been read back; nothing is saved before then. */
 let restoredLayoutProject: string | null = null
 /** The project whose saved Annotations have been read back; nothing is saved before then. */
@@ -282,6 +287,7 @@ export const useHarness = create<HarnessState>((set, get) => ({
   modelsLoading: false,
   projectFiles: [],
   stageUrls: { current: null, entries: [] },
+  stageMode: 'app',
   serving: {},
   annotations: [],
   detachedPinIds: {},
@@ -310,6 +316,7 @@ export const useHarness = create<HarnessState>((set, get) => ({
     }
     for (const panel of get().panels) sendToHost({ type: 'close-panel', panelId: panel.id })
     restoredProject = null
+    restoredStageModeProject = null
     restoredLayoutProject = null
     restoredAnnotationsProject = null
     restoredRunCommandsProject = null
@@ -327,6 +334,7 @@ export const useHarness = create<HarnessState>((set, get) => ({
       agentSettings: { ...DEFAULT_AGENT_SETTINGS },
       projectFiles: [],
       stageUrls: { current: get().stageUrls.current, entries: [] },
+      stageMode: 'app',
       serving: {},
       annotations: [],
       detachedPinIds: {},
@@ -389,6 +397,11 @@ export const useHarness = create<HarnessState>((set, get) => ({
       const entries = [...stageUrls.entries, ...remembered.filter((r) => !stageUrls.entries.some((e) => e.url === r.url))]
       restoredProject = folder
       set({ stageUrls: { ...stageUrls, entries } })
+    })
+    void window.harness.project.loadStageMode(folder).then((stageMode) => {
+      if (get().project !== folder) return
+      restoredStageModeProject = folder
+      set({ stageMode })
     })
     void window.harness.project.loadAnnotations(folder).then((saved) => {
       if (get().project !== folder) return
@@ -739,6 +752,10 @@ export const useHarness = create<HarnessState>((set, get) => ({
   async loadStageUrl(url) {
     const loaded = await window.harness.stage.load(url)
     set(({ stageUrls }) => ({ stageUrls: selectStageUrl(stageUrls, loaded) }))
+  },
+
+  setStageMode(stageMode) {
+    set({ stageMode })
   },
 
   markStageUrlsSeen() {
@@ -1254,6 +1271,9 @@ onHostMessage((message) => {
 useHarness.subscribe((state, previous) => {
   if (state.project && state.project === restoredProject && state.stageUrls.entries !== previous.stageUrls.entries) {
     void window.harness.project.saveStageUrls(state.project, state.stageUrls.entries)
+  }
+  if (state.project && state.project === restoredStageModeProject && state.stageMode !== previous.stageMode) {
+    void window.harness.project.saveStageMode(state.project, state.stageMode)
   }
   if (state.project && state.project === restoredLayoutProject && state.dock !== previous.dock) {
     void window.harness.project.saveDockLayout(state.project, state.dock)

@@ -1,0 +1,213 @@
+// Main-process helpers for the Design Canvas: frame listing, safe asset resolution, README/pointer setup, and watching.
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, watch, writeFileSync, type FSWatcher } from 'node:fs'
+import { extname, join, resolve, sep } from 'node:path'
+import {
+  autoPlaceFrames,
+  CANVAS_POINTER_LINE,
+  parseFrameWidth,
+  type CanvasBoard,
+  type CanvasFrame,
+  type FramePosition,
+} from '../shared/canvas'
+
+export const DESIGN_DIR_NAME = 'design'
+export const INSTRUCTION_FILES = ['AGENTS.md', 'CLAUDE.md', 'GEMINI.md'] as const
+
+export const DESIGN_README_CONTENT = `# Design Frames
+
+This folder holds standalone HTML design frames rendered on the Harness Canvas.
+
+- Each \`*.html\` file in this folder is a Frame (no build step required).
+- Declare a Frame's width with \`<meta name="harness:frame" content="width=390">\` (defaults to \`1440\`). Height fits the content automatically.
+- Link shared CSS custom properties from \`tokens.css\`: \`<link rel="stylesheet" href="tokens.css">\`.
+- Frame positions live in \`board.json\` and are committed alongside the Frames.
+`
+
+const MIME_TYPES: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
+  '.ico': 'image/x-icon',
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2',
+  '.ttf': 'font/ttf',
+}
+
+export function getCanvasMimeType(filePath: string): string {
+  return MIME_TYPES[extname(filePath).toLowerCase()] ?? 'application/octet-stream'
+}
+
+function readBoardPositions(designDir: string): Record<string, FramePosition> {
+  const boardPath = join(designDir, 'board.json')
+  if (!existsSync(boardPath)) return {}
+  try {
+    const raw = JSON.parse(readFileSync(boardPath, 'utf8')) as CanvasBoard
+    if (!raw || typeof raw !== 'object' || !raw.positions || typeof raw.positions !== 'object') return {}
+    const out: Record<string, FramePosition> = {}
+    for (const [name, pos] of Object.entries(raw.positions)) {
+      if (pos && typeof pos.x === 'number' && typeof pos.y === 'number' && Number.isFinite(pos.x) && Number.isFinite(pos.y)) {
+        out[name] = { x: pos.x, y: pos.y }
+      }
+    }
+    return out
+  } catch {
+    return {}
+  }
+}
+
+export function listCanvasFrames(projectFolder: string): CanvasFrame[] {
+  const designDir = join(projectFolder, DESIGN_DIR_NAME)
+  if (!existsSync(designDir)) return []
+  const hasTokensCss = existsSync(join(designDir, 'tokens.css'))
+  const existingPositions = readBoardPositions(designDir)
+
+  const entries = readdirSync(designDir, { withFileTypes: true })
+    .filter((entry) => entry.isFile() && entry.name.toLowerCase().endsWith('.html'))
+    .sort((a, b) => a.name.localeCompare(b.name))
+
+  const parsed = entries.map((entry) => {
+    const fullPath = join(designDir, entry.name)
+    const html = readFileSync(fullPath, 'utf8')
+    const stat = statSync(fullPath)
+    return {
+      name: entry.name,
+      file: `${DESIGN_DIR_NAME}/${entry.name}`,
+      width: parseFrameWidth(html),
+      version: Math.floor(stat.mtimeMs),
+      hasTokensCss,
+    }
+  })
+
+  const positions = autoPlaceFrames(parsed, existingPositions)
+  return parsed.map((frame) => {
+    const pos = positions[frame.name] ?? { x: 0, y: 0 }
+    return { ...frame, x: pos.x, y: pos.y }
+  })
+}
+
+export interface ResolvedCanvasAsset {
+  path: string
+  isFrame: boolean
+  frameName?: string
+}
+
+/** Resolves a `harness-canvas://frame/<path>` pathname strictly within `<project>/design/`. */
+export function resolveCanvasAsset(projectFolder: string, requestPathname: string): ResolvedCanvasAsset | null {
+  const designDir = resolve(projectFolder, DESIGN_DIR_NAME)
+  let decoded: string
+  try {
+    decoded = decodeURIComponent(requestPathname)
+  } catch {
+    return null
+  }
+  const relative = decoded.replace(/^\/+/, '')
+  if (!relative || relative.includes('\0')) return null
+  const target = resolve(designDir, relative)
+  if (!target.startsWith(`${designDir}${sep}`)) return null
+  try {
+    if (!statSync(target).isFile()) return null
+  } catch {
+    return null
+  }
+  const isTopLevelHtml =
+    extname(target).toLowerCase() === '.html' && resolve(target, '..') === designDir
+  return isTopLevelHtml
+    ? { path: target, isFrame: true, frameName: relative }
+    : { path: target, isFrame: false }
+}
+
+/** Creates `design/README.md` on first open. Returns true only if the file was newly written. */
+export function ensureCanvasReadme(projectFolder: string): boolean {
+  const designDir = join(projectFolder, DESIGN_DIR_NAME)
+  const readmePath = join(designDir, 'README.md')
+  if (existsSync(readmePath)) return false
+  mkdirSync(designDir, { recursive: true })
+  writeFileSync(readmePath, DESIGN_README_CONTENT, 'utf8')
+  return true
+}
+
+function hasPointerLine(content: string): boolean {
+  return content.includes(CANVAS_POINTER_LINE) || content.includes('design/README.md')
+}
+
+export function findInstructionFilesMissingPointer(projectFolder: string): string[] {
+  return INSTRUCTION_FILES.filter((file) => {
+    const fullPath = join(projectFolder, file)
+    if (!existsSync(fullPath)) return false
+    try {
+      return !hasPointerLine(readFileSync(fullPath, 'utf8'))
+    } catch {
+      return false
+    }
+  })
+}
+
+export function addCanvasPointerToInstructionFiles(projectFolder: string, files: readonly string[]): string[] {
+  const allowed = new Set<string>(INSTRUCTION_FILES)
+  const updated: string[] = []
+  for (const file of files) {
+    if (!allowed.has(file)) continue
+    const fullPath = join(projectFolder, file)
+    if (!existsSync(fullPath)) continue
+    const current = readFileSync(fullPath, 'utf8')
+    if (hasPointerLine(current)) continue
+    const separator = current.length === 0 ? '' : current.endsWith('\n') ? '\n' : '\n\n'
+    writeFileSync(fullPath, `${current}${separator}${CANVAS_POINTER_LINE}\n`, 'utf8')
+    updated.push(file)
+  }
+  return updated
+}
+
+export interface CanvasWatcher {
+  watch(projectFolder: string | null): void
+  close(): void
+}
+
+/** Watches `<project>/design/` for file edits and triggers a debounced reload notification. */
+export function createCanvasWatcher(onChange: (filename: string | null) => void, debounceMs = 150): CanvasWatcher {
+  let watcher: FSWatcher | null = null
+  let timer: ReturnType<typeof setTimeout> | null = null
+
+  function clearTimer() {
+    if (timer) {
+      clearTimeout(timer)
+      timer = null
+    }
+  }
+
+  function close() {
+    clearTimer()
+    watcher?.close()
+    watcher = null
+  }
+
+  function start(projectFolder: string | null) {
+    close()
+    if (!projectFolder) return
+    const designDir = join(projectFolder, DESIGN_DIR_NAME)
+    if (!existsSync(designDir)) return
+    try {
+      watcher = watch(designDir, { recursive: true }, (_event, filename) => {
+        const name = filename?.toString() ?? null
+        clearTimer()
+        timer = setTimeout(() => {
+          timer = null
+          onChange(name)
+        }, debounceMs)
+      })
+      watcher.on('error', () => close())
+    } catch {
+      close()
+    }
+  }
+
+  return { watch: start, close }
+}

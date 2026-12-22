@@ -4,6 +4,7 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { join, win32 } from 'node:path'
 import type { AgentId, AgentSettings } from '../shared/agent'
 import type { Annotation } from '../shared/annotations'
+import { normalizeStageMode, type StageMode } from '../shared/canvas'
 import { normalizeDockLayout, type DockLayout } from '../shared/dock-layout'
 import { normalizeSavedRunCommands, type SavedRunCommands } from '../shared/run-commands'
 import type { StageUrlEntry } from '../shared/stage-urls'
@@ -25,6 +26,8 @@ export interface ProjectStore {
   addRecentProject(folder: string): Promise<string[]>
   loadStageUrls(folder: string): Promise<StageUrlEntry[]>
   saveStageUrls(folder: string, urls: StageUrlEntry[]): Promise<void>
+  loadStageMode(folder: string): Promise<StageMode>
+  saveStageMode(folder: string, mode: StageMode): Promise<void>
   loadSessionNames(folder: string): Promise<Record<string, string>>
   saveSessionNames(folder: string, names: Record<string, string>): Promise<void>
   loadAgentSettings(folder: string): Promise<Partial<Record<AgentId, AgentSettings>>>
@@ -80,7 +83,16 @@ export function createProjectStore(root: string): ProjectStore {
       return (await readJsonAt<{ urls: StageUrlEntry[] }>(dirFor(folder), 'stage.json'))?.urls ?? []
     },
     async saveStageUrls(folder, urls) {
-      await writeJsonAt(dirFor(folder), 'stage.json', { folder, urls })
+      const existing = (await readJsonAt<Record<string, unknown>>(dirFor(folder), 'stage.json')) ?? {}
+      await writeJsonAt(dirFor(folder), 'stage.json', { ...existing, folder, urls })
+    },
+    async loadStageMode(folder) {
+      const data = await readJsonAt<{ mode?: unknown }>(dirFor(folder), 'stage.json')
+      return normalizeStageMode(data?.mode)
+    },
+    async saveStageMode(folder, mode) {
+      const existing = (await readJsonAt<Record<string, unknown>>(dirFor(folder), 'stage.json')) ?? {}
+      await writeJsonAt(dirFor(folder), 'stage.json', { ...existing, folder, mode: normalizeStageMode(mode) })
     },
     async loadSessionNames(folder) {
       return (await readJsonAt<{ names: Record<string, string> }>(dirFor(folder), 'session-names.json'))?.names ?? {}
