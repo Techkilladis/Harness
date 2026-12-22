@@ -119,4 +119,31 @@ describe('project store', () => {
     })
     expect(await reopened.loadDockLayout('C:\\work\\other')).toBeNull()
   })
+
+  it('stores unsent and unresolved Annotations per project folder, across store instances', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'harness-store-'))
+    const store = createProjectStore(root)
+    expect(await store.loadAnnotations('C:\\work\\app')).toEqual([])
+
+    const saved = [
+      {
+        id: 1,
+        panelId: 'panel-1',
+        kind: 'element' as const,
+        selector: 'button#save',
+        outerHtml: '<button id="save">Save</button>',
+        rect: { x: 10, y: 20, width: 80, height: 32 },
+        url: 'http://127.0.0.1:4173/',
+        viewport: { width: 960, height: 720 },
+        timestamp: 1700000000000,
+        comment: 'Fix padding',
+        snapshot: 'data:image/png;base64,AAAA',
+        status: 'sent' as const,
+      },
+    ]
+    await store.saveAnnotations('C:\\work\\app', saved)
+    const reopened = createProjectStore(root)
+    expect(await reopened.loadAnnotations('c:/Work/App/')).toEqual(saved)
+    expect(await reopened.loadAnnotations('C:\\work\\other')).toEqual([])
+  })
 })

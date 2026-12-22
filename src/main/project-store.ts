@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { join, win32 } from 'node:path'
 import type { AgentId, AgentSettings } from '../shared/agent'
+import type { Annotation } from '../shared/annotations'
 import { normalizeDockLayout, type DockLayout } from '../shared/dock-layout'
 import type { StageUrlEntry } from '../shared/stage-urls'
 
@@ -29,6 +30,8 @@ export interface ProjectStore {
   saveAgentSettings(folder: string, settings: Partial<Record<AgentId, AgentSettings>>): Promise<void>
   loadDockLayout(folder: string): Promise<DockLayout | null>
   saveDockLayout(folder: string, layout: DockLayout): Promise<void>
+  loadAnnotations(folder: string): Promise<Annotation[]>
+  saveAnnotations(folder: string, annotations: Annotation[]): Promise<void>
 }
 
 /** `root` is Harness's app data folder (`%APPDATA%\Harness`). */
@@ -92,6 +95,12 @@ export function createProjectStore(root: string): ProjectStore {
     },
     async saveDockLayout(folder, layout) {
       await writeJsonAt(dirFor(folder), 'dock-layout.json', { folder, layout })
+    },
+    async loadAnnotations(folder) {
+      return (await readJsonAt<{ annotations?: Annotation[] }>(dirFor(folder), 'annotations.json'))?.annotations ?? []
+    },
+    async saveAnnotations(folder, annotations) {
+      await writeJsonAt(dirFor(folder), 'annotations.json', { folder, annotations })
     },
   }
 }

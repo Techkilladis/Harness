@@ -4,7 +4,7 @@ import updaterPkg from 'electron-updater'
 import { randomBytes } from 'node:crypto'
 import { join } from 'node:path'
 import type { AgentId, AgentSettings } from '../shared/agent'
-import type { FrozenTree, OverlayAnnotationPayload, OverlayPin, RawReactSource } from '../shared/annotations'
+import type { Annotation, FrozenTree, OverlayAnnotationPayload, OverlayPin, RawReactSource } from '../shared/annotations'
 import type { DockLayout } from '../shared/dock-layout'
 import { AGENT_PORT_MESSAGE, IPC, type StageBounds } from '../shared/protocol'
 import type { StageUrlEntry } from '../shared/stage-urls'
@@ -93,7 +93,14 @@ function createWindow(agentHost: Electron.UtilityProcess): BrowserWindow {
   stage.webContents.on('console-message', (details) => {
     const message = details.message
     if (typeof message !== 'string' || !message.startsWith(annotateToken)) return
-    let payload: { type: string; open?: boolean; annotation?: OverlayAnnotationPayload; rawSource?: RawReactSource }
+    let payload: {
+      type: string
+      open?: boolean
+      url?: string
+      ids?: number[]
+      annotation?: OverlayAnnotationPayload
+      rawSource?: RawReactSource
+    }
     try {
       payload = JSON.parse(message.slice(annotateToken.length))
     } catch {
@@ -102,6 +109,12 @@ function createWindow(agentHost: Electron.UtilityProcess): BrowserWindow {
     if (payload.type === 'popover') {
       annotatePopoverOpen = Boolean(payload.open)
       if (!annotatePopoverOpen && reloadPending && !stagePaused) reloadStage(false)
+      return
+    }
+    if (payload.type === 'detached' && typeof payload.url === 'string' && Array.isArray(payload.ids)) {
+      if (!window.isDestroyed()) {
+        window.webContents.send(IPC.stageAnnotateEvent, { type: 'detached', url: payload.url, ids: payload.ids })
+      }
       return
     }
     if (payload.type === 'exit') {
@@ -248,6 +261,10 @@ void app.whenReady().then(() => {
   )
   ipcMain.handle(IPC.loadDockLayout, (_event, folder: string) => projects.loadDockLayout(folder))
   ipcMain.handle(IPC.saveDockLayout, (_event, folder: string, layout: DockLayout) => projects.saveDockLayout(folder, layout))
+  ipcMain.handle(IPC.loadAnnotations, (_event, folder: string) => projects.loadAnnotations(folder))
+  ipcMain.handle(IPC.saveAnnotations, (_event, folder: string, annotations: Annotation[]) =>
+    projects.saveAnnotations(folder, annotations),
+  )
   ipcMain.handle(IPC.listProjectFiles, (_event, folder: string) => listProjectFiles(folder))
 
   const agentHost = startAgentHost(userData)

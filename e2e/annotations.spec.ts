@@ -1,12 +1,13 @@
 import { expect, test } from '@playwright/test'
 import react from '@vitejs/plugin-react'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { createServer as createViteServer } from 'vite'
-import { openProject } from './harness'
+import { openProject, tempDir } from './harness'
 
 const FIXTURE_HTML = readFileSync('test/fixtures/web/index.html', 'utf8')
 const AGENTS = [
@@ -17,6 +18,7 @@ const AGENTS = [
 
 let server: Server
 let fixtureUrl: string
+let mutableRemoved = false
 
 const REACT_SOURCE_MAP = JSON.stringify({
   version: 3,
@@ -74,6 +76,15 @@ test.beforeAll(async () => {
     if (req.url === '/assets/app.js.map') {
       res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' })
       res.end(REACT_SOURCE_MAP)
+      return
+    }
+    if (req.url === '/mutable') {
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
+      res.end(
+        mutableRemoved
+          ? '<!doctype html><html><body style="margin:0;padding:32px"><p id="gone">Element was removed</p></body></html>'
+          : '<!doctype html><html><body style="margin:0;padding:32px"><button id="target-a" type="button" style="padding:10px 18px;margin-right:12px">Target A</button><button id="target-b" type="button" style="padding:10px 18px">Target B</button></body></html>',
+      )
       return
     }
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
@@ -403,4 +414,117 @@ test('routes annotations via target picker, moves chips, shows Tray badge, and s
   await expect(agyPanel.locator('.message.user')).toHaveCount(0)
 
   await harness.close()
+})
+
+test('persists sent and unsent pins, marks missing anchors Detached on reload, logs batches to Event Log, and resolves pins', async () => {
+  mutableRemoved = false
+  const userData = tempDir()
+  const folder = tempDir()
+  const mutableUrl = `${fixtureUrl}mutable`
+
+  try {
+    const first = await openProject('test/fixtures/claude/image.jsonl', 'Claude', { userData, folder })
+    const urlInput = first.window.getByRole('textbox', { name: 'Stage URL' })
+    await urlInput.fill(mutableUrl)
+    await urlInput.press('Enter')
+
+    const annotateButton = first.window.getByRole('button', { name: 'Annotate' })
+    await expect(annotateButton).toBeEnabled()
+    await annotateButton.click()
+
+    const stagePage = first.harness.windows().find((page) => page.url() === mutableUrl)!
+    const shadowHost = stagePage.locator('#__harness-annotate-host')
+    const dialog = shadowHost.locator('form.popover')
+    await expect(shadowHost).toBeAttached()
+
+    // Add two annotations (#1 on #target-a, #2 on #target-b) and send them.
+    await stagePage.locator('#target-a').click()
+    await expect(dialog).toBeVisible()
+    await dialog.locator('input').fill('Fix target A')
+    await dialog.locator('button.add').click()
+
+    await stagePage.locator('#target-b').click()
+    await expect(dialog).toBeVisible()
+    await dialog.locator('input').fill('Fix target B')
+    await dialog.locator('button.add').click()
+
+    await first.panel.getByRole('button', { name: 'Send' }).click()
+    await expect(first.panel.getByRole('list', { name: 'Annotations', exact: true })).toHaveCount(0)
+
+    // Sent pins stay on the Stage overlay until resolved.
+    const sentPinsRegion = first.panel.getByRole('region', { name: 'Sent pins' })
+    await expect(sentPinsRegion).toBeVisible()
+    await expect(sentPinsRegion.getByRole('listitem')).toHaveCount(2)
+    await expect(shadowHost.locator('.pin[data-status="sent"]')).toHaveCount(2)
+    await expect(shadowHost.locator('.pin[data-detached="true"]')).toHaveCount(0)
+
+    // Verify sent batch is written to the Session's SQLite Event Log.
+    const projectsRoot = join(userData, 'projects')
+    const eventDir = join(projectsRoot, readdirSync(projectsRoot)[0]!, 'events')
+    await expect
+      .poll(() => {
+        try {
+          const dbFiles = readdirSync(eventDir).filter((f) => f.endsWith('.sqlite'))
+          if (dbFiles.length === 0) return 0
+          const db = new DatabaseSync(join(eventDir, dbFiles[0]!))
+          const row = db.prepare("SELECT count(*) AS cnt FROM events WHERE type = 'annotation-batch'").get() as { cnt: number }
+          db.close()
+          return row.cnt
+        } catch {
+          return 0
+        }
+      })
+      .toBe(1)
+
+    // Add an unsent annotation (#3) before restarting to confirm both sent and unsent persist.
+    await stagePage.locator('#target-a').click()
+    await expect(dialog).toBeVisible()
+    await dialog.locator('input').fill('Unsent follow-up')
+    await dialog.locator('button.add').click()
+    await expect(first.panel.getByRole('list', { name: 'Annotations', exact: true }).getByRole('listitem')).toHaveCount(1)
+
+    await first.harness.close()
+
+    // Relaunch Harness with the same userData and project folder (simulating a restart).
+    const second = await openProject('test/fixtures/claude/image.jsonl', 'Claude', { userData, folder })
+    await expect(second.panel.getByRole('region', { name: 'Sent pins' }).getByRole('listitem')).toHaveCount(2)
+    await expect(second.panel.getByRole('list', { name: 'Annotations', exact: true }).getByRole('listitem')).toHaveCount(1)
+
+    // Load the page where elements still exist -> pins re-attach (not Detached).
+    const urlInput2 = second.window.getByRole('textbox', { name: 'Stage URL' })
+    await urlInput2.fill(mutableUrl)
+    await urlInput2.press('Enter')
+    const annotateButton2 = second.window.getByRole('button', { name: 'Annotate' })
+    await expect(annotateButton2).toBeEnabled()
+    await annotateButton2.click()
+
+    const stagePage2 = second.harness.windows().find((page) => page.url() === mutableUrl)!
+    const shadowHost2 = stagePage2.locator('#__harness-annotate-host')
+    await expect(shadowHost2.locator('.pin[data-status="sent"]')).toHaveCount(2)
+    await expect(shadowHost2.locator('.pin[data-detached="true"]')).toHaveCount(0)
+
+    // Remove anchor elements and reload -> pins become Detached at their last position.
+    mutableRemoved = true
+    await second.window.getByRole('button', { name: 'Reload Stage' }).click()
+    await expect(stagePage2.locator('#gone')).toBeVisible()
+    await expect(shadowHost2.locator('.pin[data-detached="true"]')).toHaveCount(3)
+    await expect(second.panel.getByRole('region', { name: 'Sent pins' }).locator('.detached-badge')).toHaveCount(2)
+
+    // Resolve one sent pin, then Resolve all remaining sent pins.
+    await second.panel.getByRole('button', { name: 'Resolve annotation 1' }).click()
+    await expect(second.panel.getByRole('region', { name: 'Sent pins' }).getByRole('listitem')).toHaveCount(1)
+    await expect(shadowHost2.locator('.pin[data-status="sent"]')).toHaveCount(1)
+
+    await second.panel.getByRole('button', { name: 'Resolve all' }).click()
+    await expect(second.panel.getByRole('region', { name: 'Sent pins' })).toHaveCount(0)
+    await expect(shadowHost2.locator('.pin[data-status="sent"]')).toHaveCount(0)
+    // Unsent annotation #3 remains untouched.
+    await expect(second.panel.getByRole('list', { name: 'Annotations', exact: true }).getByRole('listitem')).toHaveCount(1)
+
+    await second.harness.close()
+  } finally {
+    mutableRemoved = false
+    rmSync(userData, { recursive: true, force: true })
+    rmSync(folder, { recursive: true, force: true })
+  }
 })

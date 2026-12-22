@@ -31,6 +31,9 @@ describe('annotate-overlay scripts', () => {
     expect(script).toContain('getComputedStyle')
     expect(script).toContain('pointerdown')
     expect(script).toContain('wheel')
+    expect(script).toContain('data-status="sent"')
+    expect(script).toContain('data-detached="true"')
+    expect(script).toContain('reconcilePinAttachment')
   })
 
   it('builds pin update, visibility toggle, and removal scripts', () => {

@@ -12,7 +12,7 @@ import type {
   SlashCommand,
 } from './agent'
 import type { AgentStatus, SetupAction } from './agent-setup'
-import type { LiveAnnotateEvent, OverlayPin, StageFreezeResult } from './annotations'
+import type { Annotation, AnnotationRecord, LiveAnnotateEvent, OverlayPin, StageFreezeResult } from './annotations'
 import type { DockLayout } from './dock-layout'
 import type { LoggedEvent, TurnDiffEvent } from './event-log'
 import type { StageUrlEntry } from './stage-urls'
@@ -34,7 +34,13 @@ export type RendererToHost =
   | { type: 'set-model'; panelId: string; model: string }
   | { type: 'set-effort'; panelId: string; effort: string }
   | { type: 'set-permission-mode'; panelId: string; mode: PermissionMode }
-  | { type: 'start-turn'; panelId: string; prompt: string; images?: readonly ImageAttachment[] }
+  | {
+      type: 'start-turn'
+      panelId: string
+      prompt: string
+      images?: readonly ImageAttachment[]
+      annotations?: readonly AnnotationRecord[]
+    }
   /** Stop or Esc: the Agent stops the open turn natively. */
   | { type: 'interrupt-turn'; panelId: string }
   | { type: 'respond-permission'; panelId: string; requestId: string; decision: PermissionDecision }
@@ -90,6 +96,8 @@ export const IPC = {
   saveAgentSettings: 'project:save-agent-settings',
   loadDockLayout: 'project:load-dock-layout',
   saveDockLayout: 'project:save-dock-layout',
+  loadAnnotations: 'project:load-annotations',
+  saveAnnotations: 'project:save-annotations',
   listProjectFiles: 'project:list-files',
   updateReady: 'update:ready',
   updateRestart: 'update:restart',
@@ -149,6 +157,9 @@ export interface HarnessApi {
     /** Saved Dock layout (side, width, hidden, tabs, stacked areas, Sessions) for this project folder. */
     loadDockLayout(folder: string): Promise<DockLayout | null>
     saveDockLayout(folder: string, layout: DockLayout): Promise<void>
+    /** Unsent and unresolved Annotations and their pins for this project folder. */
+    loadAnnotations(folder: string): Promise<Annotation[]>
+    saveAnnotations(folder: string, annotations: Annotation[]): Promise<void>
     /** Project-relative file paths respecting `.gitignore`. */
     listFiles(folder: string): Promise<string[]>
   }

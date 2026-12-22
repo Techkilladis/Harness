@@ -84,4 +84,32 @@ describe('EventLog (node:sqlite)', () => {
     ])
     second.close()
   })
+
+  it('records and replays sent annotation-batch events with their Snapshots', () => {
+    const batch: LoggedEvent = {
+      type: 'annotation-batch',
+      id: 'annotations-0',
+      annotations: [
+        {
+          id: 1,
+          kind: 'element',
+          selector: 'button#save',
+          outerHtml: '<button id="save">Save</button>',
+          rect: { x: 10, y: 20, width: 80, height: 32 },
+          url: 'http://127.0.0.1:4173/',
+          viewport: { width: 960, height: 720 },
+          timestamp: 1700000000000,
+          comment: 'Make this button primary',
+          snapshot: 'data:image/png;base64,AAAA',
+        },
+      ],
+    }
+    const first = openEventLog(root, cwd, 'sess-ann')
+    first.append(batch)
+    first.close()
+
+    const reopened = openEventLog(root, cwd, 'sess-ann')
+    expect(reopened.readAll()).toEqual([batch])
+    reopened.close()
+  })
 })

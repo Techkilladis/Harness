@@ -27,7 +27,16 @@ import {
 } from '../shared/dock-layout'
 import { cancelQueued, editQueued, enqueue, takeNext } from '../shared/prompt-queue'
 import { findLocalUrls, markAllSeen, recordDetectedUrl, selectStageUrl, shouldAutoSwitch, type StageUrls } from '../shared/stage-urls'
-import { resolveAnnotationTarget, type Annotation, type LiveAnnotateSubmission } from '../shared/annotations'
+import {
+  markAnnotationsSent,
+  nextAnnotationIdFor,
+  resolveAllAnnotations as filterResolveAllAnnotations,
+  resolveAnnotation as filterResolveAnnotation,
+  resolveAnnotationTarget,
+  type Annotation,
+  type AnnotationRecord,
+  type LiveAnnotateSubmission,
+} from '../shared/annotations'
 import { onHostMessage, sendToHost } from './agent-port'
 import { AGENT_NAMES } from './agents'
 import { findOverlaps, type Overlap } from '../shared/edge-signals'
@@ -59,8 +68,10 @@ interface HarnessState {
   stageUrls: StageUrls
   /** Whether a server still answers at each detected URL; unknown until probed. */
   serving: Record<string, boolean>
-  /** Unsent Annotations queued as composer chips, across Agent Panels. */
+  /** Unsent and unresolved sent Annotations, persisted per project. */
   annotations: Annotation[]
+  /** Live Detached status per Annotation id for the current Stage URL. */
+  detachedPinIds: Record<number, boolean>
   /** Explicit Stage-toolbar target override; null follows the last-focused Agent Panel. */
   annotationTargetPanelId: string | null
   loadRecentProjects(): Promise<void>
@@ -90,8 +101,13 @@ interface HarnessState {
   setModel(panelId: string, model: string): void
   setEffort(panelId: string, effort: string): void
   setPermissionMode(panelId: string, mode: PermissionMode): void
-  /** Sends a prompt (with any attached images), or queues it as pending while the panel's turn is running. */
-  sendPrompt(panelId: string, prompt: string, images?: readonly ImageAttachment[]): void
+  /** Sends a prompt (with any attached images and sent annotation batch), or queues it as pending while the panel's turn is running. */
+  sendPrompt(
+    panelId: string,
+    prompt: string,
+    images?: readonly ImageAttachment[],
+    annotations?: readonly AnnotationRecord[],
+  ): void
   /** Stop / Esc: the Agent interrupts the open turn natively. */
   interruptTurn(panelId: string): void
   editQueuedPrompt(panelId: string, queuedId: string, text: string): void
@@ -107,6 +123,10 @@ interface HarnessState {
   checkStageUrlsServing(): Promise<void>
   addAnnotation(input: LiveAnnotateSubmission): Annotation | null
   removeAnnotation(id: number): void
+  markAnnotationsSent(ids: readonly number[]): void
+  resolveAnnotation(id: number): void
+  resolveAllAnnotations(): void
+  setDetachedPins(url: string, ids: readonly number[]): void
   clearPanelAnnotations(panelId: string): void
   setAnnotationTarget(panelId: string | null): void
   moveAnnotation(id: number, targetPanelId: string): void
@@ -130,20 +150,28 @@ const pendingListRequests = new Map<string, AgentId>()
 let restoredProject: string | null = null
 /** The project whose saved Dock layout has been read back; nothing is saved before then. */
 let restoredLayoutProject: string | null = null
+/** The project whose saved Annotations have been read back; nothing is saved before then. */
+let restoredAnnotationsProject: string | null = null
 
 function updatePanel(panelId: string, update: (panel: PanelState) => PanelState): void {
   useHarness.setState(({ panels }) => ({ panels: panels.map((panel) => (panel.id === panelId ? update(panel) : panel)) }))
 }
 
 /** Shows the prompt in the Agent Panel and starts its turn; the panel counts as working from here. */
-function startTurn(panelId: string, prompt: string, images: readonly ImageAttachment[] = []): void {
+function startTurn(
+  panelId: string,
+  prompt: string,
+  images: readonly ImageAttachment[] = [],
+  annotations: readonly AnnotationRecord[] = [],
+): void {
   const attached = images.length > 0 ? { images } : {}
+  const attachedAnnotations = annotations.length > 0 ? { annotations } : {}
   updatePanel(panelId, (panel) => ({
     ...panel,
     working: true,
     items: [...panel.items, { kind: 'user', id: `user-local-${nextLocalPrompt++}`, text: prompt, ...attached }],
   }))
-  sendToHost({ type: 'start-turn', panelId, prompt, ...attached })
+  sendToHost({ type: 'start-turn', panelId, prompt, ...attached, ...attachedAnnotations })
 }
 
 /** Once a turn has settled, the oldest pending prompt goes out, unless that turn failed. */
@@ -153,7 +181,7 @@ function sendNextQueued(panelId: string): void {
   const [next, rest] = takeNext(panel.queue)
   if (!next) return
   updatePanel(panelId, (p) => ({ ...p, queue: rest }))
-  startTurn(panelId, next.text, next.images)
+  startTurn(panelId, next.text, next.images, next.annotations)
 }
 
 function syncNextPanelId(panelIds: string[]): void {
@@ -180,6 +208,7 @@ export const useHarness = create<HarnessState>((set, get) => ({
   stageUrls: { current: null, entries: [] },
   serving: {},
   annotations: [],
+  detachedPinIds: {},
   annotationTargetPanelId: null,
 
   async loadRecentProjects() {
@@ -191,6 +220,7 @@ export const useHarness = create<HarnessState>((set, get) => ({
     for (const panel of get().panels) sendToHost({ type: 'close-panel', panelId: panel.id })
     restoredProject = null
     restoredLayoutProject = null
+    restoredAnnotationsProject = null
     nextAnnotationId = 1
     set({
       project: folder,
@@ -206,6 +236,7 @@ export const useHarness = create<HarnessState>((set, get) => ({
       stageUrls: { current: get().stageUrls.current, entries: [] },
       serving: {},
       annotations: [],
+      detachedPinIds: {},
       annotationTargetPanelId: null,
     })
     void window.harness.project.addRecent(folder).then((recentProjects) => set({ recentProjects }))
@@ -254,6 +285,17 @@ export const useHarness = create<HarnessState>((set, get) => ({
       const entries = [...stageUrls.entries, ...remembered.filter((r) => !stageUrls.entries.some((e) => e.url === r.url))]
       restoredProject = folder
       set({ stageUrls: { ...stageUrls, entries } })
+    })
+    void window.harness.project.loadAnnotations(folder).then((saved) => {
+      if (get().project !== folder) return
+      const existing = get().annotations
+      let nextId = nextAnnotationIdFor(saved)
+      const savedIds = new Set(saved.map((item) => item.id))
+      const renumbered = existing.map((item) => (savedIds.has(item.id) ? { ...item, id: nextId++ } : item))
+      const merged = [...saved, ...renumbered]
+      nextAnnotationId = nextAnnotationIdFor(merged)
+      restoredAnnotationsProject = folder
+      set({ annotations: merged })
     })
   },
 
@@ -313,7 +355,7 @@ export const useHarness = create<HarnessState>((set, get) => ({
         panels: remaining,
         dock: nextDock,
         focusedPanelId: nextFocused,
-        annotations: annotations.filter((a) => a.panelId !== panelId),
+        annotations: annotations.filter((a) => a.status === 'sent' || a.panelId !== panelId),
         annotationTargetPanelId: annotationTargetPanelId === panelId ? null : annotationTargetPanelId,
         closedSession: target.sessionId ? { agent: target.agent, sessionId: target.sessionId } : closedSession,
       }
@@ -500,15 +542,20 @@ export const useHarness = create<HarnessState>((set, get) => ({
     if (project) void window.harness.project.saveAgentSettings(project, next)
   },
 
-  sendPrompt(panelId, prompt, images = []) {
+  sendPrompt(panelId, prompt, images = [], annotations = []) {
     const panel = get().panels.find((p) => p.id === panelId)
     if (!panel) return
     if (panel.working) {
-      const queued = { id: `queued-${nextQueuedId++}`, text: prompt, ...(images.length > 0 ? { images } : {}) }
+      const queued = {
+        id: `queued-${nextQueuedId++}`,
+        text: prompt,
+        ...(images.length > 0 ? { images } : {}),
+        ...(annotations.length > 0 ? { annotations } : {}),
+      }
       updatePanel(panelId, (p) => ({ ...p, queue: enqueue(p.queue, queued) }))
       return
     }
-    startTurn(panelId, prompt, images)
+    startTurn(panelId, prompt, images, annotations)
   },
 
   interruptTurn(panelId) {
@@ -561,17 +608,60 @@ export const useHarness = create<HarnessState>((set, get) => ({
       panels.map((p) => p.id),
     )
     if (!panelId) return null
-    const annotation: Annotation = { ...input, id: nextAnnotationId++, panelId, timestamp: Date.now() }
+    const annotation: Annotation = { ...input, id: nextAnnotationId++, panelId, timestamp: Date.now(), status: 'unsent' }
     set(({ annotations }) => ({ annotations: [...annotations, annotation] }))
     return annotation
   },
 
   removeAnnotation(id) {
-    set(({ annotations }) => ({ annotations: annotations.filter((a) => a.id !== id) }))
+    set(({ annotations }) => ({ annotations: annotations.filter((a) => !(a.id === id && a.status !== 'sent')) }))
+  },
+
+  markAnnotationsSent(ids) {
+    set(({ annotations }) => ({ annotations: markAnnotationsSent(annotations, ids) }))
+  },
+
+  resolveAnnotation(id) {
+    set(({ annotations, detachedPinIds }) => {
+      const nextDetached = { ...detachedPinIds }
+      delete nextDetached[id]
+      return { annotations: filterResolveAnnotation(annotations, id), detachedPinIds: nextDetached }
+    })
+  },
+
+  resolveAllAnnotations() {
+    set(({ annotations, detachedPinIds }) => {
+      const remaining = filterResolveAllAnnotations(annotations)
+      const remainingIds = new Set(remaining.map((a) => a.id))
+      const nextDetached = Object.fromEntries(
+        Object.entries(detachedPinIds).filter(([id]) => remainingIds.has(Number(id))),
+      )
+      return { annotations: remaining, detachedPinIds: nextDetached }
+    })
+  },
+
+  setDetachedPins(url, ids) {
+    const detachedSet = new Set(ids)
+    set(({ annotations, detachedPinIds }) => {
+      const next = { ...detachedPinIds }
+      let changed = false
+      for (const annotation of annotations) {
+        if (annotation.url !== url) continue
+        const isDetached = detachedSet.has(annotation.id)
+        if (Boolean(next[annotation.id]) !== isDetached) {
+          if (isDetached) next[annotation.id] = true
+          else delete next[annotation.id]
+          changed = true
+        }
+      }
+      return changed ? { detachedPinIds: next } : {}
+    })
   },
 
   clearPanelAnnotations(panelId) {
-    set(({ annotations }) => ({ annotations: annotations.filter((a) => a.panelId !== panelId) }))
+    set(({ annotations }) => ({
+      annotations: annotations.filter((a) => a.status === 'sent' || a.panelId !== panelId),
+    }))
   },
 
   setAnnotationTarget(panelId) {
@@ -588,14 +678,16 @@ export const useHarness = create<HarnessState>((set, get) => ({
   moveAllAnnotations(fromPanelId, targetPanelId) {
     if (fromPanelId === targetPanelId || !get().panels.some((p) => p.id === targetPanelId)) return
     set(({ annotations }) => ({
-      annotations: annotations.map((a) => (a.panelId === fromPanelId ? { ...a, panelId: targetPanelId } : a)),
+      annotations: annotations.map((a) =>
+        a.panelId === fromPanelId && a.status !== 'sent' ? { ...a, panelId: targetPanelId } : a,
+      ),
     }))
   },
 
   sendAnnotationsToNewSession(fromPanelId, agent) {
     const { project, agentSettings, annotations } = get()
     if (!project) return
-    if (!annotations.some((a) => a.panelId === fromPanelId)) return
+    if (!annotations.some((a) => a.panelId === fromPanelId && a.status !== 'sent')) return
     const panel = newPanel(`panel-${nextPanel++}`, agent)
     const ref = { id: panel.id, agent: panel.agent, sessionId: null }
     set(({ panels, dock, annotations: current }) => ({
@@ -603,7 +695,9 @@ export const useHarness = create<HarnessState>((set, get) => ({
       dock: { ...addPanelToLayout(dock, ref), hidden: false },
       focusedPanelId: panel.id,
       closedSession: null,
-      annotations: current.map((a) => (a.panelId === fromPanelId ? { ...a, panelId: panel.id } : a)),
+      annotations: current.map((a) =>
+        a.panelId === fromPanelId && a.status !== 'sent' ? { ...a, panelId: panel.id } : a,
+      ),
     }))
     sendToHost({ type: 'open-panel', panelId: panel.id, agent: panel.agent, cwd: project, ...agentSettings[agent] })
     sendToHost({ type: 'list-models', panelId: panel.id })
@@ -748,12 +842,15 @@ onHostMessage((message) => {
   }
 })
 
-// Each project remembers its detected URLs and Dock layout.
+// Each project remembers its detected URLs, Dock layout, and unsent/unresolved Annotations.
 useHarness.subscribe((state, previous) => {
   if (state.project && state.project === restoredProject && state.stageUrls.entries !== previous.stageUrls.entries) {
     void window.harness.project.saveStageUrls(state.project, state.stageUrls.entries)
   }
   if (state.project && state.project === restoredLayoutProject && state.dock !== previous.dock) {
     void window.harness.project.saveDockLayout(state.project, state.dock)
+  }
+  if (state.project && state.project === restoredAnnotationsProject && state.annotations !== previous.annotations) {
+    void window.harness.project.saveAnnotations(state.project, state.annotations)
   }
 })

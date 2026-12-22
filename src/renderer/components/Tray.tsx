@@ -43,7 +43,7 @@ export function Tray() {
         const { level, resetsAt } = panel.usage
         const usageText = level !== 'ok' && !panel.usageDismissed ? usageNotice(AGENT_NAMES[panel.agent], level, resetsAt, formatResetTime) : null
         const overlap = overlapSummary(labels, panel.id)
-        const waitingAnnotations = annotations.filter((a) => a.panelId === panel.id).length
+        const waitingAnnotations = annotations.filter((a) => a.panelId === panel.id && a.status !== 'sent').length
         return (
           <div
             key={panel.id}

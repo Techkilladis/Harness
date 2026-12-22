@@ -6,6 +6,7 @@ import {
   formatPointLabel,
   formatRegionLabel,
   normalizeRect,
+  reconcilePinAttachment,
   rectContains,
   trimOuterHtml,
   type OverlayPin,
@@ -47,6 +48,7 @@ export function buildAnnotateOverlayScript(token: string, initialPins: readonly 
   ${fallbackRegionAround.toString()}
   ${formatRegionLabel.toString()}
   ${formatPointLabel.toString()}
+  ${reconcilePinAttachment.toString()}
 
   function emit(payload) {
     console.debug(TOKEN + JSON.stringify(payload));
@@ -250,6 +252,16 @@ export function buildAnnotateOverlayScript(token: string, initialPins: readonly 
     .pin[data-kind="region"] {
       border: 1.5px solid #60a5fa;
     }
+    .pin[data-status="sent"] {
+      background: #2563eb;
+      color: #fff;
+    }
+    .pin[data-detached="true"] {
+      background: #92400e;
+      color: #fef3c7;
+      border: 1.5px dashed #fbbf24;
+      opacity: 0.92;
+    }
     .popover {
       position: fixed;
       display: none;
@@ -340,6 +352,7 @@ export function buildAnnotateOverlayScript(token: string, initialPins: readonly 
   let dragging = false;
   let suppressClick = false;
   let rafId = 0;
+  let lastDetachedKey = '';
 
   function pickElement(x, y) {
     const stack = document.elementsFromPoint(x, y);
@@ -391,32 +404,35 @@ export function buildAnnotateOverlayScript(token: string, initialPins: readonly 
   function renderPins() {
     pinsLayer.innerHTML = '';
     const href = location.href;
+    const detachedIds = [];
     for (const pin of pins) {
       if (pin.url !== href) continue;
-      let x = pin.rect.x;
-      let y = pin.rect.y;
+      let foundRect = null;
       if (!pin.kind || pin.kind === 'element') {
         try {
           const el = document.querySelector(pin.selector);
-          if (el) {
-            const r = el.getBoundingClientRect();
-            if (r.width > 0 && r.height > 0) {
-              x = Math.round(r.x);
-              y = Math.round(r.y);
-            }
-          }
+          if (el) foundRect = el.getBoundingClientRect();
         } catch {
-          // Fallback to stored coordinates when a selector is invalid or gone.
+          // Treat invalid selectors as Detached at the pin's last position.
         }
       }
+      const { x, y, detached } = reconcilePinAttachment(pin, foundRect);
+      if (detached) detachedIds.push(pin.id);
       const badge = document.createElement('span');
       badge.className = 'pin';
       badge.dataset.kind = pin.kind || 'element';
+      badge.dataset.status = pin.status || 'unsent';
+      badge.dataset.detached = detached ? 'true' : 'false';
       badge.textContent = String(pin.id);
-      badge.title = pin.comment;
+      badge.title = detached ? pin.comment + ' (Detached)' : pin.comment;
       badge.style.left = x + 'px';
       badge.style.top = y + 'px';
       pinsLayer.appendChild(badge);
+    }
+    const key = href + '|' + detachedIds.join(',');
+    if (key !== lastDetachedKey) {
+      lastDetachedKey = key;
+      emit({ type: 'detached', url: href, ids: detachedIds });
     }
   }
 

@@ -1,7 +1,7 @@
-// Annotations: frozen DOM tree hit-testing, target resolution, and Markdown prompt formatting (P2.1, P2.2).
-// Source locations come in P2.3; delivery controls in P2.4; lifecycle in P2.5.
+// Annotations: frozen DOM tree hit-testing, target resolution, delivery, and pin lifecycle (P2.1–P2.5).
 
 export type AnnotationKind = 'element' | 'region' | 'point'
+export type AnnotationStatus = 'unsent' | 'sent'
 
 export const DEFAULT_FALLBACK_REGION_SIZE = 48
 export const SMALL_REGION_AREA_RATIO = 0.25
@@ -50,6 +50,7 @@ export interface StageFreezeResult {
 export interface OverlayPin {
   id: number
   kind?: AnnotationKind
+  status?: AnnotationStatus
   selector: string
   rect: Rect
   url: string
@@ -94,12 +95,17 @@ export type LiveAnnotateSubmission = OverlayAnnotationPayload & {
 
 export type LiveAnnotateEvent =
   | { type: 'add'; annotation: LiveAnnotateSubmission }
+  | { type: 'detached'; url: string; ids: number[] }
   | { type: 'exit' }
 
-export type Annotation = LiveAnnotateSubmission & {
+export type AnnotationRecord = LiveAnnotateSubmission & {
   id: number
-  panelId: string
   timestamp: number
+}
+
+export type Annotation = AnnotationRecord & {
+  panelId: string
+  status?: AnnotationStatus
 }
 
 export type AnnotationGesture =
@@ -346,4 +352,45 @@ export function planAnnotationImages(
     }
   }
   return { snapshotGroups, cropAnnotations }
+}
+
+/** Returns the next unused Annotation id above all persisted annotations (starts at 1). */
+export function nextAnnotationIdFor(annotations: readonly Annotation[]): number {
+  let max = 0
+  for (const annotation of annotations) {
+    if (annotation.id > max) max = annotation.id
+  }
+  return max + 1
+}
+
+/** Marks the given Annotation ids as sent so their pins stay on the Stage until resolved. */
+export function markAnnotationsSent(annotations: readonly Annotation[], ids: readonly number[]): Annotation[] {
+  const sentIds = new Set(ids)
+  return annotations.map((annotation) =>
+    sentIds.has(annotation.id) ? { ...annotation, status: 'sent' } : annotation,
+  )
+}
+
+/** Resolves a single sent Annotation by id, leaving unsent and other sent Annotations untouched. */
+export function resolveAnnotation(annotations: readonly Annotation[], id: number): Annotation[] {
+  return annotations.filter((annotation) => !(annotation.id === id && annotation.status === 'sent'))
+}
+
+/** Resolves all sent Annotations, leaving unsent composer chips intact. */
+export function resolveAllAnnotations(annotations: readonly Annotation[]): Annotation[] {
+  return annotations.filter((annotation) => annotation.status !== 'sent')
+}
+
+/** Computes a pin's live position and whether an element pin has become Detached after reload. */
+export function reconcilePinAttachment(
+  pin: Pick<OverlayPin, 'kind' | 'rect'>,
+  foundRect: Rect | null,
+): { x: number; y: number; detached: boolean } {
+  if (!pin.kind || pin.kind === 'element') {
+    if (foundRect && foundRect.width > 0 && foundRect.height > 0) {
+      return { x: Math.round(foundRect.x), y: Math.round(foundRect.y), detached: false }
+    }
+    return { x: pin.rect.x, y: pin.rect.y, detached: true }
+  }
+  return { x: pin.rect.x, y: pin.rect.y, detached: false }
 }

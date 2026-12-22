@@ -3,8 +3,13 @@ import {
   fallbackRegionAround,
   formatAnnotationsPrompt,
   isSmallRegion,
+  markAnnotationsSent,
+  nextAnnotationIdFor,
   parseAnnotationsPrompt,
   planAnnotationImages,
+  reconcilePinAttachment,
+  resolveAllAnnotations,
+  resolveAnnotation,
   resolveAnnotationTarget,
   resolveGesture,
   resolveRegionElements,
@@ -420,5 +425,68 @@ describe('planAnnotationImages', () => {
     expect(cropPlan.snapshotGroups).toHaveLength(1)
     expect(cropPlan.cropAnnotations).toHaveLength(5)
     expect(cropPlan.snapshotGroups.length + cropPlan.cropAnnotations.length).toBe(6)
+  })
+})
+
+describe('annotation pin lifecycle', () => {
+  function makeAnnotation(id: number, overrides: Partial<Annotation> = {}): Annotation {
+    return {
+      id,
+      panelId: 'panel-1',
+      kind: 'element',
+      selector: `button#b${id}`,
+      outerHtml: `<button id="b${id}"></button>`,
+      rect: { x: 10, y: 20, width: 80, height: 32 },
+      url: 'http://127.0.0.1:4173/',
+      viewport: { width: 1000, height: 800 },
+      timestamp: 1700000000000,
+      comment: `note ${id}`,
+      snapshot: 'data:image/png;base64,AAAA',
+      ...overrides,
+    } as Annotation
+  }
+
+  it('computes the next annotation id above existing annotations', () => {
+    expect(nextAnnotationIdFor([])).toBe(1)
+    expect(nextAnnotationIdFor([makeAnnotation(2), makeAnnotation(7), makeAnnotation(4)])).toBe(8)
+  })
+
+  it('marks only the targeted unsent annotations as sent without dropping others', () => {
+    const list = [
+      makeAnnotation(1, { panelId: 'panel-1', status: 'unsent' }),
+      makeAnnotation(2, { panelId: 'panel-2', status: 'unsent' }),
+      makeAnnotation(3, { panelId: 'panel-1', status: 'sent' }),
+    ]
+    const updated = markAnnotationsSent(list, [1])
+    expect(updated.map((a) => ({ id: a.id, status: a.status }))).toEqual([
+      { id: 1, status: 'sent' },
+      { id: 2, status: 'unsent' },
+      { id: 3, status: 'sent' },
+    ])
+  })
+
+  it('resolves one sent annotation or all sent annotations while keeping unsent ones', () => {
+    const list = [
+      makeAnnotation(1, { status: 'sent' }),
+      makeAnnotation(2, { status: 'unsent' }),
+      makeAnnotation(3, { status: 'sent' }),
+    ]
+    expect(resolveAnnotation(list, 1).map((a) => a.id)).toEqual([2, 3])
+    expect(resolveAllAnnotations(list).map((a) => a.id)).toEqual([2])
+  })
+
+  it('re-attaches element pins to a found rect or marks them Detached at their last position', () => {
+    const lastRect = { x: 40, y: 80, width: 100, height: 32 }
+    const elementPin = { id: 1, kind: 'element' as const, selector: 'button#save', rect: lastRect, url: 'http://x/', comment: 'fix' }
+    expect(reconcilePinAttachment(elementPin, { x: 55.4, y: 92.6, width: 100, height: 32 })).toEqual({
+      x: 55,
+      y: 93,
+      detached: false,
+    })
+    expect(reconcilePinAttachment(elementPin, null)).toEqual({ x: 40, y: 80, detached: true })
+    expect(reconcilePinAttachment(elementPin, { x: 10, y: 10, width: 0, height: 0 })).toEqual({ x: 40, y: 80, detached: true })
+
+    const regionPin = { id: 2, kind: 'region' as const, selector: 'region', rect: lastRect, url: 'http://x/', comment: 'drag' }
+    expect(reconcilePinAttachment(regionPin, null)).toEqual({ x: 40, y: 80, detached: false })
   })
 })

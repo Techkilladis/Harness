@@ -83,16 +83,22 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
   const reviewDiff = useHarness((s) => s.reviewDiff)
   const overlap = useHarness((s) => overlapSummary(s, panel.id))
   const allAnnotations = useHarness((s) => s.annotations)
+  const detachedPinIds = useHarness((s) => s.detachedPinIds)
   const allPanels = useHarness((s) => s.panels)
   const allSessions = useHarness((s) => s.sessions)
   const dockHidden = useHarness((s) => s.dock.hidden)
   const minimizedPanelIds = useHarness((s) => s.dock.minimizedPanelIds)
   const removeAnnotation = useHarness((s) => s.removeAnnotation)
-  const clearPanelAnnotations = useHarness((s) => s.clearPanelAnnotations)
+  const markAnnotationsSent = useHarness((s) => s.markAnnotationsSent)
+  const resolveAnnotation = useHarness((s) => s.resolveAnnotation)
+  const resolveAllAnnotations = useHarness((s) => s.resolveAllAnnotations)
   const moveAnnotation = useHarness((s) => s.moveAnnotation)
   const moveAllAnnotations = useHarness((s) => s.moveAllAnnotations)
   const sendAnnotationsToNewSession = useHarness((s) => s.sendAnnotationsToNewSession)
-  const panelAnnotations = allAnnotations.filter((annotation) => annotation.panelId === panel.id)
+  const panelAnnotations = allAnnotations.filter(
+    (annotation) => annotation.panelId === panel.id && annotation.status !== 'sent',
+  )
+  const sentPins = allAnnotations.filter((annotation) => annotation.status === 'sent')
   const otherPanels = allPanels.filter((other) => other.id !== panel.id)
   const labelState = { sessionNames, sessions: allSessions }
   const [draft, setDraft] = useState('')
@@ -311,8 +317,9 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
         )
         if (crop) snapshots.push(crop)
       }
-      sendPrompt(panel.id, formatAnnotationsPrompt(prompt, panelAnnotations), [...images, ...snapshots])
-      clearPanelAnnotations(panel.id)
+      const batch = panelAnnotations.map(({ panelId: _panelId, status: _status, ...rest }) => rest)
+      sendPrompt(panel.id, formatAnnotationsPrompt(prompt, panelAnnotations), [...images, ...snapshots], batch)
+      markAnnotationsSent(panelAnnotations.map((annotation) => annotation.id))
     } else {
       sendPrompt(panel.id, prompt, images)
     }
@@ -701,6 +708,47 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
           </div>
         )}
         <AttachmentChips images={images} error={attachError} onRemove={(index) => setImages((current) => removeImage(current, index))} />
+        {sentPins.length > 0 && (
+          <div className="sent-pins-wrap" role="region" aria-label="Sent pins">
+            <div className="sent-pins-header">
+              <span className="sent-pins-title">
+                {sentPins.length} sent {sentPins.length === 1 ? 'pin' : 'pins'}
+              </span>
+              <button type="button" className="ghost sent-pins-resolve-all" onClick={resolveAllAnnotations}>
+                Resolve all
+              </button>
+            </div>
+            <ul className="annotation-chips" aria-label="Unresolved pins">
+              {sentPins.map((pin) => {
+                const detached = Boolean(detachedPinIds[pin.id])
+                return (
+                  <li key={pin.id} className={`annotation-chip sent${detached ? ' detached' : ''}`}>
+                    <span className="annotation-badge">#{pin.id}</span>
+                    {detached && (
+                      <span className="panel-badge detached-badge" title="Anchor element no longer exists">
+                        Detached
+                      </span>
+                    )}
+                    <span
+                      className="annotation-selector"
+                      title={pin.kind === 'element' && pin.source ? `${pin.selector} (${pin.source})` : pin.selector}
+                    >
+                      {pin.selector}
+                    </span>
+                    <button
+                      type="button"
+                      className="ghost sent-pin-resolve"
+                      aria-label={`Resolve annotation ${pin.id}`}
+                      onClick={() => resolveAnnotation(pin.id)}
+                    >
+                      Resolve
+                    </button>
+                  </li>
+                )
+              })}
+            </ul>
+          </div>
+        )}
         {panelAnnotations.length > 0 && (
           <div className="annotation-chips-wrap">
             <ul className="annotation-chips" aria-label="Annotations">

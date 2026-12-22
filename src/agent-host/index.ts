@@ -303,9 +303,18 @@ function serve(port: MessagePortMain): void {
           await panel.settled
           await panel.diffTracker.beginTurn()
           const images = message.images ?? []
+          const annotations = message.annotations ?? []
+          const promptId = panel.nextPrompt++
+          if (annotations.length > 0) {
+            record(panel, {
+              type: 'annotation-batch',
+              id: `annotations-${promptId}`,
+              annotations: [...annotations],
+            })
+          }
           record(panel, {
             type: 'user-prompt',
-            id: `user-${panel.nextPrompt++}`,
+            id: `user-${promptId}`,
             text: message.prompt,
             ...(images.length > 0 ? { images } : {}),
           })

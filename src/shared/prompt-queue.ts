@@ -1,12 +1,15 @@
 // Prompts sent while an Agent Panel's turn is running wait here, pending, and go out one per turn
 // in the order they were sent (P1.13). Until then each can be edited or cancelled.
 import type { ImageAttachment } from './agent'
+import type { AnnotationRecord } from './annotations'
 
 export interface QueuedPrompt {
   id: string
   text: string
   /** Images attached in the composer (P1.14); they go out with the prompt. */
   images?: readonly ImageAttachment[]
+  /** Sent Annotation batch carried into the Event Log when this queued prompt runs (P2.5). */
+  annotations?: readonly AnnotationRecord[]
 }
 
 export function enqueue(queue: readonly QueuedPrompt[], prompt: QueuedPrompt): readonly QueuedPrompt[] {

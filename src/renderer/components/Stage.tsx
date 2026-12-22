@@ -25,6 +25,7 @@ export function Stage() {
   const annotations = useHarness((s) => s.annotations)
   const annotationTargetPanelId = useHarness((s) => s.annotationTargetPanelId)
   const addAnnotation = useHarness((s) => s.addAnnotation)
+  const setDetachedPins = useHarness((s) => s.setDetachedPins)
   const setAnnotationTarget = useHarness((s) => s.setAnnotationTarget)
   const [url, setUrl] = useState('')
   const [error, setError] = useState<string | null>(null)
@@ -34,9 +35,10 @@ export function Stage() {
   const [still, setStill] = useState<string | null>(null)
   const [annotating, setAnnotating] = useState(false)
 
-  const pins: OverlayPin[] = annotations.map(({ id, kind, selector, rect, url, comment }) => ({
+  const pins: OverlayPin[] = annotations.map(({ id, kind, status, selector, rect, url, comment }) => ({
     id,
     kind,
+    status: status ?? 'unsent',
     selector,
     rect,
     url,
@@ -115,9 +117,13 @@ export function Stage() {
         setAnnotating(false)
         return
       }
+      if (event.type === 'detached') {
+        setDetachedPins(event.url, event.ids)
+        return
+      }
       addAnnotation(event.annotation)
     })
-  }, [addAnnotation])
+  }, [addAnnotation, setDetachedPins])
 
   useEffect(() => {
     if (!annotating) return

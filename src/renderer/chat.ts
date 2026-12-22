@@ -114,6 +114,7 @@ export function applyLoggedEvent(panel: PanelState, event: LoggedEvent): PanelSt
       items: [...panel.items, { kind: 'diff', id: event.id, source: event.source, files: event.files, reviewed: false }],
     }
   }
+  if (event.type === 'annotation-batch') return panel
   return applyAgentEvent(panel, event)
 }
 
