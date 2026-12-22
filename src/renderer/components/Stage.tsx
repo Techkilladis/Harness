@@ -1,7 +1,16 @@
 import { ChevronDown, Circle, Globe, Link2, MessageSquarePlus, Mic, MicOff, PanelLeft, PanelRight, Paperclip, Play, RotateCw, Square, Terminal, Trash2, X } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { resolveAnnotationTarget, type OverlayPin } from '../../shared/annotations'
-import { encodePcmWav, formatRecordingTimer, KEYFRAME_MAX_WIDTH, type ContextPack } from '../../shared/recording'
+import {
+  encodePcmWav,
+  EVENT_KEYFRAME_OFFSET_SEC,
+  formatRecordingTimer,
+  KEYFRAME_MAX_WIDTH,
+  type ClickRing,
+  type ContextPack,
+  type RecordingEvent,
+  type StillFrameInput,
+} from '../../shared/recording'
 import type { RunCommand } from '../../shared/run-commands'
 import type { StageUrlEntry } from '../../shared/stage-urls'
 import { AGENT_NAMES } from '../agents'
@@ -14,7 +23,9 @@ const SERVING_POLL_MS = 3000
 interface RecordSession {
   captureId: string
   startedAt: number
-  stillFrames: { timeSec: number; dataUrl: string }[]
+  stillFrames: StillFrameInput[]
+  events: RecordingEvent[]
+  eventTimers: number[]
   recorder: MediaRecorder | null
   chunks: Blob[]
   stream: MediaStream | null
@@ -44,6 +55,8 @@ function teardownAudio(
 function teardownRecordSession(session: RecordSession): void {
   if (session.drawTimer !== null) window.clearInterval(session.drawTimer)
   if (session.stillTimer !== null) window.clearInterval(session.stillTimer)
+  for (const timer of session.eventTimers) window.clearTimeout(timer)
+  session.eventTimers.length = 0
   session.canvasStream?.getTracks().forEach((t) => t.stop())
   session.stream?.getTracks().forEach((t) => t.stop())
   teardownAudio(session.audioStream, session.audioContext, session.audioProcessor)
@@ -265,6 +278,43 @@ export function Stage() {
     return () => window.clearInterval(timer)
   }, [recording])
 
+  useEffect(() => {
+    return window.harness.recording.onInputEvent((inputEvent) => {
+      const session = recordSessionRef.current
+      if (!session) return
+      const timeSec = Math.max(0, (Date.now() - session.startedAt) / 1000)
+      session.events.push({ timeSec, ...inputEvent })
+      const clickRing: ClickRing | undefined =
+        inputEvent.kind === 'click' && typeof inputEvent.x === 'number' && typeof inputEvent.y === 'number'
+          ? {
+              x: inputEvent.x,
+              y: inputEvent.y,
+              ...(typeof inputEvent.viewportWidth === 'number' ? { viewportWidth: inputEvent.viewportWidth } : {}),
+              ...(typeof inputEvent.viewportHeight === 'number' ? { viewportHeight: inputEvent.viewportHeight } : {}),
+            }
+          : undefined
+      const captureEventStill = (atTimeSec: number) => {
+        void window.harness.recording
+          .captureStill()
+          .then((dataUrl) => {
+            if (!dataUrl || recordSessionRef.current?.captureId !== session.captureId) return
+            session.stillFrames.push({
+              timeSec: atTimeSec,
+              dataUrl,
+              reason: 'event',
+              ...(clickRing ? { clickRing } : {}),
+            })
+          })
+          .catch(() => undefined)
+      }
+      captureEventStill(Math.max(0, timeSec - EVENT_KEYFRAME_OFFSET_SEC))
+      const afterTimer = window.setTimeout(() => {
+        captureEventStill(timeSec + EVENT_KEYFRAME_OFFSET_SEC)
+      }, Math.round(EVENT_KEYFRAME_OFFSET_SEC * 1000))
+      session.eventTimers.push(afterTimer)
+    })
+  }, [])
+
   async function toggleRecording() {
     if (recordingBusy) return
     if (recording) {
@@ -331,6 +381,7 @@ export function Stage() {
             ...(videoBytes ? { videoBytes } : {}),
             ...(wavBytes ? { wavBytes } : {}),
             stillFrames: session.stillFrames,
+            ...(session.events.length > 0 ? { events: session.events } : {}),
           })
           attach.replace(pack)
         } catch (err) {
@@ -447,6 +498,8 @@ export function Stage() {
       captureId: started.captureId,
       startedAt,
       stillFrames,
+      events: [],
+      eventTimers: [],
       recorder,
       chunks,
       stream,

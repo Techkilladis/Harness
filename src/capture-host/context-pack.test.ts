@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { buildContextPack, parseShowinfoTimestamps, type FfmpegRunner } from './context-pack'
+import type { RecordingEvent } from '../shared/recording'
 
 const tempDirs: string[] = []
 function makeTemp(): string {
@@ -182,5 +183,77 @@ describe('buildContextPack', () => {
 
     expect(existsSync(join(pack.dir, 'audio.wav'))).toBe(true)
     expect(pack.note).toContain('whisper.cpp unavailable')
+  })
+
+  it('builds deterministic event keyframes with click rings from fixture WAV and event log', async () => {
+    const capturesDirA = makeTemp()
+    const capturesDirB = makeTemp()
+    const fixtureDir = makeTemp()
+    const pngBase = readFileSync('test/fixtures/images/red-square.png')
+    const frameBase = join(fixtureDir, 'base.png')
+    writeFileSync(frameBase, pngBase)
+    const wavBytes = new Uint8Array(readFileSync('test/fixtures/recording/narration.wav'))
+    const events = JSON.parse(readFileSync('test/fixtures/recording/events.json', 'utf8')) as RecordingEvent[]
+
+    const runner: FfmpegRunner = {
+      async extract() {
+        return [{ timeSec: 0, reason: 'first', signature: new Uint8Array(16).fill(10), sourcePath: frameBase }]
+      },
+      async extractEventFrames({ slots }) {
+        return slots.map((slot, idx) => ({
+          timeSec: slot.timeSec,
+          reason: 'event' as const,
+          // Distinct signatures so each before/after slot survives dedupe.
+          signature: new Uint8Array(16).fill((idx + 1) * 35),
+          sourcePath: frameBase,
+          ...(slot.event.kind === 'click' && typeof slot.event.x === 'number' && typeof slot.event.y === 'number'
+            ? {
+                clickRing: {
+                  x: slot.event.x,
+                  y: slot.event.y,
+                  viewportWidth: slot.event.viewportWidth,
+                  viewportHeight: slot.event.viewportHeight,
+                },
+              }
+            : {}),
+        }))
+      },
+    }
+
+    const common = {
+      captureId: 'cap-events',
+      durationSec: 3.2,
+      url: 'http://127.0.0.1:5173/',
+      videoBytes: new Uint8Array([0x1a, 0x45, 0xdf, 0xa3]),
+      wavBytes,
+      events,
+      transcript: [{ startSec: 1.0, endSec: 2.0, text: 'Clicking save and pressing enter' }],
+      ffmpegRunner: runner,
+      createdAt: 1700000000000,
+    }
+    const packA = await buildContextPack({ ...common, capturesDir: capturesDirA })
+    const packB = await buildContextPack({ ...common, capturesDir: capturesDirB })
+
+    // 1 first + 5 interior event + 1 last (relabeled from the final event slot) = 7 keyframes, deterministic across runs.
+    expect(packA.keyframes).toHaveLength(7)
+    expect(packA.contextMd).toBe(packB.contextMd)
+    expect(packA.keyframes[0]!.reason).toBe('first')
+    expect(packA.keyframes.at(-1)!.reason).toBe('last')
+    expect(packA.keyframes.filter((k) => k.reason === 'event')).toHaveLength(5)
+
+    // Verify a click-ring keyframe was actually annotated (bytes differ from clean source PNG).
+    const clickKf = packA.keyframes[1]!
+    const clickKfBytes = readFileSync(clickKf.path)
+    expect(Buffer.compare(clickKfBytes, pngBase)).not.toBe(0)
+
+    // Verify timeline ordering on one clock.
+    const idxClick = packA.contextMd.indexOf('Save changes (#save-btn)')
+    const idxTranscript = packA.contextMd.indexOf('Clicking save and pressing enter')
+    const idxKey = packA.contextMd.indexOf('Enter on #save-btn')
+    const idxCancel = packA.contextMd.indexOf('Cancel (#cancel-btn)')
+    expect(idxClick).toBeGreaterThan(-1)
+    expect(idxClick).toBeLessThan(idxTranscript)
+    expect(idxTranscript).toBeLessThan(idxKey)
+    expect(idxKey).toBeLessThan(idxCancel)
   })
 })

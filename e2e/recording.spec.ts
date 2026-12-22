@@ -193,3 +193,54 @@ for (const { agent, fixture } of AGENTS) {
     }
   })
 }
+
+test('Web clicks during recording are captured with their element and merged into context.md', async () => {
+  const userData = tempDir()
+  const folder = tempDir()
+  const { harness, window, panel } = await openProject('test/fixtures/claude/two-turn-text.jsonl', 'Claude', {
+    userData,
+    folder,
+  })
+  try {
+    const urlInput = window.getByRole('textbox', { name: 'Stage URL' })
+    await urlInput.fill(fixtureUrl)
+    await urlInput.press('Enter')
+
+    const recordBtn = window.getByRole('button', { name: 'Record' })
+    await expect(recordBtn).toBeEnabled()
+    await recordBtn.click()
+
+    const stopBtn = window.getByRole('button', { name: 'Stop recording' })
+    await expect(stopBtn).toBeVisible()
+    // Give the injected listener script a moment to attach to the Stage WebContentsView.
+    await window.waitForTimeout(300)
+
+    // Click the fixture's #save-btn inside the Stage WebContentsView via Electron main.
+    await harness.evaluate(({ webContents }) => {
+      const views = webContents.getAllWebContents()
+      const stageWc = views.find((wc) => wc.getURL().startsWith('http://127.0.0.1:'))
+      if (!stageWc) throw new Error('Stage WebContents not found')
+      return stageWc.executeJavaScript("document.getElementById('save-btn')?.click()")
+    })
+    await window.waitForTimeout(350)
+
+    await stopBtn.click()
+    const chip = panel.getByRole('list', { name: 'Recordings' }).locator('.recording-chip')
+    await expect(chip).toBeVisible()
+    await expect(chip).toContainText('Recording ·')
+
+    const dirs = findCaptureDirs(userData)
+    expect(dirs).toHaveLength(1)
+    const md = readFileSync(join(dirs[0]!, 'context.md'), 'utf8')
+    expect(md).toContain('**Event** (click)')
+    expect(md).toContain('#save-btn')
+    const pack = JSON.parse(readFileSync(join(dirs[0]!, 'pack.json'), 'utf8')) as {
+      events: { kind: string; selector?: string; x?: number; y?: number }[]
+    }
+    expect(pack.events.length).toBeGreaterThanOrEqual(1)
+    expect(pack.events[0]!.kind).toBe('click')
+    expect(pack.events[0]!.selector).toContain('save-btn')
+  } finally {
+    await harness.close()
+  }
+})

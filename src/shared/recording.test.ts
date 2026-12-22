@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import {
   buildContextMarkdown,
+  computeEventKeyframeTimes,
   encodePcmWav,
+  formatEventLabel,
   formatPromptWithRecordings,
   formatRecordingTimer,
   parseWhisperJson,
@@ -132,5 +134,59 @@ describe('recording helpers', () => {
     expect(new TextDecoder().decode(wav.slice(0, 4))).toBe('RIFF')
     expect(new TextDecoder().decode(wav.slice(8, 12))).toBe('WAVE')
     expect(new TextDecoder().decode(wav.slice(36, 40))).toBe('data')
+  })
+
+  it('computes clamped before/after keyframe slots for click and key events (ignoring notes)', () => {
+    const slots = computeEventKeyframeTimes(
+      [
+        { timeSec: 0.05, kind: 'click', label: '#early', x: 10, y: 20 },
+        { timeSec: 1.0, kind: 'note', label: 'ignored' },
+        { timeSec: 2.95, kind: 'key', label: 'Enter on #save' },
+      ],
+      3.0,
+      0.15,
+    )
+    expect(slots.map((s) => [Number(s.timeSec.toFixed(2)), s.phase, s.event.kind])).toEqual([
+      [0, 'before', 'click'],
+      [0.2, 'after', 'click'],
+      [2.8, 'before', 'key'],
+      [3, 'after', 'key'],
+    ])
+  })
+
+  it('formats enriched click and key event labels without duplicating selectors', () => {
+    expect(
+      formatEventLabel({
+        timeSec: 1.0,
+        kind: 'click',
+        label: 'Save changes',
+        selector: 'button#save-btn',
+        x: 120.4,
+        y: 80.7,
+      }),
+    ).toBe('Save changes `button#save-btn` at (120, 81)')
+
+    expect(
+      formatEventLabel({
+        timeSec: 1.2,
+        kind: 'key',
+        label: 'Enter on button#save-btn',
+        selector: 'button#save-btn',
+      }),
+    ).toBe('Enter on button#save-btn')
+  })
+
+  it('preserves a click-ring event keyframe even when its pixels match the preceding frame', () => {
+    const candidates: KeyframeCandidate[] = [
+      { timeSec: 0, reason: 'first', signature: makeSig(10) },
+      { timeSec: 0.8, reason: 'event', signature: makeSig(10), clickRing: { x: 50, y: 60 } },
+      { timeSec: 0.95, reason: 'event', signature: makeSig(10), clickRing: { x: 50, y: 60 } },
+      { timeSec: 2.0, reason: 'last', signature: makeSig(10) },
+    ]
+    const picked = selectKeyframes(candidates)
+    expect(picked.map((k) => [k.timeSec, k.reason, Boolean(k.clickRing)])).toEqual([
+      [0, 'first', false],
+      [0.8, 'event', true],
+    ])
   })
 })

@@ -16,7 +16,7 @@ import type { Annotation, AnnotationRecord, LiveAnnotateEvent, OverlayPin, Stage
 import type { ConsoleLogLevel } from './console'
 import type { DockLayout } from './dock-layout'
 import type { LoggedEvent, TurnDiffEvent } from './event-log'
-import type { ContextPack, RecordingEvent } from './recording'
+import type { CapturedRecordingInputEvent, ContextPack, RecordingEvent, StillFrameInput } from './recording'
 import type { RunCommand, RunCommandEvent, RunCommandState, SavedRunCommands } from './run-commands'
 import type { StageUrlEntry } from './stage-urls'
 
@@ -118,6 +118,7 @@ export const IPC = {
   recordingPrepareAgy: 'recording:prepare-agy',
   recordingGetMicDevice: 'recording:get-mic-device',
   recordingSetMicDevice: 'recording:set-mic-device',
+  recordingInputEvent: 'recording:input-event',
   listProjectFiles: 'project:list-files',
   updateReady: 'update:ready',
   updateRestart: 'update:restart',
@@ -148,7 +149,7 @@ export interface RecordingStopPayload {
   url?: string
   videoBytes?: Uint8Array
   wavBytes?: Uint8Array
-  stillFrames?: { timeSec: number; dataUrl: string }[]
+  stillFrames?: StillFrameInput[]
   events?: RecordingEvent[]
 }
 
@@ -227,6 +228,8 @@ export interface HarnessApi {
     prepareAgy(folder: string, captureId: string): Promise<string>
     getMicDevice(): Promise<string | null>
     setMicDevice(deviceId: string | null): Promise<void>
+    /** Subscribes to DOM click and key input events captured from the Stage while recording. */
+    onInputEvent(listener: (event: CapturedRecordingInputEvent) => void): () => void
   }
   update: {
     /** Calls `listener` with the new version when an update is downloaded and ready to install. */

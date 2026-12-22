@@ -9,7 +9,7 @@ import type { Annotation, FrozenTree, OverlayAnnotationPayload, OverlayPin, RawR
 import { browserConsoleLevel, isUncaughtPageError } from '../shared/console'
 import type { DockLayout } from '../shared/dock-layout'
 import { AGENT_PORT_MESSAGE, IPC, type RecordingStopPayload, type StageBounds } from '../shared/protocol'
-import type { CaptureHostToMain, ContextPack, MainToCaptureHost } from '../shared/recording'
+import type { CapturedRecordingInputEvent, CaptureHostToMain, ContextPack, MainToCaptureHost } from '../shared/recording'
 import type { RunCommand, SavedRunCommands } from '../shared/run-commands'
 import type { StageUrlEntry } from '../shared/stage-urls'
 import {
@@ -19,6 +19,7 @@ import {
   REMOVE_ANNOTATE_OVERLAY_SCRIPT,
 } from './annotate-overlay'
 import { createProjectStore, projectDir } from './project-store'
+import { buildRecordingEventsScript, REMOVE_RECORDING_EVENTS_SCRIPT } from './recording-events'
 import { createRunCommandManager } from './run-commands'
 import { listProjectFiles } from './project-files'
 import { isServing } from './server-probe'
@@ -77,6 +78,7 @@ function createWindow(agentHost: Electron.UtilityProcess): {
   window: BrowserWindow
   getStageViewport(): StageBounds
   captureStageStill(): Promise<string | null>
+  setRecordingActive(active: boolean): void
 } {
   const window = new BrowserWindow({
     width: 1440,
@@ -97,7 +99,9 @@ function createWindow(agentHost: Electron.UtilityProcess): {
   let annotateActive = false
   let annotatePopoverOpen = false
   let annotatePins: OverlayPin[] = []
+  let recordingActive = false
   const annotateToken = `__HARNESS_ANNOTATE_${randomBytes(8).toString('hex')}__:`
+  const recordingToken = `__HARNESS_RECORD_${randomBytes(8).toString('hex')}__:`
   const sourceMapReader = createDebuggerSourceMapReader(stage.webContents)
   stage.setBounds(hidden)
 
@@ -116,6 +120,18 @@ function createWindow(agentHost: Electron.UtilityProcess): {
     void stage.webContents.executeJavaScript(buildAnnotateOverlayScript(annotateToken, annotatePins)).catch(() => undefined)
   }
 
+  const injectRecordingEvents = () => {
+    if (!stageLoaded || !recordingActive) return
+    void stage.webContents.executeJavaScript(buildRecordingEventsScript(recordingToken)).catch(() => undefined)
+  }
+
+  const setRecordingActive = (active: boolean) => {
+    recordingActive = active
+    if (!stageLoaded) return
+    if (active) injectRecordingEvents()
+    else void stage.webContents.executeJavaScript(REMOVE_RECORDING_EVENTS_SCRIPT).catch(() => undefined)
+  }
+
   const stopAnnotate = () => {
     annotateActive = false
     annotatePopoverOpen = false
@@ -127,6 +143,7 @@ function createWindow(agentHost: Electron.UtilityProcess): {
   }
 
   stage.webContents.on('did-finish-load', () => {
+    if (recordingActive) injectRecordingEvents()
     if (!annotateActive) return
     annotatePopoverOpen = false
     injectAnnotateOverlay()
@@ -142,6 +159,18 @@ function createWindow(agentHost: Electron.UtilityProcess): {
   stage.webContents.on('console-message', (details) => {
     const message = details.message
     if (typeof message !== 'string') return
+    if (message.startsWith(recordingToken)) {
+      let inputEvent: CapturedRecordingInputEvent
+      try {
+        inputEvent = JSON.parse(message.slice(recordingToken.length)) as CapturedRecordingInputEvent
+      } catch {
+        return
+      }
+      if (inputEvent && (inputEvent.kind === 'click' || inputEvent.kind === 'key')) {
+        if (!window.isDestroyed()) window.webContents.send(IPC.recordingInputEvent, inputEvent)
+      }
+      return
+    }
     if (!message.startsWith(annotateToken)) {
       if (!window.isDestroyed()) {
         const level = browserConsoleLevel(details.level)
@@ -303,6 +332,7 @@ function createWindow(agentHost: Electron.UtilityProcess): {
       const still = await stage.webContents.capturePage()
       return still.toDataURL()
     },
+    setRecordingActive,
   }
 }
 
@@ -340,22 +370,26 @@ void app.whenReady().then(() => {
 
   const agentHost = startAgentHost(userData)
   const captureHost = startCaptureHost()
-  const { window, getStageViewport, captureStageStill } = createWindow(agentHost)
+  const { window, getStageViewport, captureStageStill, setRecordingActive } = createWindow(agentHost)
   const capturesDirFor = (folder: string) => join(projectDir(userData, folder), 'captures')
 
-  ipcMain.handle(IPC.recordingStart, (_event, folder: string) => ({
-    captureId: `cap-${Date.now()}-${randomBytes(3).toString('hex')}`,
-    sourceId: window.getMediaSourceId(),
-    cropBounds: getStageViewport(),
-    capturesDir: capturesDirFor(folder),
-  }))
+  ipcMain.handle(IPC.recordingStart, (_event, folder: string) => {
+    setRecordingActive(true)
+    return {
+      captureId: `cap-${Date.now()}-${randomBytes(3).toString('hex')}`,
+      sourceId: window.getMediaSourceId(),
+      cropBounds: getStageViewport(),
+      capturesDir: capturesDirFor(folder),
+    }
+  })
   ipcMain.handle(IPC.recordingCaptureStill, () => captureStageStill())
   ipcMain.handle(IPC.recordingGetMicDevice, () => projects.loadMicDeviceId())
   ipcMain.handle(IPC.recordingSetMicDevice, (_event, deviceId: string | null) =>
     projects.saveMicDeviceId(deviceId),
   )
-  ipcMain.handle(IPC.recordingStop, (_event, payload: RecordingStopPayload) =>
-    captureHost.buildPack({
+  ipcMain.handle(IPC.recordingStop, (_event, payload: RecordingStopPayload) => {
+    setRecordingActive(false)
+    return captureHost.buildPack({
       captureId: payload.captureId,
       capturesDir: capturesDirFor(payload.folder),
       modelsDir: join(userData, 'models'),
@@ -365,8 +399,8 @@ void app.whenReady().then(() => {
       ...(payload.wavBytes ? { wavBytes: payload.wavBytes } : {}),
       ...(payload.stillFrames ? { stillFrames: payload.stillFrames } : {}),
       ...(payload.events ? { events: payload.events } : {}),
-    }),
-  )
+    })
+  })
   ipcMain.handle(IPC.recordingDiscard, (_event, folder: string, captureId: string) => {
     const target = join(capturesDirFor(folder), captureId)
     if (existsSync(target)) rmSync(target, { recursive: true, force: true })

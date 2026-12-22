@@ -2,10 +2,41 @@
 
 export type KeyframeReason = 'first' | 'last' | 'scene' | 'event'
 
+export interface ClickRing {
+  x: number
+  y: number
+  viewportWidth?: number
+  viewportHeight?: number
+}
+
 export interface RecordingEvent {
   timeSec: number
   kind: 'click' | 'key' | 'note'
   label?: string
+  /** CSS selector of the interacted element (web input capture). */
+  selector?: string
+  /** Click coordinates in CSS pixels relative to the Stage viewport. */
+  x?: number
+  y?: number
+  /** Stage viewport size in CSS pixels at event time (scales click rings onto keyframes). */
+  viewportWidth?: number
+  viewportHeight?: number
+}
+
+/** Input event payload emitted by the injected Stage listener before the renderer stamps `timeSec`. */
+export type CapturedRecordingInputEvent = Omit<RecordingEvent, 'timeSec'>
+
+export interface EventKeyframeSlot {
+  timeSec: number
+  phase: 'before' | 'after'
+  event: RecordingEvent
+}
+
+export interface StillFrameInput {
+  timeSec: number
+  dataUrl: string
+  reason?: KeyframeReason
+  clickRing?: ClickRing
 }
 
 export interface TranscriptSegment {
@@ -48,11 +79,15 @@ export interface KeyframeCandidate {
   signature: Uint8Array
   sourcePath?: string
   dataUrl?: string
+  /** Optional click coordinates to draw a ring onto this keyframe when saved. */
+  clickRing?: ClickRing
 }
 
 export const MAX_CONTEXT_PACK_KEYFRAMES = 20
 export const SCENE_CHANGE_THRESHOLD = 0.1
 export const KEYFRAME_MAX_WIDTH = 1280
+/** Offset before/after each input event when sampling event-driven keyframes. */
+export const EVENT_KEYFRAME_OFFSET_SEC = 0.15
 /** Normalized byte-distance threshold below which consecutive frames count as near-duplicates. */
 export const DEDUPE_DISTANCE_THRESHOLD = 0.02
 export const DEFAULT_WHISPER_MODEL = 'ggml-base.en.bin'
@@ -157,15 +192,20 @@ export function selectKeyframes<T extends KeyframeCandidate>(
   const last = { ...sorted.at(-1)!, reason: 'last' as const }
 
   // Dedupe interior frames against the previously kept frame (and keep `last` unconditionally).
+  // Preserve frames carrying a distinct clickRing even when the underlying pixels are unchanged.
+  const sameClickRing = (a?: ClickRing, b?: ClickRing) =>
+    a?.x === b?.x && a?.y === b?.y && Boolean(a) === Boolean(b)
   const deduped: T[] = [first]
   for (let i = 1; i < sorted.length - 1; i++) {
     const candidate = sorted[i]!
     const prev = deduped.at(-1)!
-    if (signatureDistance(prev.signature, candidate.signature) >= dedupeThreshold) {
+    const hasNewRing = Boolean(candidate.clickRing) && !sameClickRing(prev.clickRing, candidate.clickRing)
+    if (hasNewRing || signatureDistance(prev.signature, candidate.signature) >= dedupeThreshold) {
       deduped.push(candidate)
     }
   }
-  if (signatureDistance(deduped.at(-1)!.signature, last.signature) >= dedupeThreshold) {
+  const hasLastRing = Boolean(last.clickRing) && !sameClickRing(deduped.at(-1)!.clickRing, last.clickRing)
+  if (hasLastRing || signatureDistance(deduped.at(-1)!.signature, last.signature) >= dedupeThreshold) {
     deduped.push(last)
   }
 
@@ -183,6 +223,35 @@ export function selectKeyframes<T extends KeyframeCandidate>(
   }
   sampled.push(deduped.at(-1)!)
   return sampled
+}
+
+/** Computes clamped before/after keyframe timestamps for click and key input events. */
+export function computeEventKeyframeTimes(
+  events: readonly RecordingEvent[],
+  durationSec: number,
+  offsetSec = EVENT_KEYFRAME_OFFSET_SEC,
+): EventKeyframeSlot[] {
+  const safeDuration = Math.max(0, Number.isFinite(durationSec) ? durationSec : 0)
+  const safeOffset = Math.max(0, Number.isFinite(offsetSec) ? offsetSec : EVENT_KEYFRAME_OFFSET_SEC)
+  const slots: EventKeyframeSlot[] = []
+  for (const event of events) {
+    if (event.kind !== 'click' && event.kind !== 'key') continue
+    const t = Math.max(0, Math.min(safeDuration, Number.isFinite(event.timeSec) ? event.timeSec : 0))
+    slots.push({ timeSec: Math.max(0, t - safeOffset), phase: 'before', event })
+    slots.push({ timeSec: Math.min(safeDuration, t + safeOffset), phase: 'after', event })
+  }
+  return slots.sort((a, b) => a.timeSec - b.timeSec || (a.phase === 'before' ? -1 : 1))
+}
+
+/** Formats an input event's human-readable detail (element label/selector + optional coordinates). */
+export function formatEventLabel(event: RecordingEvent): string {
+  const parts: string[] = []
+  if (event.label) parts.push(event.label)
+  if (event.selector && !event.label?.includes(event.selector)) parts.push(`\`${event.selector}\``)
+  if (event.kind === 'click' && typeof event.x === 'number' && typeof event.y === 'number') {
+    parts.push(`at (${Math.round(event.x)}, ${Math.round(event.y)})`)
+  }
+  return parts.join(' ')
 }
 
 /** Renders a deterministic `context.md` aligning keyframes, transcript, and input events on one clock. */
@@ -215,7 +284,8 @@ export function buildContextMarkdown(input: {
     })
   }
   for (const ev of input.events) {
-    const detail = ev.label ? ` — ${ev.label}` : ''
+    const formatted = formatEventLabel(ev)
+    const detail = formatted ? ` — ${formatted}` : ''
     timeline.push({
       timeSec: ev.timeSec,
       order: 1,
@@ -275,7 +345,7 @@ export type MainToCaptureHost = {
   url?: string
   videoBytes?: Uint8Array
   wavBytes?: Uint8Array
-  stillFrames?: { timeSec: number; dataUrl: string }[]
+  stillFrames?: StillFrameInput[]
   events?: RecordingEvent[]
   transcript?: TranscriptSegment[]
 }

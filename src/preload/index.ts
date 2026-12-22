@@ -2,6 +2,7 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type { LiveAnnotateEvent } from '../shared/annotations'
 import { AGENT_PORT_MESSAGE, IPC, type HarnessApi, type StageConsoleEvent } from '../shared/protocol'
+import type { CapturedRecordingInputEvent } from '../shared/recording'
 import type { RunCommandEvent } from '../shared/run-commands'
 
 const api: HarnessApi = {
@@ -73,6 +74,13 @@ const api: HarnessApi = {
     prepareAgy: (folder, captureId) => ipcRenderer.invoke(IPC.recordingPrepareAgy, folder, captureId),
     getMicDevice: () => ipcRenderer.invoke(IPC.recordingGetMicDevice),
     setMicDevice: (deviceId) => ipcRenderer.invoke(IPC.recordingSetMicDevice, deviceId),
+    onInputEvent: (listener) => {
+      const handler = (_event: Electron.IpcRendererEvent, payload: CapturedRecordingInputEvent) => listener(payload)
+      ipcRenderer.on(IPC.recordingInputEvent, handler)
+      return () => {
+        ipcRenderer.removeListener(IPC.recordingInputEvent, handler)
+      }
+    },
   },
   update: {
     onReady: (listener) => {

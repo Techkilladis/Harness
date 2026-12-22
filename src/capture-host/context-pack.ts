@@ -7,15 +7,20 @@ import { join } from 'node:path'
 import { promisify } from 'node:util'
 import {
   buildContextMarkdown,
+  computeEventKeyframeTimes,
   KEYFRAME_MAX_WIDTH,
   SCENE_CHANGE_THRESHOLD,
   selectKeyframes,
+  type ClickRing,
   type ContextPack,
+  type EventKeyframeSlot,
   type KeyframeCandidate,
   type RecordingEvent,
   type RecordingKeyframe,
+  type StillFrameInput,
   type TranscriptSegment,
 } from '../shared/recording'
+import { drawClickRingOnPng } from './click-ring'
 import { createWhisperTranscriber, type WhisperTranscriber } from './whisper'
 
 const execFileAsync = promisify(execFile)
@@ -51,6 +56,12 @@ export interface FfmpegRunner {
     outDir: string
     durationSec: number
     threshold: number
+    maxWidth: number
+  }): Promise<KeyframeCandidate[]>
+  extractEventFrames?(input: {
+    videoPath: string
+    outDir: string
+    slots: readonly EventKeyframeSlot[]
     maxWidth: number
   }): Promise<KeyframeCandidate[]>
 }
@@ -127,6 +138,49 @@ export function createFfmpegRunner(ffmpegPath = resolveFfmpegPath()): FfmpegRunn
       }
       return candidates
     },
+    async extractEventFrames({ videoPath, outDir, slots, maxWidth }) {
+      if (slots.length === 0) return []
+      const tempDir = join(outDir, '.frames-tmp')
+      mkdirSync(tempDir, { recursive: true })
+      const candidates: KeyframeCandidate[] = []
+      for (let i = 0; i < slots.length; i++) {
+        const slot = slots[i]!
+        const outPath = join(tempDir, `event-${String(i + 1).padStart(4, '0')}.png`)
+        await execFileAsync(ffmpegPath, [
+          '-y',
+          '-ss',
+          slot.timeSec.toFixed(3),
+          '-i',
+          videoPath,
+          '-vf',
+          `scale='min(${maxWidth}\\,iw)':-2`,
+          '-vframes',
+          '1',
+          outPath,
+        ]).catch(() => undefined)
+        if (!existsSync(outPath)) continue
+        const bytes = readFileSync(outPath)
+        const clickRing = clickRingFromEvent(slot.event)
+        candidates.push({
+          timeSec: slot.timeSec,
+          reason: 'event',
+          signature: bufferSignature(bytes),
+          sourcePath: outPath,
+          ...(clickRing ? { clickRing } : {}),
+        })
+      }
+      return candidates
+    },
+  }
+}
+
+function clickRingFromEvent(event: RecordingEvent): ClickRing | undefined {
+  if (event.kind !== 'click' || typeof event.x !== 'number' || typeof event.y !== 'number') return undefined
+  return {
+    x: event.x,
+    y: event.y,
+    ...(typeof event.viewportWidth === 'number' ? { viewportWidth: event.viewportWidth } : {}),
+    ...(typeof event.viewportHeight === 'number' ? { viewportHeight: event.viewportHeight } : {}),
   }
 }
 
@@ -151,7 +205,7 @@ export interface BuildContextPackOptions {
   url?: string
   videoBytes?: Uint8Array
   wavBytes?: Uint8Array
-  stillFrames?: { timeSec: number; dataUrl: string }[]
+  stillFrames?: StillFrameInput[]
   events?: RecordingEvent[]
   transcript?: TranscriptSegment[]
   ffmpegRunner?: FfmpegRunner
@@ -167,7 +221,8 @@ export async function buildContextPack(options: BuildContextPackOptions): Promis
   const videoPath = saveMediaBytes(packDir, 'raw.webm', options.videoBytes)
   const audioPath = saveMediaBytes(packDir, 'audio.wav', options.wavBytes)
 
-  const events = options.events ?? []
+  const events = [...(options.events ?? [])].sort((a, b) => a.timeSec - b.timeSec)
+  const eventSlots = computeEventKeyframeTimes(events, options.durationSec)
   let transcript = options.transcript ?? []
   let whisperNote: string | undefined
   let ffmpegNote: string | undefined
@@ -197,6 +252,15 @@ export async function buildContextPack(options: BuildContextPackOptions): Promis
           threshold: SCENE_CHANGE_THRESHOLD,
           maxWidth: KEYFRAME_MAX_WIDTH,
         })
+        if (eventSlots.length > 0 && runner.extractEventFrames) {
+          const eventFrames = await runner.extractEventFrames({
+            videoPath,
+            outDir: packDir,
+            slots: eventSlots,
+            maxWidth: KEYFRAME_MAX_WIDTH,
+          })
+          candidates.push(...eventFrames)
+        }
       } catch {
         ffmpegNote = 'ffmpeg unavailable; scene-change keyframes skipped'
       }
@@ -209,9 +273,10 @@ export async function buildContextPack(options: BuildContextPackOptions): Promis
         if (!bytes) continue
         candidates.push({
           timeSec: frame.timeSec,
-          reason: i === 0 ? 'first' : i === options.stillFrames.length - 1 ? 'last' : 'scene',
+          reason: frame.reason ?? (i === 0 ? 'first' : i === options.stillFrames.length - 1 ? 'last' : 'scene'),
           signature: bufferSignature(bytes),
           dataUrl: frame.dataUrl,
+          ...(frame.clickRing ? { clickRing: frame.clickRing } : {}),
         })
       }
       if (ffmpegNote) ffmpegNote = 'ffmpeg unavailable; used Stage still keyframes'
@@ -222,14 +287,17 @@ export async function buildContextPack(options: BuildContextPackOptions): Promis
       const cand = selected[i]!
       const filename = `keyframe-${String(i + 1).padStart(2, '0')}.png`
       const destPath = join(packDir, filename)
-      let dataUrl = cand.dataUrl
+      let bytes: Uint8Array | null = null
       if (cand.sourcePath && existsSync(cand.sourcePath)) {
-        const bytes = readFileSync(cand.sourcePath)
-        writeFileSync(destPath, bytes)
-        dataUrl = `data:image/png;base64,${bytes.toString('base64')}`
+        bytes = new Uint8Array(readFileSync(cand.sourcePath))
       } else if (cand.dataUrl) {
-        const bytes = decodeDataUrl(cand.dataUrl)
-        if (bytes) writeFileSync(destPath, bytes)
+        bytes = decodeDataUrl(cand.dataUrl)
+      }
+      let dataUrl = cand.dataUrl
+      if (bytes) {
+        const finalBytes = cand.clickRing ? drawClickRingOnPng(bytes, cand.clickRing) : bytes
+        writeFileSync(destPath, finalBytes)
+        dataUrl = `data:image/png;base64,${Buffer.from(finalBytes).toString('base64')}`
       }
       keyframes.push({
         filename,
