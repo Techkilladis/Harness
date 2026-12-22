@@ -104,3 +104,83 @@ test('Canvas tracer: switches mode, renders sandboxed frames, pans/zooms, reload
   await expect(second.window.getByRole('button', { name: 'Canvas' })).toHaveAttribute('aria-pressed', 'true')
   await second.harness.close()
 })
+
+test('Board layout: drag writes board.json, Agent edits picked up, unpositioned auto-places right, Ctrl+Z / Ctrl+Shift+Z undo and redo', async () => {
+  const userData = tempDir()
+  const folder = tempDir()
+  cpSync(fixtureDesignDir, join(folder, 'design'), { recursive: true })
+  const boardPath = join(folder, 'design', 'board.json')
+
+  const { harness, window: win } = await openProject(undefined, 'Claude', { userData, folder })
+  try {
+    await win.getByRole('button', { name: 'Canvas' }).click()
+    const canvas = win.getByRole('region', { name: 'Design Canvas' })
+    await expect(canvas).toBeVisible()
+
+    const homeCard = canvas.locator('[data-frame-name="home.html"]')
+    const homeHandle = homeCard.locator('[data-frame-handle="home.html"]')
+    await expect(homeCard).toBeVisible()
+
+    // Zero-delta click on frame header must not create board.json
+    const initialHandleBox = await homeHandle.boundingBox()
+    expect(initialHandleBox).not.toBeNull()
+    await win.mouse.click(initialHandleBox!.x + 20, initialHandleBox!.y + initialHandleBox!.height / 2)
+    await new Promise((r) => setTimeout(r, 200))
+    expect(existsSync(boardPath)).toBe(false)
+
+    // Drag home.html at default zoom (0.5): moving 100px right and 40px down in screen space = +200, +80 in board space
+    const zoom = Number(await canvas.getAttribute('data-zoom'))
+    expect(zoom).toBe(0.5)
+    const startX = initialHandleBox!.x + 20
+    const startY = initialHandleBox!.y + initialHandleBox!.height / 2
+    await win.mouse.move(startX, startY)
+    await win.mouse.down()
+    await win.mouse.move(startX + 100, startY + 40, { steps: 5 })
+    await win.mouse.up()
+
+    await expect.poll(() => existsSync(boardPath), { timeout: 5000 }).toBe(true)
+    await expect
+      .poll(() => JSON.parse(readFileSync(boardPath, 'utf8')).positions['home.html'], { timeout: 5000 })
+      .toEqual({ x: 200, y: 80 })
+    await expect(homeCard).toHaveCSS('left', '200px')
+    await expect(homeCard).toHaveCSS('top', '80px')
+
+    // Ctrl+Z undoes the move and writes board.json back to (0, 0)
+    await win.keyboard.press('Control+z')
+    await expect(homeCard).toHaveCSS('left', '0px')
+    await expect(homeCard).toHaveCSS('top', '0px')
+    await expect
+      .poll(() => JSON.parse(readFileSync(boardPath, 'utf8')).positions['home.html'], { timeout: 5000 })
+      .toEqual({ x: 0, y: 0 })
+
+    // Ctrl+Shift+Z redoes the move and writes board.json back to (200, 80)
+    await win.keyboard.press('Control+Shift+Z')
+    await expect(homeCard).toHaveCSS('left', '200px')
+    await expect(homeCard).toHaveCSS('top', '80px')
+    await expect
+      .poll(() => JSON.parse(readFileSync(boardPath, 'utf8')).positions['home.html'], { timeout: 5000 })
+      .toEqual({ x: 200, y: 80 })
+
+    // Agent editing board.json externally is picked up by the board
+    writeFileSync(
+      boardPath,
+      JSON.stringify({ positions: { 'home.html': { x: 320, y: 140 } } }, null, 2),
+      'utf8',
+    )
+    await expect(homeCard).toHaveCSS('left', '320px', { timeout: 5000 })
+    await expect(homeCard).toHaveCSS('top', '140px', { timeout: 5000 })
+
+    // Adding an unpositioned frame auto-places it to the right of home.html (320 + 1440 = 1760)
+    writeFileSync(
+      join(folder, 'design', 'extra.html'),
+      '<meta name="harness:frame" content="width=400"><h1>Extra</h1>',
+      'utf8',
+    )
+    const extraCard = canvas.locator('[data-frame-name="extra.html"]')
+    await expect(extraCard).toBeVisible({ timeout: 5000 })
+    const extraLeft = await extraCard.evaluate((el) => Number.parseFloat((el as HTMLElement).style.left))
+    expect(extraLeft).toBeGreaterThan(320 + 1440)
+  } finally {
+    await harness.close()
+  }
+})

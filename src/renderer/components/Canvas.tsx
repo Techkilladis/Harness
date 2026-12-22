@@ -1,6 +1,18 @@
 import { Minus, Plus, RotateCcw } from 'lucide-react'
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
-import { DEFAULT_FRAME_HEIGHT, frameUrl, type CanvasBridgeMessage, type CanvasFrame } from '../../shared/canvas'
+import {
+  createCanvasHistory,
+  DEFAULT_FRAME_HEIGHT,
+  frameUrl,
+  pushCanvasHistory,
+  redoCanvasHistory,
+  roundPosition,
+  undoCanvasHistory,
+  type CanvasBridgeMessage,
+  type CanvasFrame,
+  type CanvasHistory,
+  type FramePosition,
+} from '../../shared/canvas'
 
 const MIN_ZOOM = 0.15
 const MAX_ZOOM = 3
@@ -12,8 +24,25 @@ function clampZoom(zoom: number): number {
   return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Number(zoom.toFixed(3))))
 }
 
+function isEditableTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false
+  return target.isContentEditable || target.matches('input, textarea, select')
+}
+
 interface CanvasProps {
   folder: string | null
+}
+
+interface FrameDragState {
+  frame: string
+  pointerId: number
+  startX: number
+  startY: number
+  originX: number
+  originY: number
+  currentX: number
+  currentY: number
+  zoom: number
 }
 
 /** Pan/zoom board displaying `<project>/design/*.html` as sandboxed iframes (opaque origin, scripts on). */
@@ -25,12 +54,20 @@ export function Canvas({ folder }: CanvasProps) {
   const boardRef = useRef<HTMLDivElement>(null)
   const iframeRefs = useRef<Map<string, HTMLIFrameElement>>(new Map())
   const dragRef = useRef<{ startX: number; startY: number; panX: number; panY: number } | null>(null)
+  const frameDragRef = useRef<FrameDragState | null>(null)
+  const pendingFramesRef = useRef<CanvasFrame[] | null>(null)
+  const historyRef = useRef<CanvasHistory>(createCanvasHistory())
   const [panning, setPanning] = useState(false)
+  const [draggingFrame, setDraggingFrame] = useState<string | null>(null)
 
   useEffect(() => {
     setFrames([])
     setHeights({})
     setPointerFiles([])
+    historyRef.current = createCanvasHistory()
+    frameDragRef.current = null
+    pendingFramesRef.current = null
+    setDraggingFrame(null)
     if (!folder) return
     let active = true
     void window.harness.canvas.open(folder).then((result) => {
@@ -40,6 +77,10 @@ export function Canvas({ folder }: CanvasProps) {
     })
     const unsubscribe = window.harness.canvas.onChanged((nextFrames) => {
       if (!active) return
+      if (frameDragRef.current) {
+        pendingFramesRef.current = nextFrames
+        return
+      }
       setFrames(nextFrames)
     })
     return () => {
@@ -47,6 +88,29 @@ export function Canvas({ folder }: CanvasProps) {
       unsubscribe()
       window.harness.canvas.close()
     }
+  }, [folder])
+
+  useEffect(() => {
+    if (!folder) return
+    const applyPosition = (frameName: string, pos: FramePosition) => {
+      setFrames((prev) => prev.map((f) => (f.name === frameName ? { ...f, x: pos.x, y: pos.y } : f)))
+      void window.harness.canvas.savePositions(folder, { [frameName]: pos })
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey) return
+      if (event.key.toLowerCase() !== 'z') return
+      if (isEditableTarget(event.target) || isEditableTarget(document.activeElement)) return
+      if (frameDragRef.current) return
+      const result = event.shiftKey ? redoCanvasHistory(historyRef.current) : undoCanvasHistory(historyRef.current)
+      if (!result.entry) return
+      event.preventDefault()
+      historyRef.current = result.history
+      if (result.entry.kind === 'move') {
+        applyPosition(result.entry.frame, event.shiftKey ? result.entry.to : result.entry.from)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
   }, [folder])
 
   useEffect(() => {
@@ -121,6 +185,69 @@ export function Canvas({ folder }: CanvasProps) {
     }
   }
 
+  function handleFramePointerDown(event: ReactPointerEvent<HTMLDivElement>, frame: CanvasFrame) {
+    if (event.button !== 0 || !folder) return
+    event.stopPropagation()
+    event.currentTarget.setPointerCapture(event.pointerId)
+    frameDragRef.current = {
+      frame: frame.name,
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      originX: frame.x,
+      originY: frame.y,
+      currentX: frame.x,
+      currentY: frame.y,
+      zoom: view.zoom,
+    }
+    setDraggingFrame(frame.name)
+  }
+
+  function handleFramePointerMove(event: ReactPointerEvent<HTMLDivElement>) {
+    const drag = frameDragRef.current
+    if (!drag || drag.pointerId !== event.pointerId) return
+    event.stopPropagation()
+    const next = roundPosition({
+      x: drag.originX + (event.clientX - drag.startX) / drag.zoom,
+      y: drag.originY + (event.clientY - drag.startY) / drag.zoom,
+    })
+    drag.currentX = next.x
+    drag.currentY = next.y
+    setFrames((prev) => prev.map((f) => (f.name === drag.frame ? { ...f, x: next.x, y: next.y } : f)))
+  }
+
+  function handleFramePointerUp(event: ReactPointerEvent<HTMLDivElement>) {
+    const drag = frameDragRef.current
+    if (!drag || drag.pointerId !== event.pointerId) return
+    event.stopPropagation()
+    frameDragRef.current = null
+    setDraggingFrame(null)
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId)
+    }
+    const moved = drag.currentX !== drag.originX || drag.currentY !== drag.originY
+    if (moved && folder) {
+      historyRef.current = pushCanvasHistory(historyRef.current, {
+        kind: 'move',
+        frame: drag.frame,
+        from: { x: drag.originX, y: drag.originY },
+        to: { x: drag.currentX, y: drag.currentY },
+      })
+      void window.harness.canvas.savePositions(folder, {
+        [drag.frame]: { x: drag.currentX, y: drag.currentY },
+      })
+    }
+    if (pendingFramesRef.current) {
+      const pending = pendingFramesRef.current
+      pendingFramesRef.current = null
+      setFrames(
+        moved
+          ? pending.map((f) => (f.name === drag.frame ? { ...f, x: drag.currentX, y: drag.currentY } : f))
+          : pending,
+      )
+    }
+  }
+
   function resetView() {
     setView({ zoom: 1, pan: { x: 40, y: 40 } })
   }
@@ -134,7 +261,7 @@ export function Canvas({ folder }: CanvasProps) {
   return (
     <div
       ref={boardRef}
-      className={`canvas-board${panning ? ' panning' : ''}`}
+      className={`canvas-board${panning ? ' panning' : ''}${draggingFrame ? ' dragging-frame' : ''}`}
       role="region"
       aria-label="Design Canvas"
       data-zoom={view.zoom}
@@ -183,7 +310,14 @@ export function Canvas({ folder }: CanvasProps) {
                 data-frame-height={height}
                 style={{ left: frame.x, top: frame.y, width: frame.width }}
               >
-                <div className="canvas-frame-header">
+                <div
+                  className={`canvas-frame-header${draggingFrame === frame.name ? ' dragging' : ''}`}
+                  data-frame-handle={frame.name}
+                  onPointerDown={(event) => handleFramePointerDown(event, frame)}
+                  onPointerMove={handleFramePointerMove}
+                  onPointerUp={handleFramePointerUp}
+                  onPointerCancel={handleFramePointerUp}
+                >
                   <span className="canvas-frame-title">{frame.name}</span>
                   <span className="canvas-frame-meta">{frame.width}px</span>
                 </div>

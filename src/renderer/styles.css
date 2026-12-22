@@ -3229,6 +3229,16 @@ details[open] > summary > .disclosure {
   font-size: 12px;
   line-height: 16px;
   color: var(--fg-2);
+  cursor: grab;
+  user-select: none;
+}
+
+.canvas-frame-header.dragging {
+  cursor: grabbing;
+}
+
+.canvas-board.dragging-frame .canvas-frame-iframe {
+  pointer-events: none;
 }
 
 .canvas-frame-title {
