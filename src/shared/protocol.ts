@@ -33,6 +33,7 @@ import type { LoggedEvent, TurnDiffEvent } from './event-log'
 import type { CapturedRecordingInputEvent, ContextPack, RecordingEvent, StillFrameInput } from './recording'
 import type { RunCommand, RunCommandEvent, RunCommandState, SavedRunCommands } from './run-commands'
 import type { StageUrlEntry } from './stage-urls'
+import type { WindowsStageEvent, WindowsWindowInfo } from './windows-stage'
 
 export type RendererToHost =
   | {
@@ -143,6 +144,12 @@ export const IPC = {
   runCommandsStopAll: 'run-commands:stop-all',
   runCommandsListStates: 'run-commands:list-states',
   runCommandsEvent: 'run-commands:event',
+  windowsStageList: 'windows-stage:list',
+  windowsStageAttach: 'windows-stage:attach',
+  windowsStageAttachPid: 'windows-stage:attach-pid',
+  windowsStageDetach: 'windows-stage:detach',
+  windowsStageSync: 'windows-stage:sync',
+  windowsStageEvent: 'windows-stage:event',
   recordingStart: 'recording:start',
   recordingCaptureStill: 'recording:capture-still',
   recordingStop: 'recording:stop',
@@ -269,6 +276,14 @@ export interface HarnessApi {
     stopAll(folder: string): Promise<void>
     listStates(folder: string): Promise<RunCommandState[]>
     onEvent(listener: (event: RunCommandEvent) => void): () => void
+  }
+  windowsStage: {
+    listWindows(): Promise<WindowsWindowInfo[]>
+    attach(window: WindowsWindowInfo): void
+    attachByPid(pid: number): Promise<WindowsWindowInfo | null>
+    detach(): void
+    sync(bounds: StageBounds, visible: boolean): void
+    onEvent(listener: (event: WindowsStageEvent) => void): () => void
   }
   recording: {
     start(folder: string): Promise<RecordingStartResult>

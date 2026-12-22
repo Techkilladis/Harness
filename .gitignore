@@ -7,4 +7,6 @@ playwright-report/
 .playwright-mcp/
 .claude/worktrees/
 .harness/tmp/
+test/fixtures/wpf/bin/
+test/fixtures/wpf/obj/
 *.log

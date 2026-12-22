@@ -28,6 +28,7 @@ import {
 import { cancelQueued, editQueued, enqueue, takeNext } from '../shared/prompt-queue'
 import type { ManualCanvasEdit, StageMode } from '../shared/canvas'
 import { findLocalUrls, markAllSeen, recordDetectedUrl, selectStageUrl, shouldAutoSwitch, type StageUrls } from '../shared/stage-urls'
+import type { WindowsStageStatus, WindowsWindowInfo } from '../shared/windows-stage'
 import {
   emptySavedRunCommands,
   toggleAutoStartId,
@@ -102,6 +103,10 @@ interface HarnessState {
   runCommands: SavedRunCommands
   runCommandSuggestions: RunCommand[]
   runCommandStates: Record<string, RunCommandState>
+  windowsTarget: WindowsWindowInfo | null
+  windowsStageStatus: WindowsStageStatus
+  windowsMirrorUrl: string | null
+  windowsStageReason: string | null
   consoleLogs: ConsoleLogEntry[]
   consoleOpen: boolean
   consoleHasError: boolean
@@ -217,6 +222,8 @@ interface HarnessState {
   clearAttachedFrames(panelId: string): void
   renameAttachedFrame(oldFile: string, newFile: string): void
   removeAttachedFrame(frameFile: string): void
+  attachWindowsWindow(win: WindowsWindowInfo): void
+  detachWindowsWindow(): void
 }
 
 const DEFAULT_AGENT_SETTINGS: Record<AgentId, AgentSettings> = {
@@ -334,6 +341,10 @@ export const useHarness = create<HarnessState>((set, get) => ({
   runCommands: emptySavedRunCommands(),
   runCommandSuggestions: [],
   runCommandStates: {},
+  windowsTarget: null,
+  windowsStageStatus: 'idle',
+  windowsMirrorUrl: null,
+  windowsStageReason: null,
   consoleLogs: [],
   consoleOpen: false,
   consoleHasError: false,
@@ -480,6 +491,16 @@ export const useHarness = create<HarnessState>((set, get) => ({
         const cmd = saved.commands.find((c) => c.id === id)
         if (!cmd || stateMap[id]?.status === 'running' || stateMap[id]?.status === 'attached') continue
         void window.harness.runCommands.start(folder, cmd)
+      }
+      if (saved.windowsTarget) {
+        const windows = await window.harness.windowsStage.listWindows()
+        if (get().project !== folder) return
+        const wantProc = saved.windowsTarget.processName.toLowerCase()
+        const wantTitle = saved.windowsTarget.title.toLowerCase()
+        const match = windows.find(
+          (w) => w.processName.toLowerCase() === wantProc && w.title.toLowerCase() === wantTitle,
+        )
+        if (match) get().attachWindowsWindow(match)
       }
     })
   },
@@ -1287,6 +1308,34 @@ export const useHarness = create<HarnessState>((set, get) => ({
     })
   },
 
+  attachWindowsWindow(win) {
+    set((state) => ({
+      windowsTarget: win,
+      windowsStageStatus: 'tracking',
+      windowsMirrorUrl: null,
+      windowsStageReason: null,
+      runCommands: {
+        ...state.runCommands,
+        windowsTarget: { processName: win.processName, title: win.title },
+      },
+    }))
+    window.harness.windowsStage.attach(win)
+  },
+
+  detachWindowsWindow() {
+    set((state) => ({
+      windowsTarget: null,
+      windowsStageStatus: 'idle',
+      windowsMirrorUrl: null,
+      windowsStageReason: null,
+      runCommands: {
+        ...state.runCommands,
+        windowsTarget: null,
+      },
+    }))
+    window.harness.windowsStage.detach()
+  },
+
   renameAttachedFrame(oldFile, newFile) {
     if (oldFile === newFile) return
     const oldName = oldFile.replace(/^design\//, '')
@@ -1584,6 +1633,19 @@ window.harness.runCommands.onEvent((event) => {
       const error = `Run Command "${source}" exited with code ${code}`
       useHarness.getState().appendConsoleLog(source, 'error', error)
       useHarness.getState().reportCrash(source, error)
+      if (failedCmd?.kind === 'windows') useHarness.getState().detachWindowsWindow()
+    } else if (event.state.status === 'running' && event.state.pid !== undefined) {
+      const cmd = state.runCommands.commands.find((c) => c.id === event.state.id)
+      if (cmd?.kind === 'windows') {
+        void window.harness.windowsStage.attachByPid(event.state.pid).then((win) => {
+          if (win && useHarness.getState().project === event.folder) {
+            useHarness.getState().attachWindowsWindow(win)
+          }
+        })
+      }
+    } else if (event.state.status === 'stopped') {
+      const cmd = state.runCommands.commands.find((c) => c.id === event.state.id)
+      if (cmd?.kind === 'windows') useHarness.getState().detachWindowsWindow()
     }
     return
   }
@@ -1604,4 +1666,26 @@ window.harness.stage.onConsoleEvent((event) => {
     return
   }
   state.reportCrash('browser', event.error)
+})
+
+window.harness.windowsStage.onEvent((event) => {
+  if (event.type === 'closed') {
+    const state = useHarness.getState()
+    const error = `Windows Target App "${event.window.title}" closed unexpectedly`
+    state.appendConsoleLog(event.window.processName || 'windows', 'error', error)
+    if (event.unexpected) state.reportCrash(event.window.processName || 'windows', error)
+    useHarness.setState({
+      windowsTarget: null,
+      windowsStageStatus: 'closed',
+      windowsMirrorUrl: null,
+      windowsStageReason: null,
+    })
+    return
+  }
+  useHarness.setState({
+    windowsStageStatus: event.status,
+    windowsMirrorUrl: event.mirrorDataUrl ?? null,
+    windowsStageReason: event.reason ?? null,
+    ...(event.window ? { windowsTarget: event.window } : {}),
+  })
 })

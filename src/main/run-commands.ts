@@ -1,8 +1,8 @@
 // Main-process lifecycle manager for per-project Run Commands (P2.6).
 // Tracks processes Harness started vs Target Apps the user attached to, so closing stops only what Harness started.
 import { spawn, type ChildProcess } from 'node:child_process'
-import { readFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { readdir, readFile } from 'node:fs/promises'
+import { join, relative } from 'node:path'
 import {
   suggestWebRunCommands,
   type RunCommand,
@@ -10,6 +10,29 @@ import {
   type RunCommandState,
 } from '../shared/run-commands'
 import { findLocalUrls } from '../shared/stage-urls'
+import { suggestWindowsRunCommands } from '../shared/windows-stage'
+
+const IGNORED_DIRS = new Set(['node_modules', '.git', 'bin', 'obj', 'dist', 'out'])
+
+async function findCsprojFiles(root: string, dir = root, depth = 0): Promise<string[]> {
+  if (depth > 2) return []
+  let entries
+  try {
+    entries = await readdir(dir, { withFileTypes: true })
+  } catch {
+    return []
+  }
+  const found: string[] = []
+  for (const entry of entries) {
+    if (entry.isDirectory()) {
+      if (IGNORED_DIRS.has(entry.name)) continue
+      found.push(...(await findCsprojFiles(root, join(dir, entry.name), depth + 1)))
+    } else if (entry.isFile() && /\.csproj$/i.test(entry.name)) {
+      found.push(relative(root, join(dir, entry.name)))
+    }
+  }
+  return found
+}
 
 export interface RunCommandManagerOptions {
   onEvent(event: RunCommandEvent): void
@@ -88,12 +111,15 @@ export function createRunCommandManager(options: RunCommandManagerOptions): RunC
 
   return {
     async suggest(folder) {
+      let web: RunCommand[] = []
       try {
         const raw = await readFile(join(folder, 'package.json'), 'utf8')
-        return suggestWebRunCommands(JSON.parse(raw))
+        web = suggestWebRunCommands(JSON.parse(raw))
       } catch {
-        return []
+        // no package.json or invalid JSON
       }
+      const windows = suggestWindowsRunCommands(await findCsprojFiles(folder))
+      return [...web, ...windows]
     },
 
     async start(folder, command) {

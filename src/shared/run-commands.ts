@@ -1,7 +1,9 @@
 // Per-project Run Commands (P2.6): suggested from package.json, confirmed once, started/stopped by Harness,
 // or attached to an already-running Target App.
 
-export type RunCommandKind = 'web' | 'service'
+import { normalizeSavedWindowsTarget, type SavedWindowsTarget } from './windows-stage'
+
+export type RunCommandKind = 'web' | 'service' | 'windows'
 
 export interface RunCommand {
   id: string
@@ -26,6 +28,8 @@ export interface SavedRunCommands {
   /** Commands that were running when the project closed; auto-started on reopen. */
   autoStartIds: string[]
   activeTargetId: string | null
+  /** Last attached native Windows Target App for re-attaching after restart. */
+  windowsTarget?: SavedWindowsTarget | null
 }
 
 export type RunCommandEvent =
@@ -39,7 +43,7 @@ const WEB_NAME_RE = /^(?:dev|start|serve|preview|storybook|web|app|client|fronte
 const SERVER_VALUE_RE = /\b(?:vite(?!\s+build)|next\s+dev|next\s+start|webpack\s+serve|astro\s+dev|remix\s+dev|nuxt\s+dev|storybook\s+dev|http-server|live-server|parcel|nodemon|tsx\s+watch)\b/i
 
 export function emptySavedRunCommands(): SavedRunCommands {
-  return { confirmed: false, commands: [], autoStartIds: [], activeTargetId: null }
+  return { confirmed: false, commands: [], autoStartIds: [], activeTargetId: null, windowsTarget: null }
 }
 
 export function normalizeSavedRunCommands(value: unknown): SavedRunCommands {
@@ -50,6 +54,7 @@ export function normalizeSavedRunCommands(value: unknown): SavedRunCommands {
     commands: Array.isArray(data.commands) ? data.commands : [],
     autoStartIds: Array.isArray(data.autoStartIds) ? data.autoStartIds : [],
     activeTargetId: typeof data.activeTargetId === 'string' ? data.activeTargetId : null,
+    windowsTarget: normalizeSavedWindowsTarget(data.windowsTarget),
   }
 }
 

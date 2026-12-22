@@ -1,4 +1,4 @@
-import { ChevronDown, Circle, Globe, Link2, MessageSquarePlus, Mic, MicOff, PanelLeft, PanelRight, Paperclip, Pause, Play, RotateCw, Square, Terminal, Trash2, X } from 'lucide-react'
+import { ChevronDown, Circle, Globe, Link2, MessageSquarePlus, Mic, MicOff, Monitor, PanelLeft, PanelRight, Paperclip, Pause, Play, RotateCw, Square, Terminal, Trash2, X } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { resolveAnnotationTarget, type OverlayPin } from '../../shared/annotations'
 import {
@@ -17,6 +17,7 @@ import {
 } from '../../shared/recording'
 import type { RunCommand } from '../../shared/run-commands'
 import type { StageUrlEntry } from '../../shared/stage-urls'
+import type { WindowsWindowInfo } from '../../shared/windows-stage'
 import { AGENT_NAMES } from '../agents'
 import { panelOptionLabel, useHarness } from '../store'
 import { Canvas } from './Canvas'
@@ -88,6 +89,14 @@ export function Stage() {
   const focusedPanelId = useHarness((s) => s.focusedPanelId)
   const sessionNames = useHarness((s) => s.sessionNames)
   const sessions = useHarness((s) => s.sessions)
+  const windowsTarget = useHarness((s) => s.windowsTarget)
+  const windowsStageStatus = useHarness((s) => s.windowsStageStatus)
+  const windowsMirrorUrl = useHarness((s) => s.windowsMirrorUrl)
+  const windowsStageReason = useHarness((s) => s.windowsStageReason)
+  const attachWindowsWindow = useHarness((s) => s.attachWindowsWindow)
+  const detachWindowsWindow = useHarness((s) => s.detachWindowsWindow)
+  const [winPickerOpen, setWinPickerOpen] = useState(false)
+  const [winList, setWinList] = useState<WindowsWindowInfo[]>([])
   const annotations = useHarness((s) => s.annotations)
   const annotationTargetPanelId = useHarness((s) => s.annotationTargetPanelId)
   const addAnnotation = useHarness((s) => s.addAnnotation)
@@ -172,13 +181,19 @@ export function Stage() {
   useLayoutEffect(() => {
     if (stageMode === 'canvas') {
       window.harness.stage.setBounds({ x: 0, y: 0, width: 0, height: 0 })
+      window.harness.windowsStage.sync({ x: 0, y: 0, width: 0, height: 0 }, false)
       return
     }
     const element = viewport.current
     if (!element) return
     const report = () => {
       const { x, y, width, height } = element.getBoundingClientRect()
-      window.harness.stage.setBounds({ x, y, width, height })
+      if (windowsTarget) {
+        window.harness.stage.setBounds({ x: 0, y: 0, width: 0, height: 0 })
+        window.harness.windowsStage.sync({ x, y, width, height }, !winPickerOpen && !runMenuOpen && !menuOpen)
+      } else {
+        window.harness.stage.setBounds({ x, y, width, height })
+      }
     }
     const observer = new ResizeObserver(report)
     observer.observe(element)
@@ -188,8 +203,9 @@ export function Stage() {
       observer.disconnect()
       window.removeEventListener('resize', report)
       window.harness.stage.setBounds({ x: 0, y: 0, width: 0, height: 0 })
+      window.harness.windowsStage.sync({ x: 0, y: 0, width: 0, height: 0 }, false)
     }
-  }, [stageMode])
+  }, [stageMode, windowsTarget, winPickerOpen, runMenuOpen, menuOpen])
 
   // An auto-loaded URL shows in the pill too.
   useEffect(() => {
@@ -770,6 +786,64 @@ export function Stage() {
             />
           )}
         </div>
+        <div className="windows-picker-anchor">
+          <button
+            type="button"
+            className={`icon-button windows-picker-toggle${windowsTarget ? ' active' : ''}`}
+            aria-label="Windows window picker"
+            aria-expanded={winPickerOpen}
+            title={windowsTarget ? `Attached: ${windowsTarget.title}` : 'Attach a Windows window'}
+            onClick={async () => {
+              if (winPickerOpen) {
+                setWinPickerOpen(false)
+                return
+              }
+              const list = await window.harness.windowsStage.listWindows()
+              setWinList(list)
+              setWinPickerOpen(true)
+            }}
+          >
+            <Monitor aria-hidden="true" />
+          </button>
+          {winPickerOpen && (
+            <div className="windows-picker-menu" role="menu" aria-label="Open windows">
+              {windowsTarget && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="windows-picker-item detach"
+                  onClick={() => {
+                    detachWindowsWindow()
+                    setWinPickerOpen(false)
+                  }}
+                >
+                  Detach “{windowsTarget.title}”
+                </button>
+              )}
+              {winList.length === 0 ? (
+                <div className="windows-picker-empty">No attachable windows found</div>
+              ) : (
+                winList.map((win) => (
+                  <button
+                    key={win.hwnd}
+                    type="button"
+                    role="menuitem"
+                    className="windows-picker-item"
+                    onClick={() => {
+                      attachWindowsWindow(win)
+                      setWinPickerOpen(false)
+                    }}
+                  >
+                    <span className="windows-picker-title">{win.title}</span>
+                    <span className="windows-picker-meta">
+                      {win.processName} · PID {win.pid}
+                    </span>
+                  </button>
+                ))
+              )}
+            </div>
+          )}
+        </div>
         {error && <span className="stage-error">{error}</span>}
         <button
           type="button"
@@ -905,6 +979,23 @@ export function Stage() {
       <div ref={viewport} className="stage-viewport">
         {stageMode === 'canvas' ? (
           <Canvas folder={project} />
+        ) : windowsTarget ? (
+          <div className="windows-stage-host" data-status={windowsStageStatus}>
+            {windowsStageStatus === 'too-small' || windowsStageStatus === 'mirror-fallback' ? (
+              <>
+                <div className="windows-stage-notice" role="status">
+                  {windowsStageStatus === 'too-small'
+                    ? 'Stage too small — showing view-only mirror'
+                    : `View-only mirror${windowsStageReason ? ` (${windowsStageReason})` : ''}`}
+                </div>
+                {windowsMirrorUrl && <img className="stage-still" src={windowsMirrorUrl} alt={windowsTarget.title} />}
+              </>
+            ) : (
+              <p className="windows-stage-placeholder">
+                Tracking <strong>{windowsTarget.title}</strong> ({windowsTarget.processName} · PID {windowsTarget.pid})
+              </p>
+            )}
+          </div>
         ) : (
           <>
             {still && <img className="stage-still" src={still} alt="" />}

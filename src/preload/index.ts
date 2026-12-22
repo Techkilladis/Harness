@@ -5,6 +5,7 @@ import type { CanvasFrame, DesignToken } from '../shared/canvas'
 import { AGENT_PORT_MESSAGE, IPC, type HarnessApi, type StageConsoleEvent } from '../shared/protocol'
 import type { CapturedRecordingInputEvent } from '../shared/recording'
 import type { RunCommandEvent } from '../shared/run-commands'
+import type { WindowsStageEvent } from '../shared/windows-stage'
 
 const api: HarnessApi = {
   pickProjectFolder: () => ipcRenderer.invoke(IPC.pickProject),
@@ -66,6 +67,20 @@ const api: HarnessApi = {
       ipcRenderer.on(IPC.runCommandsEvent, handler)
       return () => {
         ipcRenderer.removeListener(IPC.runCommandsEvent, handler)
+      }
+    },
+  },
+  windowsStage: {
+    listWindows: () => ipcRenderer.invoke(IPC.windowsStageList),
+    attach: (win) => ipcRenderer.send(IPC.windowsStageAttach, win),
+    attachByPid: (pid) => ipcRenderer.invoke(IPC.windowsStageAttachPid, pid),
+    detach: () => ipcRenderer.send(IPC.windowsStageDetach),
+    sync: (bounds, visible) => ipcRenderer.send(IPC.windowsStageSync, bounds, visible),
+    onEvent: (listener) => {
+      const handler = (_event: Electron.IpcRendererEvent, payload: WindowsStageEvent) => listener(payload)
+      ipcRenderer.on(IPC.windowsStageEvent, handler)
+      return () => {
+        ipcRenderer.removeListener(IPC.windowsStageEvent, handler)
       }
     },
   },

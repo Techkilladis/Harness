@@ -1,5 +1,5 @@
 // Main owns windows and the Stage, and brokers MessagePorts between renderers and the Agent host.
-import { app, BrowserWindow, dialog, ipcMain, MessageChannelMain, protocol, shell, utilityProcess, WebContentsView } from 'electron'
+import { app, BrowserWindow, desktopCapturer, dialog, ipcMain, MessageChannelMain, protocol, shell, utilityProcess, WebContentsView } from 'electron'
 import updaterPkg from 'electron-updater'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
@@ -13,6 +13,8 @@ import { AGENT_PORT_MESSAGE, IPC, type RecordingStopPayload, type StageBounds } 
 import type { CapturedRecordingInputEvent, CaptureHostToMain, ContextPack, MainToCaptureHost } from '../shared/recording'
 import type { RunCommand, SavedRunCommands } from '../shared/run-commands'
 import type { StageUrlEntry } from '../shared/stage-urls'
+import { windowBoundsToScreen, type WindowsWindowInfo } from '../shared/windows-stage'
+import { createWindowsOverlayController } from './windows-overlay'
 import {
   buildAnnotateOverlayScript,
   buildSetAnnotateVisibleScript,
@@ -587,6 +589,72 @@ void app.whenReady().then(() => {
   ipcMain.handle(IPC.runCommandsStopAll, (_event, folder: string) => runCommands.stopAll(folder))
   ipcMain.handle(IPC.runCommandsListStates, (_event, folder: string) => runCommands.getStates(folder))
 
+  let lastWindowsBounds: StageBounds = { x: 0, y: 0, width: 0, height: 0 }
+  let lastWindowsVisible = false
+  const windowsOverlay = createWindowsOverlayController({
+    captureMirror: async (target) => {
+      try {
+        const sources = await desktopCapturer.getSources({
+          types: ['window'],
+          thumbnailSize: { width: Math.max(1, target.bounds.width), height: Math.max(1, target.bounds.height) },
+        })
+        const match =
+          sources.find((s) => s.name === target.title) ??
+          sources.find((s) => s.name.toLowerCase().includes(target.title.toLowerCase()))
+        return match ? match.thumbnail.toDataURL() : null
+      } catch {
+        return null
+      }
+    },
+    onEvent: (event) => {
+      if (!window.isDestroyed()) window.webContents.send(IPC.windowsStageEvent, event)
+    },
+  })
+
+  const getOwnerHwnd = (): string => {
+    if (process.platform !== 'win32' || window.isDestroyed()) return '0x0'
+    const buf = window.getNativeWindowHandle()
+    const value = buf.length >= 8 ? buf.readBigUInt64LE(0) : BigInt(buf.readUInt32LE(0))
+    return `0x${value.toString(16)}`
+  }
+
+  const syncWindowsOverlay = () => {
+    if (window.isDestroyed() || !windowsOverlay.getActive()) return
+    const contentBounds = window.getContentBounds()
+    const screenBounds = windowBoundsToScreen(contentBounds, lastWindowsBounds)
+    void windowsOverlay.sync({
+      bounds: screenBounds,
+      ownerHwnd: getOwnerHwnd(),
+      harnessFocused: window.isFocused(),
+      minimized: window.isMinimized(),
+      visible: lastWindowsVisible,
+    })
+  }
+
+  window.on('move', syncWindowsOverlay)
+  window.on('resize', syncWindowsOverlay)
+  window.on('minimize', syncWindowsOverlay)
+  window.on('restore', syncWindowsOverlay)
+  window.on('focus', syncWindowsOverlay)
+  window.on('blur', syncWindowsOverlay)
+
+  ipcMain.handle(IPC.windowsStageList, () => windowsOverlay.listWindows())
+  ipcMain.on(IPC.windowsStageAttach, (_event, target: WindowsWindowInfo) => {
+    windowsOverlay.attach(target)
+    syncWindowsOverlay()
+  })
+  ipcMain.handle(IPC.windowsStageAttachPid, async (_event, pid: number) => {
+    const found = await windowsOverlay.attachByPid(pid)
+    if (found) syncWindowsOverlay()
+    return found
+  })
+  ipcMain.on(IPC.windowsStageDetach, () => windowsOverlay.detach())
+  ipcMain.on(IPC.windowsStageSync, (_event, bounds: StageBounds, visible: boolean) => {
+    lastWindowsBounds = bounds
+    lastWindowsVisible = visible
+    syncWindowsOverlay()
+  })
+
   let pendingUpdate: string | null = null
   const updater = setupUpdater({
     isPackaged: app.isPackaged,
@@ -608,6 +676,7 @@ void app.whenReady().then(() => {
     quitting = true
     event.preventDefault()
     void runCommands.stopAll().finally(() => {
+      windowsOverlay.dispose()
       captureHost.kill()
       agentHost.kill()
       app.quit()

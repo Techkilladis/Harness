@@ -24,6 +24,7 @@ export function Tray() {
   const dismissUsage = useHarness((s) => s.dismissUsage)
   const annotations = useHarness((s) => s.annotations)
   const attachedRecordings = useHarness((s) => s.attachedRecordings)
+  const windowsTarget = useHarness((s) => s.windowsTarget)
   const project = useHarness((s) => s.project)
   const labels = { project, panels, sessionNames, sessions }
 
@@ -35,7 +36,13 @@ export function Tray() {
   const corner = dock.side
 
   return (
-    <div className={`tray tray-${corner}`} role="region" aria-label="Tray" data-count={sorted.length}>
+    <div
+      className={`tray tray-${corner}`}
+      role="region"
+      aria-label="Tray"
+      data-count={sorted.length}
+      {...(windowsTarget ? { 'data-windows-stage': 'true' } : {})}
+    >
       {sorted.map((panel, index) => {
         const status = getTrayStatus(panel)
         const request = panel.permissions[0]

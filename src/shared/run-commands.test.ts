@@ -61,6 +61,7 @@ describe('toggleAutoStartId', () => {
       commands: [],
       autoStartIds: [],
       activeTargetId: null,
+      windowsTarget: null,
     })
   })
 })
