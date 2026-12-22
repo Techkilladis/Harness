@@ -3,10 +3,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, describe, expect, it } from 'vitest'
+import { formatBytes } from '../shared/recording'
 import { projectDir } from './project-store'
 import {
   clearRawVideoNow,
-  formatBytes,
   getStorageStats,
   isRawMediaFile,
   isRecordingKept,
@@ -173,6 +173,23 @@ describe('recording-retention', () => {
     expect(existsSync(join(unkeptDir, 'context.md'))).toBe(true)
   })
 
+  it('skips active capture IDs during clearRawVideoNow', () => {
+    const userData = makeTempDir()
+    const pDir = projectDir(userData, 'C:\\repo')
+    const capturesDir = join(pDir, 'captures')
+    const activeDir = seedPack(capturesDir, 'cap-active', { createdAt: now })
+    const idleDir = seedPack(capturesDir, 'cap-idle', { createdAt: now })
+    seedEventLog(pDir, 'sess-1', ['cap-active', 'cap-idle'])
+
+    const res = clearRawVideoNow(userData, new Set(['cap-active']))
+    expect(res.deletedRawFiles).toBe(2)
+    expect(res.deletedRawBytes).toBe(1024 + 256)
+    expect(existsSync(join(activeDir, 'raw.webm'))).toBe(true)
+    expect(existsSync(join(activeDir, 'audio.wav'))).toBe(true)
+    expect(existsSync(join(idleDir, 'raw.webm'))).toBe(false)
+    expect(existsSync(join(idleDir, 'audio.wav'))).toBe(false)
+  })
+
   it('deletes unreferenced (unsent) packs on sweep unless kept or active', () => {
     const userData = makeTempDir()
     const pDir = projectDir(userData, 'C:\\repo')
@@ -195,19 +212,21 @@ describe('recording-retention', () => {
     expect(existsSync(activeDir)).toBe(true)
   })
 
-  it('computes storage stats across all projects', () => {
+  it('computes storage stats across all projects including events and models', () => {
     const userData = makeTempDir()
     const p1 = projectDir(userData, 'C:\\repo-one')
     const p2 = projectDir(userData, 'C:\\repo-two')
     seedPack(join(p1, 'captures'), 'cap-1', { createdAt: now, rawBytes: 2048, kept: true })
     seedPack(join(p2, 'captures'), 'cap-2', { createdAt: now, rawBytes: 512 })
+    mkdirSync(join(userData, 'models'), { recursive: true })
+    writeFileSync(join(userData, 'models', 'whisper.bin'), Buffer.alloc(4096, 4))
+    seedEventLog(p1, 'sess-1', ['cap-1'])
 
     const stats = getStorageStats(userData)
     expect(stats.packCount).toBe(2)
     expect(stats.keptCount).toBe(1)
-    expect(stats.rawFileCount).toBe(4)
     expect(stats.rawMediaBytes).toBe(2048 + 256 + 512 + 256)
-    expect(stats.totalBytes).toBeGreaterThan(stats.rawMediaBytes)
+    expect(stats.totalBytes).toBeGreaterThan(stats.rawMediaBytes + 4096)
   })
 
   it('formats byte sizes cleanly', () => {

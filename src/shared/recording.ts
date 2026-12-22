@@ -200,6 +200,26 @@ export function encodePcmWav(chunks: readonly Float32Array[], sampleRate: number
   return new Uint8Array(buffer)
 }
 
+/** Strips transient renderer-only `status` before logging or sending a Context Pack. */
+export function toLoggedRecording(pack: ContextPack): Omit<ContextPack, 'status'> {
+  const { status: _status, ...rest } = pack
+  return rest
+}
+
+/** Formats a byte count into a short human-readable string (e.g. `1.5 MB`). */
+export function formatBytes(bytes: number): string {
+  const safe = Math.max(0, Number.isFinite(bytes) ? bytes : 0)
+  if (safe < 1024) return `${Math.round(safe)} B`
+  const units = ['KB', 'MB', 'GB', 'TB']
+  let value = safe / 1024
+  let idx = 0
+  while (value >= 1024 && idx < units.length - 1) {
+    value /= 1024
+    idx++
+  }
+  return `${value.toFixed(1)} ${units[idx]}`
+}
+
 /** Formats a duration in seconds as `M:SS.s` (for context.md timelines). */
 export function formatTimelineClock(seconds: number): string {
   const safe = Math.max(0, Number.isFinite(seconds) ? seconds : 0)

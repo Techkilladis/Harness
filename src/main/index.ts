@@ -434,7 +434,9 @@ void app.whenReady().then(() => {
     setRecordingKept(capturesDirFor(folder), captureId, kept)
   })
   ipcMain.handle(IPC.storageGetStats, () => getStorageStats(userData))
-  ipcMain.handle(IPC.storageClearRawVideo, () => clearRawVideoNow(userData))
+  ipcMain.handle(IPC.storageClearRawVideo, () =>
+    clearRawVideoNow(userData, activeCaptureId ? new Set([activeCaptureId]) : undefined),
+  )
   const runCommands = createRunCommandManager({
     onEvent: (event) => {
       if (!window.isDestroyed()) window.webContents.send(IPC.runCommandsEvent, event)

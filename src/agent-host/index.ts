@@ -9,6 +9,9 @@ import type { AgentAdapter, AgentId, ModelOption, SessionSummary, SlashCommand }
 import type { SetupAction } from '../shared/agent-setup'
 import type { LoggedEvent } from '../shared/event-log'
 import type { HostToRenderer, RendererToHost } from '../shared/protocol'
+import { toLoggedRecording } from '../shared/recording'
+import { projectDir } from '../main/project-store'
+import { isRecordingKept } from '../main/recording-retention'
 import type { SpawnAcp } from './antigravity/acp'
 import { createAntigravityAdapter, type AgyUsage } from './antigravity/antigravity-adapter'
 import * as antigravityReplay from './antigravity/replay'
@@ -206,7 +209,18 @@ function serve(port: MessagePortMain): void {
         let nextTurn = 1
         if (message.sessionId && HARNESS_USER_DATA) {
           log = openEventLog(HARNESS_USER_DATA, message.cwd, message.sessionId)
-          const replayed = log.readAll()
+          const capturesDir = join(projectDir(HARNESS_USER_DATA, message.cwd), 'captures')
+          const replayed = log.readAll().map((event) =>
+            event.type === 'recording-batch'
+              ? {
+                  ...event,
+                  recordings: event.recordings.map((rec) => ({
+                    ...rec,
+                    kept: isRecordingKept(join(capturesDir, rec.id)),
+                  })),
+                }
+              : event,
+          )
           if (replayed.length > 0) send({ type: 'session-replay', panelId: message.panelId, events: replayed })
           for (const event of replayed) {
             if (event.type === 'user-prompt') {
@@ -317,7 +331,7 @@ function serve(port: MessagePortMain): void {
             record(panel, {
               type: 'recording-batch',
               id: `recordings-${promptId}`,
-              recordings: recordings.map(({ status: _status, ...rest }) => rest),
+              recordings: recordings.map(toLoggedRecording),
             })
           }
           record(panel, {

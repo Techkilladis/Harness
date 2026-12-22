@@ -20,7 +20,7 @@ import {
   type SlashMenuEntry,
 } from '../../shared/composer'
 import { formatPromptWithLogs } from '../../shared/console'
-import { formatPromptWithRecordings, MAX_CONTEXT_PACK_KEYFRAMES, type ContextPack } from '../../shared/recording'
+import { formatPromptWithRecordings, MAX_CONTEXT_PACK_KEYFRAMES, toLoggedRecording, type ContextPack } from '../../shared/recording'
 import { RecordingChip } from './RecordingChip'
 import { isUntestedVersion, TESTED_VERSIONS, usageNotice } from '../../shared/edge-signals'
 import { AGENT_NAMES, formatResetTime } from '../agents'
@@ -359,7 +359,7 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
         includePaths: isAgy,
       })
     }
-    const loggedRecordings = panelRecordings.map(({ status: _status, ...rest }) => rest)
+    const loggedRecordings = panelRecordings.map(toLoggedRecording)
     const baseImages = [...images, ...recordingImages]
     if (panelAnnotations.length > 0) {
       const budget = Math.max(0, MAX_ANNOTATION_IMAGES - baseImages.length)

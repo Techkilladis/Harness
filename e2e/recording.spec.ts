@@ -437,6 +437,9 @@ test('Recordings replay in Event Log; Keep holds raw media; Settings → Storage
     const logged = second.panel.getByRole('list', { name: 'Sent clips' })
     await expect(logged).toHaveCount(2)
     await expect(logged.first()).toContainText('Recording ·')
+    await expect(logged.first().getByRole('button', { name: /Release keep for recording/ })).toHaveAttribute('aria-pressed', 'true')
+    await expect(logged.first().getByRole('button', { name: /Release keep for recording/ })).toContainText('Kept')
+    await expect(logged.nth(1).getByRole('button', { name: /Keep recording/ })).toHaveAttribute('aria-pressed', 'false')
     await logged.first().locator('.recording-chip-trigger').click()
     await expect(logged.first().getByRole('region', { name: 'Recording preview' })).toBeVisible()
   } finally {

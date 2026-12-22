@@ -25,17 +25,8 @@ export function isRawMediaFile(filename: string): boolean {
   return RAW_MEDIA_EXTENSIONS.has(extname(filename).toLowerCase())
 }
 
-export function formatBytes(bytes: number): string {
-  const safe = Math.max(0, Number.isFinite(bytes) ? bytes : 0)
-  if (safe < 1024) return `${Math.round(safe)} B`
-  const units = ['KB', 'MB', 'GB', 'TB']
-  let value = safe / 1024
-  let idx = 0
-  while (value >= 1024 && idx < units.length - 1) {
-    value /= 1024
-    idx++
-  }
-  return `${value.toFixed(1)} ${units[idx]}`
+function isPackRawMediaFile(filename: string, rawNames: ReadonlySet<string>): boolean {
+  return isRawMediaFile(filename) || rawNames.has(filename.toLowerCase())
 }
 
 export function isRecordingKept(captureDir: string): boolean {
@@ -122,7 +113,18 @@ function listProjectDataDirs(userData: string): string[] {
   return dirs
 }
 
+function listCaptureDirs(projectDataDir: string): { id: string; dir: string }[] {
+  const capturesDir = join(projectDataDir, 'captures')
+  if (!existsSync(capturesDir)) return []
+  const dirs: { id: string; dir: string }[] = []
+  for (const entry of readdirSync(capturesDir, { withFileTypes: true })) {
+    if (entry.isDirectory()) dirs.push({ id: entry.name, dir: join(capturesDir, entry.name) })
+  }
+  return dirs
+}
+
 function dirSizeBytes(dir: string): number {
+  if (!existsSync(dir)) return 0
   let total = 0
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const full = join(dir, entry.name)
@@ -137,18 +139,14 @@ function dirSizeBytes(dir: string): number {
 }
 
 export function getStorageStats(userData: string): StorageStats {
-  let totalBytes = 0
+  let totalBytes = dirSizeBytes(join(userData, 'models'))
   let rawMediaBytes = 0
   let packCount = 0
   let keptCount = 0
-  let rawFileCount = 0
 
   for (const pDir of listProjectDataDirs(userData)) {
-    const capturesDir = join(pDir, 'captures')
-    if (!existsSync(capturesDir)) continue
-    for (const entry of readdirSync(capturesDir, { withFileTypes: true })) {
-      if (!entry.isDirectory()) continue
-      const captureDir = join(capturesDir, entry.name)
+    totalBytes += dirSizeBytes(join(pDir, 'events'))
+    for (const { dir: captureDir } of listCaptureDirs(pDir)) {
       packCount++
       if (isRecordingKept(captureDir)) keptCount++
       const { rawNames } = readPackMeta(captureDir)
@@ -162,9 +160,8 @@ export function getStorageStats(userData: string): StorageStats {
           if (!file.isFile()) continue
           const size = statSync(full).size
           totalBytes += size
-          if (isRawMediaFile(file.name) || rawNames.has(file.name.toLowerCase())) {
+          if (isPackRawMediaFile(file.name, rawNames)) {
             rawMediaBytes += size
-            rawFileCount++
           }
         } catch {
           // Ignore vanishing files.
@@ -173,7 +170,7 @@ export function getStorageStats(userData: string): StorageStats {
     }
   }
 
-  return { totalBytes, rawMediaBytes, packCount, keptCount, rawFileCount }
+  return { totalBytes, rawMediaBytes, packCount, keptCount }
 }
 
 export function sweepRecordingRetention(userData: string, options: SweepRetentionOptions = {}): SweepRetentionResult {
@@ -184,15 +181,12 @@ export function sweepRecordingRetention(userData: string, options: SweepRetentio
   let deletedPacks = 0
 
   for (const pDir of listProjectDataDirs(userData)) {
-    const capturesDir = join(pDir, 'captures')
-    if (!existsSync(capturesDir)) continue
+    const captureDirs = listCaptureDirs(pDir)
+    if (captureDirs.length === 0) continue
     const referenced = options.deleteUnsentPacks ? readReferencedRecordingIds(pDir) : null
 
-    for (const entry of readdirSync(capturesDir, { withFileTypes: true })) {
-      if (!entry.isDirectory()) continue
-      const captureId = entry.name
+    for (const { id: captureId, dir: captureDir } of captureDirs) {
       if (options.activeCaptureIds?.has(captureId)) continue
-      const captureDir = join(capturesDir, captureId)
       if (isRecordingKept(captureDir)) continue
 
       if (options.deleteUnsentPacks && referenced && !referenced.has(captureId)) {
@@ -207,7 +201,7 @@ export function sweepRecordingRetention(userData: string, options: SweepRetentio
 
       for (const file of readdirSync(captureDir, { withFileTypes: true })) {
         if (!file.isFile()) continue
-        if (!isRawMediaFile(file.name) && !rawNames.has(file.name.toLowerCase())) continue
+        if (!isPackRawMediaFile(file.name, rawNames)) continue
         const full = join(captureDir, file.name)
         try {
           const size = statSync(full).size
@@ -224,10 +218,14 @@ export function sweepRecordingRetention(userData: string, options: SweepRetentio
   return { deletedRawBytes, deletedRawFiles, deletedPacks }
 }
 
-export function clearRawVideoNow(userData: string): ClearRawVideoResult {
+export function clearRawVideoNow(
+  userData: string,
+  activeCaptureIds?: ReadonlySet<string>,
+): ClearRawVideoResult {
   const { deletedRawBytes, deletedRawFiles } = sweepRecordingRetention(userData, {
     deleteRawNow: true,
     deleteUnsentPacks: false,
+    activeCaptureIds,
   })
   return { deletedRawBytes, deletedRawFiles }
 }

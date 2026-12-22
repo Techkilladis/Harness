@@ -1,22 +1,10 @@
 import { useEffect, useState } from 'react'
 import type { AgentId } from '../../shared/agent'
 import type { StorageStats } from '../../shared/protocol'
+import { formatBytes } from '../../shared/recording'
 import { AGENT_NAMES } from '../agents'
 import { AGENT_IDS, useSetup } from '../setup'
 import { AgentCard } from './AgentCard'
-
-function formatBytes(bytes: number): string {
-  const safe = Math.max(0, Number.isFinite(bytes) ? bytes : 0)
-  if (safe < 1024) return `${Math.round(safe)} B`
-  const units = ['KB', 'MB', 'GB', 'TB']
-  let value = safe / 1024
-  let idx = 0
-  while (value >= 1024 && idx < units.length - 1) {
-    value /= 1024
-    idx++
-  }
-  return `${value.toFixed(1)} ${units[idx]}`
-}
 
 /** First run: one card per Agent; any of them can be skipped. */
 export function SetupScreen() {

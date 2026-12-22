@@ -162,7 +162,6 @@ export interface StorageStats {
   rawMediaBytes: number
   packCount: number
   keptCount: number
-  rawFileCount: number
 }
 
 export interface ClearRawVideoResult {
