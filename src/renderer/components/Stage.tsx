@@ -1,7 +1,7 @@
-import { ChevronDown, Circle, Globe, Link2, MessageSquarePlus, PanelLeft, PanelRight, Paperclip, Play, RotateCw, Square, Terminal, Trash2, X } from 'lucide-react'
+import { ChevronDown, Circle, Globe, Link2, MessageSquarePlus, Mic, MicOff, PanelLeft, PanelRight, Paperclip, Play, RotateCw, Square, Terminal, Trash2, X } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { resolveAnnotationTarget, type OverlayPin } from '../../shared/annotations'
-import { formatRecordingTimer, KEYFRAME_MAX_WIDTH } from '../../shared/recording'
+import { encodePcmWav, formatRecordingTimer, KEYFRAME_MAX_WIDTH, type ContextPack } from '../../shared/recording'
 import type { RunCommand } from '../../shared/run-commands'
 import type { StageUrlEntry } from '../../shared/stage-urls'
 import { AGENT_NAMES } from '../agents'
@@ -19,6 +19,11 @@ interface RecordSession {
   chunks: Blob[]
   stream: MediaStream | null
   canvasStream: MediaStream | null
+  audioStream: MediaStream | null
+  audioContext: AudioContext | null
+  audioProcessor: ScriptProcessorNode | null
+  audioChunks: Float32Array[]
+  audioSampleRate: number
   drawTimer: number | null
   stillTimer: number | null
   videoEl: HTMLVideoElement | null
@@ -29,6 +34,11 @@ function teardownRecordSession(session: RecordSession): void {
   if (session.stillTimer !== null) window.clearInterval(session.stillTimer)
   session.canvasStream?.getTracks().forEach((t) => t.stop())
   session.stream?.getTracks().forEach((t) => t.stop())
+  session.audioProcessor?.disconnect()
+  session.audioStream?.getTracks().forEach((t) => t.stop())
+  if (session.audioContext && session.audioContext.state !== 'closed') {
+    void session.audioContext.close().catch(() => undefined)
+  }
   session.videoEl?.pause()
 }
 
@@ -67,7 +77,10 @@ export function Stage() {
   /** A still of the Target App, shown while a dropdown hides the native view. */
   const project = useHarness((s) => s.project)
   const addRecording = useHarness((s) => s.addRecording)
+  const replaceRecording = useHarness((s) => s.replaceRecording)
+  const discardRecording = useHarness((s) => s.discardRecording)
   const addUnassignedRecording = useHarness((s) => s.addUnassignedRecording)
+  const replaceUnassignedRecording = useHarness((s) => s.replaceUnassignedRecording)
   const unassignedRecordings = useHarness((s) => s.unassignedRecordings)
   const discardUnassignedRecording = useHarness((s) => s.discardUnassignedRecording)
   const [still, setStill] = useState<string | null>(null)
@@ -75,7 +88,40 @@ export function Stage() {
   const [recording, setRecording] = useState(false)
   const [recordingElapsedMs, setRecordingElapsedMs] = useState(0)
   const [recordingBusy, setRecordingBusy] = useState(false)
+  const [micMuted, setMicMuted] = useState(false)
+  const [micDeviceId, setMicDeviceId] = useState<string | null>(null)
+  const [audioDevices, setAudioDevices] = useState<MediaDeviceInfo[]>([])
+  const micMutedRef = useRef(false)
   const recordSessionRef = useRef<RecordSession | null>(null)
+
+  useEffect(() => {
+    micMutedRef.current = micMuted
+    const stream = recordSessionRef.current?.audioStream
+    if (stream) {
+      for (const track of stream.getAudioTracks()) track.enabled = !micMuted
+    }
+  }, [micMuted])
+
+  useEffect(() => {
+    void window.harness.recording.getMicDevice().then((saved) => {
+      if (saved) setMicDeviceId(saved)
+    }).catch(() => undefined)
+    if (!navigator.mediaDevices?.enumerateDevices) return
+    const refresh = () => {
+      void navigator.mediaDevices.enumerateDevices()
+        .then((list) => setAudioDevices(list.filter((d) => d.kind === 'audioinput')))
+        .catch(() => undefined)
+    }
+    refresh()
+    navigator.mediaDevices.addEventListener?.('devicechange', refresh)
+    return () => navigator.mediaDevices.removeEventListener?.('devicechange', refresh)
+  }, [])
+
+  function selectMicDevice(nextId: string) {
+    const normalized = nextId || null
+    setMicDeviceId(normalized)
+    void window.harness.recording.setMicDevice(normalized).catch(() => undefined)
+  }
 
   const pins: OverlayPin[] = annotations.map(({ id, kind, status, selector, rect, url, comment }) => ({
     id,
@@ -235,23 +281,51 @@ export function Stage() {
           const blob = new Blob(session.chunks, { type: 'video/webm' })
           videoBytes = new Uint8Array(await blob.arrayBuffer())
         }
+        const wavBytes =
+          session.audioChunks.length > 0
+            ? encodePcmWav(session.audioChunks, session.audioSampleRate)
+            : undefined
         teardownRecordSession(session)
 
-        const pack = await window.harness.recording.stop({
-          folder: project,
-          captureId: session.captureId,
-          durationSec,
-          ...(stageUrls.current ? { url: stageUrls.current } : {}),
-          ...(videoBytes ? { videoBytes } : {}),
-          stillFrames: session.stillFrames,
-        })
+        // Attach a Processing… chip immediately so Send can queue until the pack is ready.
         const target = resolveRecordingTarget(
           annotationTargetPanelId,
           focusedPanelId,
           panels.map((p) => p.id),
         )
-        if (target) addRecording(target, pack)
-        else addUnassignedRecording(pack)
+        const placeholder: ContextPack = {
+          id: session.captureId,
+          dir: '',
+          durationSec,
+          ...(stageUrls.current ? { url: stageUrls.current } : {}),
+          keyframes: [],
+          transcript: [],
+          events: [],
+          contextMd: '',
+          contextMdPath: '',
+          createdAt: Date.now(),
+          status: 'processing',
+        }
+        if (target) addRecording(target, placeholder)
+        else addUnassignedRecording(placeholder)
+
+        try {
+          const pack = await window.harness.recording.stop({
+            folder: project,
+            captureId: session.captureId,
+            durationSec,
+            ...(stageUrls.current ? { url: stageUrls.current } : {}),
+            ...(videoBytes ? { videoBytes } : {}),
+            ...(wavBytes ? { wavBytes } : {}),
+            stillFrames: session.stillFrames,
+          })
+          if (target) replaceRecording(target, session.captureId, pack)
+          else replaceUnassignedRecording(session.captureId, pack)
+        } catch (err) {
+          if (target) void discardRecording(target, session.captureId)
+          else void discardUnassignedRecording(session.captureId)
+          throw err
+        }
       } finally {
         setRecordingBusy(false)
         setRecordingElapsedMs(0)
@@ -275,10 +349,43 @@ export function Stage() {
 
     let stream: MediaStream | null = null
     let canvasStream: MediaStream | null = null
+    let audioStream: MediaStream | null = null
+    let audioContext: AudioContext | null = null
+    let audioProcessor: ScriptProcessorNode | null = null
+    const audioChunks: Float32Array[] = []
+    let audioSampleRate = 16000
     let recorder: MediaRecorder | null = null
     let videoEl: HTMLVideoElement | null = null
     let drawTimer: number | null = null
     const chunks: Blob[] = []
+
+    // Mic is on by default; gracefully degrades when no mic is available (e.g., headless E2E).
+    try {
+      audioStream = await navigator.mediaDevices.getUserMedia({
+        audio: micDeviceId ? { deviceId: { ideal: micDeviceId } } : true,
+        video: false,
+      })
+      for (const track of audioStream.getAudioTracks()) track.enabled = !micMutedRef.current
+      audioContext = new AudioContext({ sampleRate: 16000 })
+      audioSampleRate = audioContext.sampleRate
+      const source = audioContext.createMediaStreamSource(audioStream)
+      audioProcessor = audioContext.createScriptProcessor(4096, 1, 1)
+      audioProcessor.onaudioprocess = (event) => {
+        if (micMutedRef.current) return
+        const input = event.inputBuffer.getChannelData(0)
+        audioChunks.push(new Float32Array(input))
+      }
+      source.connect(audioProcessor)
+      audioProcessor.connect(audioContext.destination)
+    } catch {
+      audioStream?.getTracks().forEach((t) => t.stop())
+      audioStream = null
+      if (audioContext && audioContext.state !== 'closed') {
+        void audioContext.close().catch(() => undefined)
+      }
+      audioContext = null
+      audioProcessor = null
+    }
 
     try {
       stream = await navigator.mediaDevices.getUserMedia({
@@ -336,6 +443,11 @@ export function Stage() {
       chunks,
       stream,
       canvasStream,
+      audioStream,
+      audioContext,
+      audioProcessor,
+      audioChunks,
+      audioSampleRate,
       drawTimer,
       stillTimer,
       videoEl,
@@ -439,18 +551,45 @@ export function Stage() {
           <MessageSquarePlus aria-hidden="true" />
         </button>
         {recording ? (
-          <button
-            type="button"
-            className="record-pill"
-            aria-label="Stop recording"
-            aria-pressed="true"
-            title="Stop recording"
-            onClick={() => void toggleRecording()}
-          >
-            <span className="record-dot" aria-hidden="true" />
-            <span className="record-timer">{formatRecordingTimer(recordingElapsedMs)}</span>
-            <Square className="record-stop-icon" aria-hidden="true" />
-          </button>
+          <div className="record-pill-group">
+            <button
+              type="button"
+              className={`icon-button record-mute-btn${micMuted ? ' muted' : ''}`}
+              aria-label={micMuted ? 'Unmute microphone' : 'Mute microphone'}
+              aria-pressed={micMuted}
+              title={micMuted ? 'Unmute microphone' : 'Mute microphone'}
+              onClick={() => setMicMuted((prev) => !prev)}
+            >
+              {micMuted ? <MicOff aria-hidden="true" /> : <Mic aria-hidden="true" />}
+            </button>
+            {audioDevices.length > 0 && (
+              <select
+                className="mic-select"
+                aria-label="Microphone"
+                value={micDeviceId ?? ''}
+                onChange={(event) => selectMicDevice(event.target.value)}
+              >
+                <option value="">Default mic</option>
+                {audioDevices.map((device) => (
+                  <option key={device.deviceId} value={device.deviceId}>
+                    {device.label || 'Microphone'}
+                  </option>
+                ))}
+              </select>
+            )}
+            <button
+              type="button"
+              className="record-pill"
+              aria-label="Stop recording"
+              aria-pressed="true"
+              title="Stop recording"
+              onClick={() => void toggleRecording()}
+            >
+              <span className="record-dot" aria-hidden="true" />
+              <span className="record-timer">{formatRecordingTimer(recordingElapsedMs)}</span>
+              <Square className="record-stop-icon" aria-hidden="true" />
+            </button>
+          </div>
         ) : (
           <button
             type="button"

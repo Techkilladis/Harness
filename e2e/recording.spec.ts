@@ -68,6 +68,7 @@ test('Record/Stop pill creates a Context Pack and × discards and deletes it', a
 
     const chip = panel.getByRole('list', { name: 'Recordings' }).locator('.recording-chip')
     await expect(chip).toBeVisible()
+    await expect(chip).toContainText('Recording ·')
 
     const dirs = findCaptureDirs(userData)
     expect(dirs).toHaveLength(1)
@@ -76,6 +77,46 @@ test('Record/Stop pill creates a Context Pack and × discards and deletes it', a
     await chip.getByRole('button', { name: /Remove recording/ }).click()
     await expect(chip).toHaveCount(0)
     await expect.poll(() => existsSync(dirs[0]!)).toBe(false)
+  } finally {
+    await harness.close()
+  }
+})
+
+test('Mic is on by default with Mute toggle; Processing… chip queues Send until ready', async () => {
+  const userData = tempDir()
+  const folder = tempDir()
+  const { harness, window, panel } = await openProject('test/fixtures/claude/two-turn-text.jsonl', 'Claude', {
+    userData,
+    folder,
+  })
+  try {
+    const urlInput = window.getByRole('textbox', { name: 'Stage URL' })
+    await urlInput.fill(fixtureUrl)
+    await urlInput.press('Enter')
+
+    const recordBtn = window.getByRole('button', { name: 'Record' })
+    await expect(recordBtn).toBeEnabled()
+    await recordBtn.click()
+
+    const muteBtn = window.getByRole('button', { name: 'Mute microphone' })
+    await expect(muteBtn).toBeVisible()
+    await expect(muteBtn).toHaveAttribute('aria-pressed', 'false')
+    await muteBtn.click()
+    await expect(window.getByRole('button', { name: 'Unmute microphone' })).toHaveAttribute('aria-pressed', 'true')
+
+    await window.waitForTimeout(200)
+    await window.getByRole('button', { name: 'Stop recording' }).click()
+
+    const chip = panel.getByRole('list', { name: 'Recordings' }).locator('.recording-chip')
+    await expect(chip).toBeVisible()
+    const promptBox = panel.getByRole('textbox', { name: 'Prompt' })
+    await promptBox.fill('Check this narration')
+    await promptBox.press('Enter')
+
+    // Once the pack finishes processing, the prompt is delivered automatically.
+    await expect(chip).toHaveCount(0)
+    await expect(panel.getByText(/Check this narration/)).toBeVisible()
+    await expect(panel.getByText(/## Recordings \(1\)/)).toBeVisible()
   } finally {
     await harness.close()
   }
@@ -124,6 +165,7 @@ for (const { agent, fixture } of AGENTS) {
 
       const chip = panel.getByRole('list', { name: 'Recordings' }).locator('.recording-chip')
       await expect(chip).toBeVisible()
+      await expect(chip).toContainText('Recording ·')
 
       const promptBox = panel.getByRole('textbox', { name: 'Prompt' })
       await promptBox.fill('Describe this recording')

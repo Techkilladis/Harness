@@ -119,6 +119,7 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
   const [draft, setDraft] = useState('')
   const [images, setImages] = useState<readonly ImageAttachment[]>([])
   const [attachError, setAttachError] = useState<string | null>(null)
+  const [queuedForRecording, setQueuedForRecording] = useState(false)
   const [draggingFiles, setDraggingFiles] = useState(false)
   const [trigger, setTrigger] = useState<ComposerTrigger | null>(null)
   const [dismissedTriggerKey, setDismissedTriggerKey] = useState<string | null>(null)
@@ -304,9 +305,21 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
     })
   }
 
+  const hasProcessingRecording = panelRecordings.some((pack) => pack.status === 'processing')
+
+  useEffect(() => {
+    if (!queuedForRecording || hasProcessingRecording) return
+    setQueuedForRecording(false)
+    void send()
+  }, [queuedForRecording, hasProcessingRecording])
+
   async function send() {
     const prompt = draft.trim()
     if (!prompt && images.length === 0 && panelAnnotations.length === 0 && panelLogs.length === 0 && panelRecordings.length === 0) return
+    if (hasProcessingRecording) {
+      setQueuedForRecording(true)
+      return
+    }
     const bareCommand =
       images.length === 0 && panelAnnotations.length === 0 && panelLogs.length === 0 && panelRecordings.length === 0
         ? /^\/([^\s]+)$/.exec(prompt)
@@ -892,13 +905,16 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
         {panelRecordings.length > 0 && (
           <ul className="recording-chips" aria-label="Recordings">
             {panelRecordings.map((pack) => (
-              <li key={pack.id} className="recording-chip">
+              <li key={pack.id} className={`recording-chip${pack.status === 'processing' ? ' processing' : ''}`}>
                 {pack.keyframes[0]?.dataUrl && (
                   <img className="recording-chip-thumb" src={pack.keyframes[0].dataUrl} alt="" />
                 )}
                 <span className="recording-chip-label">
-                  Recording · {formatRecordingTimer(pack.durationSec * 1000)} ({pack.keyframes.length}{' '}
-                  {pack.keyframes.length === 1 ? 'keyframe' : 'keyframes'})
+                  {pack.status === 'processing'
+                    ? queuedForRecording
+                      ? 'Processing… (queued to send)'
+                      : 'Processing…'
+                    : `Recording · ${formatRecordingTimer(pack.durationSec * 1000)} (${pack.keyframes.length} ${pack.keyframes.length === 1 ? 'keyframe' : 'keyframes'})`}
                 </span>
                 <button
                   type="button"

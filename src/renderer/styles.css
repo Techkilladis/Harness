@@ -1063,6 +1063,31 @@ svg.lucide {
   color: var(--bg);
 }
 
+.record-pill-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.record-mute-btn.muted {
+  color: var(--danger);
+}
+
+.mic-select {
+  height: 28px;
+  max-width: 120px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--surface-muted);
+  color: var(--text);
+  font-size: 12px;
+}
+
+.recording-chip.processing {
+  color: var(--text-muted);
+}
+
 .record-pill {
   display: inline-flex;
   align-items: center;

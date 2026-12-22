@@ -146,4 +146,16 @@ describe('project store', () => {
     expect(await reopened.loadAnnotations('c:/Work/App/')).toEqual(saved)
     expect(await reopened.loadAnnotations('C:\\work\\other')).toEqual([])
   })
+
+  it('remembers the selected microphone device in app-settings.json', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'harness-store-'))
+    const store = createProjectStore(root)
+    expect(await store.loadMicDeviceId()).toBeNull()
+
+    await store.saveMicDeviceId('mic-usb-1')
+    expect(await createProjectStore(root).loadMicDeviceId()).toBe('mic-usb-1')
+
+    await store.saveMicDeviceId(null)
+    expect(await createProjectStore(root).loadMicDeviceId()).toBeNull()
+  })
 })

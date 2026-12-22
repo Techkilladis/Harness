@@ -184,7 +184,9 @@ interface HarnessState {
   dismissCrashOffer(panelId: string): void
   removeAttachedLog(panelId: string, chipId: string): void
   addRecording(panelId: string, pack: ContextPack): void
+  replaceRecording(panelId: string, captureId: string, pack: ContextPack): void
   addUnassignedRecording(pack: ContextPack): void
+  replaceUnassignedRecording(captureId: string, pack: ContextPack): void
   discardRecording(panelId: string, captureId: string): Promise<void>
   discardUnassignedRecording(captureId: string): Promise<void>
   clearAttachedRecordings(panelId: string): void
@@ -996,9 +998,30 @@ export const useHarness = create<HarnessState>((set, get) => ({
     }))
   },
 
+  replaceRecording(panelId, captureId, pack) {
+    set((current) => {
+      const list = current.attachedRecordings[panelId]
+      if (!list) return current
+      return {
+        attachedRecordings: {
+          ...current.attachedRecordings,
+          [panelId]: list.map((item) => (item.id === captureId ? { ...pack, status: 'ready' } : item)),
+        },
+      }
+    })
+  },
+
   addUnassignedRecording(pack) {
     set((current) => ({
       unassignedRecordings: [...current.unassignedRecordings, pack],
+    }))
+  },
+
+  replaceUnassignedRecording(captureId, pack) {
+    set((current) => ({
+      unassignedRecordings: current.unassignedRecordings.map((item) =>
+        item.id === captureId ? { ...pack, status: 'ready' } : item,
+      ),
     }))
   },
 

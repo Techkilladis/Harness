@@ -12,6 +12,7 @@ function serve(port: Electron.MessagePortMain): void {
       const pack = await buildContextPack({
         captureId: message.captureId,
         capturesDir: message.capturesDir,
+        ...(message.modelsDir ? { modelsDir: message.modelsDir } : {}),
         durationSec: message.durationSec,
         ...(message.url ? { url: message.url } : {}),
         ...(message.videoBytes ? { videoBytes: message.videoBytes } : {}),

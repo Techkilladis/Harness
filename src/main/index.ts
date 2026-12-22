@@ -350,13 +350,19 @@ void app.whenReady().then(() => {
     capturesDir: capturesDirFor(folder),
   }))
   ipcMain.handle(IPC.recordingCaptureStill, () => captureStageStill())
+  ipcMain.handle(IPC.recordingGetMicDevice, () => projects.loadMicDeviceId())
+  ipcMain.handle(IPC.recordingSetMicDevice, (_event, deviceId: string | null) =>
+    projects.saveMicDeviceId(deviceId),
+  )
   ipcMain.handle(IPC.recordingStop, (_event, payload: RecordingStopPayload) =>
     captureHost.buildPack({
       captureId: payload.captureId,
       capturesDir: capturesDirFor(payload.folder),
+      modelsDir: join(userData, 'models'),
       durationSec: payload.durationSec,
       ...(payload.url ? { url: payload.url } : {}),
       ...(payload.videoBytes ? { videoBytes: payload.videoBytes } : {}),
+      ...(payload.wavBytes ? { wavBytes: payload.wavBytes } : {}),
       ...(payload.stillFrames ? { stillFrames: payload.stillFrames } : {}),
       ...(payload.events ? { events: payload.events } : {}),
     }),

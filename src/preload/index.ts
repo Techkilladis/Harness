@@ -71,6 +71,8 @@ const api: HarnessApi = {
     stop: (payload) => ipcRenderer.invoke(IPC.recordingStop, payload),
     discard: (folder, captureId) => ipcRenderer.invoke(IPC.recordingDiscard, folder, captureId),
     prepareAgy: (folder, captureId) => ipcRenderer.invoke(IPC.recordingPrepareAgy, folder, captureId),
+    getMicDevice: () => ipcRenderer.invoke(IPC.recordingGetMicDevice),
+    setMicDevice: (deviceId) => ipcRenderer.invoke(IPC.recordingSetMicDevice, deviceId),
   },
   update: {
     onReady: (listener) => {

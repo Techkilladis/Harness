@@ -37,6 +37,8 @@ export interface ContextPack {
   audioPath?: string
   createdAt: number
   note?: string
+  /** Renderer-only transient state while the Capture host builds the pack (`processing` -> `ready`). */
+  status?: 'processing' | 'ready'
 }
 
 export interface KeyframeCandidate {
@@ -53,6 +55,60 @@ export const SCENE_CHANGE_THRESHOLD = 0.1
 export const KEYFRAME_MAX_WIDTH = 1280
 /** Normalized byte-distance threshold below which consecutive frames count as near-duplicates. */
 export const DEDUPE_DISTANCE_THRESHOLD = 0.02
+export const DEFAULT_WHISPER_MODEL = 'ggml-base.en.bin'
+export const DEFAULT_WHISPER_MODEL_URL =
+  `https://huggingface.co/ggerganov/whisper.cpp/resolve/main/${DEFAULT_WHISPER_MODEL}`
+
+/** Parses whisper.cpp JSON output (`-oj`) into sorted `TranscriptSegment` items. */
+export function parseWhisperJson(raw: string): TranscriptSegment[] {
+  const parsed = JSON.parse(raw) as {
+    transcription?: { offsets?: { from?: number; to?: number }; text?: string }[]
+  }
+  const items = parsed.transcription ?? []
+  const segments: TranscriptSegment[] = []
+  for (const item of items) {
+    const text = (item.text ?? '').trim()
+    if (!text) continue
+    const startSec = Math.max(0, (item.offsets?.from ?? 0) / 1000)
+    const endSec = Math.max(startSec, (item.offsets?.to ?? item.offsets?.from ?? 0) / 1000)
+    segments.push({ startSec, endSec, text })
+  }
+  return segments.sort((a, b) => a.startSec - b.startSec)
+}
+
+/** Encodes mono float32 PCM samples (`[-1, 1]`) as a 16-bit PCM WAV buffer. */
+export function encodePcmWav(chunks: readonly Float32Array[], sampleRate: number): Uint8Array {
+  let totalSamples = 0
+  for (const chunk of chunks) totalSamples += chunk.length
+  const dataSize = totalSamples * 2
+  const buffer = new ArrayBuffer(44 + dataSize)
+  const view = new DataView(buffer)
+  const writeAscii = (offset: number, str: string) => {
+    for (let i = 0; i < str.length; i++) view.setUint8(offset + i, str.charCodeAt(i))
+  }
+  writeAscii(0, 'RIFF')
+  view.setUint32(4, 36 + dataSize, true)
+  writeAscii(8, 'WAVE')
+  writeAscii(12, 'fmt ')
+  view.setUint32(16, 16, true)
+  view.setUint16(20, 1, true) // PCM
+  view.setUint16(22, 1, true) // mono
+  view.setUint32(24, sampleRate, true)
+  view.setUint32(28, sampleRate * 2, true)
+  view.setUint16(32, 2, true)
+  view.setUint16(34, 16, true)
+  writeAscii(36, 'data')
+  view.setUint32(40, dataSize, true)
+  let offset = 44
+  for (const chunk of chunks) {
+    for (let i = 0; i < chunk.length; i++) {
+      const clamped = Math.max(-1, Math.min(1, chunk[i] ?? 0))
+      view.setInt16(offset, clamped < 0 ? clamped * 0x8000 : clamped * 0x7fff, true)
+      offset += 2
+    }
+  }
+  return new Uint8Array(buffer)
+}
 
 /** Formats a duration in seconds as `M:SS.s` (for context.md timelines). */
 export function formatTimelineClock(seconds: number): string {
@@ -214,6 +270,7 @@ export type MainToCaptureHost = {
   requestId: string
   captureId: string
   capturesDir: string
+  modelsDir?: string
   durationSec: number
   url?: string
   videoBytes?: Uint8Array

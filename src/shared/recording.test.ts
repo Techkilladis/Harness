@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import {
   buildContextMarkdown,
+  encodePcmWav,
   formatPromptWithRecordings,
   formatRecordingTimer,
+  parseWhisperJson,
   selectKeyframes,
   type ContextPack,
   type KeyframeCandidate,
@@ -108,5 +110,27 @@ describe('recording helpers', () => {
     expect(claudeOrCodex).toContain('## Recordings (1)')
     expect(claudeOrCodex).not.toContain('@')
     expect(claudeOrCodex).toContain('keyframe-01.png')
+  })
+
+  it('parses whisper.cpp JSON output into sorted transcript segments', () => {
+    const raw = JSON.stringify({
+      transcription: [
+        { offsets: { from: 2500, to: 4100 }, text: ' Second line ' },
+        { offsets: { from: 0, to: 1200 }, text: '   ' },
+        { offsets: { from: 500, to: 1800 }, text: 'First line' },
+      ],
+    })
+    expect(parseWhisperJson(raw)).toEqual([
+      { startSec: 0.5, endSec: 1.8, text: 'First line' },
+      { startSec: 2.5, endSec: 4.1, text: 'Second line' },
+    ])
+  })
+
+  it('encodes float32 PCM chunks into a valid 16-bit mono WAV buffer', () => {
+    const wav = encodePcmWav([new Float32Array([0, 0.5, -0.5, 1])], 16000)
+    expect(wav.byteLength).toBe(44 + 4 * 2)
+    expect(new TextDecoder().decode(wav.slice(0, 4))).toBe('RIFF')
+    expect(new TextDecoder().decode(wav.slice(8, 12))).toBe('WAVE')
+    expect(new TextDecoder().decode(wav.slice(36, 40))).toBe('data')
   })
 })

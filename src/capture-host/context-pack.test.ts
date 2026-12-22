@@ -129,4 +129,44 @@ describe('buildContextPack', () => {
 
     expect(existsSync(join(pack.dir, '.frames-tmp'))).toBe(false)
   })
+
+  it('transcribes fixture WAV via whisperTranscriber into the context.md timeline', async () => {
+    const capturesDir = makeTemp()
+    const wavBytes = new Uint8Array(readFileSync('test/fixtures/recording/narration.wav'))
+    const pack = await buildContextPack({
+      captureId: 'cap-voice',
+      capturesDir,
+      durationSec: 3.0,
+      wavBytes,
+      events: [{ timeSec: 1.0, kind: 'click', label: '#save' }],
+      whisperTranscriber: {
+        async transcribe() {
+          return [{ startSec: 1.5, endSec: 2.5, text: 'The save button fails here' }]
+        },
+      },
+    })
+
+    expect(pack.transcript).toEqual([{ startSec: 1.5, endSec: 2.5, text: 'The save button fails here' }])
+    expect(pack.contextMd).toContain('The save button fails here')
+    expect(pack.contextMd.indexOf('#save')).toBeLessThan(pack.contextMd.indexOf('The save button fails here'))
+  })
+
+  it('records a note and keeps audio.wav when whisper.cpp is unavailable', async () => {
+    const capturesDir = makeTemp()
+    const wavBytes = new Uint8Array(readFileSync('test/fixtures/recording/narration.wav'))
+    const pack = await buildContextPack({
+      captureId: 'cap-no-whisper',
+      capturesDir,
+      durationSec: 1.0,
+      wavBytes,
+      whisperTranscriber: {
+        async transcribe() {
+          throw new Error('ENOENT: whisper-cli not found')
+        },
+      },
+    })
+
+    expect(existsSync(join(pack.dir, 'audio.wav'))).toBe(true)
+    expect(pack.note).toContain('whisper.cpp unavailable')
+  })
 })

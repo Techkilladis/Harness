@@ -35,6 +35,8 @@ export interface ProjectStore {
   saveAnnotations(folder: string, annotations: Annotation[]): Promise<void>
   loadRunCommands(folder: string): Promise<SavedRunCommands>
   saveRunCommands(folder: string, runCommands: SavedRunCommands): Promise<void>
+  loadMicDeviceId(): Promise<string | null>
+  saveMicDeviceId(deviceId: string | null): Promise<void>
 }
 
 /** `root` is Harness's app data folder (`%APPDATA%\Harness`). */
@@ -111,6 +113,13 @@ export function createProjectStore(root: string): ProjectStore {
     },
     async saveRunCommands(folder, runCommands) {
       await writeJsonAt(dirFor(folder), 'run-commands.json', { folder, runCommands })
+    },
+    async loadMicDeviceId() {
+      return (await readJsonAt<{ micDeviceId?: string | null }>(root, 'app-settings.json'))?.micDeviceId ?? null
+    },
+    async saveMicDeviceId(deviceId) {
+      const existing = (await readJsonAt<Record<string, unknown>>(root, 'app-settings.json')) ?? {}
+      await writeJsonAt(root, 'app-settings.json', { ...existing, micDeviceId: deviceId })
     },
   }
 }

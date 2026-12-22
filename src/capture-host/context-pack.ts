@@ -16,6 +16,7 @@ import {
   type RecordingKeyframe,
   type TranscriptSegment,
 } from '../shared/recording'
+import { createWhisperTranscriber, type WhisperTranscriber } from './whisper'
 
 const execFileAsync = promisify(execFile)
 
@@ -145,6 +146,7 @@ function saveMediaBytes(packDir: string, filename: string, bytes?: Uint8Array): 
 export interface BuildContextPackOptions {
   captureId: string
   capturesDir: string
+  modelsDir?: string
   durationSec: number
   url?: string
   videoBytes?: Uint8Array
@@ -153,6 +155,7 @@ export interface BuildContextPackOptions {
   events?: RecordingEvent[]
   transcript?: TranscriptSegment[]
   ffmpegRunner?: FfmpegRunner
+  whisperTranscriber?: WhisperTranscriber
   createdAt?: number
 }
 
@@ -165,8 +168,19 @@ export async function buildContextPack(options: BuildContextPackOptions): Promis
   const audioPath = saveMediaBytes(packDir, 'audio.wav', options.wavBytes)
 
   const events = options.events ?? []
-  const transcript = options.transcript ?? []
-  let note: string | undefined
+  let transcript = options.transcript ?? []
+  const notes: string[] = []
+  if (audioPath && existsSync(audioPath) && transcript.length === 0 && (options.whisperTranscriber || options.modelsDir)) {
+    const transcriber = options.whisperTranscriber ?? createWhisperTranscriber()
+    try {
+      transcript = await transcriber.transcribe({
+        wavPath: audioPath,
+        modelsDir: options.modelsDir ?? join(options.capturesDir, '..', '..', 'models'),
+      })
+    } catch {
+      notes.push('whisper.cpp unavailable; audio saved without transcript')
+    }
+  }
   let candidates: KeyframeCandidate[] = []
   const keyframes: RecordingKeyframe[] = []
   const tempFrames = join(packDir, '.frames-tmp')
@@ -183,7 +197,7 @@ export async function buildContextPack(options: BuildContextPackOptions): Promis
           maxWidth: KEYFRAME_MAX_WIDTH,
         })
       } catch {
-        note = 'ffmpeg unavailable; scene-change keyframes skipped'
+        notes.push('ffmpeg unavailable; scene-change keyframes skipped')
       }
     }
 
@@ -199,7 +213,8 @@ export async function buildContextPack(options: BuildContextPackOptions): Promis
           dataUrl: frame.dataUrl,
         })
       }
-      if (note) note = 'ffmpeg unavailable; used Stage still keyframes'
+      const ffmpegIdx = notes.indexOf('ffmpeg unavailable; scene-change keyframes skipped')
+      if (ffmpegIdx !== -1) notes[ffmpegIdx] = 'ffmpeg unavailable; used Stage still keyframes'
     }
 
     const selected = selectKeyframes(candidates)
@@ -227,6 +242,8 @@ export async function buildContextPack(options: BuildContextPackOptions): Promis
   } finally {
     if (existsSync(tempFrames)) rmSync(tempFrames, { recursive: true, force: true })
   }
+
+  const note = notes.length > 0 ? notes.join('; ') : undefined
 
   const contextMd = buildContextMarkdown({
     id: options.captureId,
