@@ -3446,12 +3446,12 @@ button.canvas-pin {
 }
 
 .canvas-pin[data-pin-kind='region'] {
-  border: 1.5px solid var(--antigravity);
+  border: 1.5px solid var(--fg-2);
 }
 
 .canvas-pin[data-pin-status='sent'] {
-  background: var(--antigravity);
-  color: var(--on-add);
+  background: var(--fg-2);
+  color: var(--bg);
 }
 
 .canvas-pin[data-detached='true'] {

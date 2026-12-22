@@ -171,6 +171,7 @@ interface HarnessState {
   resolveAllAnnotations(): void
   setDetachedPins(url: string, ids: readonly number[]): void
   setFrameDetachedPins(frame: string, ids: readonly number[]): void
+  updateAnnotationRect(id: number, x: number, y: number): void
   clearPanelAnnotations(panelId: string): void
   setAnnotationTarget(panelId: string | null): void
   moveAnnotation(id: number, targetPanelId: string): void
@@ -841,6 +842,21 @@ export const useHarness = create<HarnessState>((set, get) => ({
     set(({ annotations, detachedPinIds }) =>
       applyDetachedPins(annotations, detachedPinIds, (a) => a.frame === frame, detachedSet),
     )
+  },
+
+  updateAnnotationRect(id, x, y) {
+    set(({ annotations }) => {
+      let changed = false
+      const next = annotations.map((a) => {
+        if (a.id !== id) return a
+        const rx = Math.round(x)
+        const ry = Math.round(y)
+        if (Math.round(a.rect.x) === rx && Math.round(a.rect.y) === ry) return a
+        changed = true
+        return { ...a, rect: { ...a.rect, x: rx, y: ry } }
+      })
+      return changed ? { annotations: next } : {}
+    })
   },
 
   clearPanelAnnotations(panelId) {

@@ -106,7 +106,9 @@ export function Canvas({ folder }: CanvasProps) {
   const addAnnotation = useHarness((s) => s.addAnnotation)
   const resolveAnnotation = useHarness((s) => s.resolveAnnotation)
   const setFrameDetachedPins = useHarness((s) => s.setFrameDetachedPins)
+  const updateAnnotationRect = useHarness((s) => s.updateAnnotationRect)
   const [frames, setFrames] = useState<CanvasFrame[]>([])
+  const [framesLoaded, setFramesLoaded] = useState(false)
   const [heights, setHeights] = useState<Record<string, number>>({})
   const [pointerFiles, setPointerFiles] = useState<string[]>([])
   const [view, setView] = useState({ zoom: 0.5, pan: { x: 40, y: 40 } })
@@ -195,6 +197,7 @@ export function Canvas({ folder }: CanvasProps) {
 
   useEffect(() => {
     setFrames([])
+    setFramesLoaded(false)
     setHeights({})
     setPointerFiles([])
     setCanvasMode('interact')
@@ -219,6 +222,7 @@ export function Canvas({ folder }: CanvasProps) {
     void window.harness.canvas.open(folder).then((result) => {
       if (!active) return
       setFrames(result.frames)
+      setFramesLoaded(true)
       setPointerFiles(result.instructionFiles)
     })
     const unsubscribe = window.harness.canvas.onChanged((nextFrames) => {
@@ -269,16 +273,57 @@ export function Canvas({ folder }: CanvasProps) {
   }, [annotations, frames, frozenTrees, requestFreezeForFrame])
 
   useEffect(() => {
+    if (!framesLoaded) return
+    const frameNames = new Set(frames.map((f) => f.name))
+    setFrozenTrees((prev) => {
+      let changed = false
+      const next = { ...prev }
+      for (const name of Object.keys(next)) {
+        if (!frameNames.has(name)) {
+          delete next[name]
+          changed = true
+        }
+      }
+      return changed ? next : prev
+    })
+  }, [frames, framesLoaded])
+
+  useEffect(() => {
     for (const frame of frames) {
       const tree = frozenTrees[frame.name]
       if (!tree) continue
       const frameAnnotations = annotations.filter((a) => a.frame === frame.file)
-      const detachedIds = reconcileCanvasPins(frameAnnotations, tree)
-        .filter((pin) => pin.detached)
-        .map((pin) => pin.id)
+      const reconciled = reconcileCanvasPins(frameAnnotations, tree)
+      const detachedIds: number[] = []
+      for (const pin of reconciled) {
+        if (pin.detached) {
+          detachedIds.push(pin.id)
+          continue
+        }
+        const annotation = frameAnnotations.find((a) => a.id === pin.id)
+        if (
+          annotation &&
+          annotation.kind === 'element' &&
+          (Math.round(annotation.rect.x) !== pin.x || Math.round(annotation.rect.y) !== pin.y)
+        ) {
+          updateAnnotationRect(pin.id, pin.x, pin.y)
+        }
+      }
       setFrameDetachedPins(frame.file, detachedIds)
     }
-  }, [annotations, frames, frozenTrees, setFrameDetachedPins])
+    if (!framesLoaded) return
+    const existingFiles = new Set(frames.map((f) => f.file))
+    const missingByFrame = new Map<string, number[]>()
+    for (const annotation of annotations) {
+      if (!annotation.frame || existingFiles.has(annotation.frame)) continue
+      const ids = missingByFrame.get(annotation.frame)
+      if (ids) ids.push(annotation.id)
+      else missingByFrame.set(annotation.frame, [annotation.id])
+    }
+    for (const [missingFrame, ids] of missingByFrame) {
+      setFrameDetachedPins(missingFrame, ids)
+    }
+  }, [annotations, frames, framesLoaded, frozenTrees, setFrameDetachedPins, updateAnnotationRect])
 
   useEffect(() => {
     if (activePinId === null) return
@@ -782,7 +827,9 @@ export function Canvas({ folder }: CanvasProps) {
                         delete next[frame.name]
                         return next
                       })
-                      requestFreezeForFrame(frame.name)
+                      if (canvasModeRef.current === 'select' || annotations.some((a) => a.frame === frame.file)) {
+                        requestFreezeForFrame(frame.name)
+                      }
                     }}
                   />
                   {canvasMode === 'select' && (
@@ -831,28 +878,22 @@ export function Canvas({ folder }: CanvasProps) {
                       .filter((annotation) => annotation.frame === frame.file)
                       .map((annotation) => {
                         const tree = frozenTrees[frame.name] ?? null
-                        const pos = tree
-                          ? reconcileCanvasPin(annotation, tree)
-                          : {
-                              x: annotation.kind === 'frame' ? Math.max(16, annotation.rect.x) : annotation.rect.x,
-                              y: annotation.kind === 'frame' ? Math.max(16, annotation.rect.y) : annotation.rect.y,
-                              detached: Boolean(detachedPinIds[annotation.id]),
-                            }
+                        const reconciled = reconcileCanvasPin(annotation, tree)
+                        const pos = tree ? reconciled : { ...reconciled, detached: Boolean(detachedPinIds[annotation.id]) }
                         const status = annotation.status === 'sent' ? 'sent' : 'unsent'
                         const label = `#${annotation.id}: ${annotation.comment}${pos.detached ? ' (Detached)' : ''}`
+                        const pinProps = {
+                          className: 'canvas-pin',
+                          'data-pin-id': annotation.id,
+                          'data-pin-kind': annotation.kind,
+                          'data-pin-status': status,
+                          'data-detached': pos.detached ? 'true' : undefined,
+                          title: label,
+                          'aria-label': `Pin ${label}`,
+                        }
                         if (status !== 'sent') {
                           return (
-                            <span
-                              key={annotation.id}
-                              className="canvas-pin"
-                              data-pin-id={annotation.id}
-                              data-pin-kind={annotation.kind}
-                              data-pin-status={status}
-                              data-detached={pos.detached ? 'true' : undefined}
-                              style={{ left: pos.x, top: pos.y }}
-                              title={label}
-                              aria-label={`Pin ${label}`}
-                            >
+                            <span key={annotation.id} {...pinProps} style={{ left: pos.x, top: pos.y }}>
                               {annotation.id}
                             </span>
                           )
@@ -861,13 +902,7 @@ export function Canvas({ folder }: CanvasProps) {
                           <div key={annotation.id} className="canvas-pin-anchor" style={{ left: pos.x, top: pos.y }}>
                             <button
                               type="button"
-                              className="canvas-pin"
-                              data-pin-id={annotation.id}
-                              data-pin-kind={annotation.kind}
-                              data-pin-status={status}
-                              data-detached={pos.detached ? 'true' : undefined}
-                              title={label}
-                              aria-label={`Pin ${label}`}
+                              {...pinProps}
                               aria-expanded={activePinId === annotation.id}
                               onPointerDown={(event) => event.stopPropagation()}
                               onClick={(event) => {

@@ -345,11 +345,20 @@ test('Canvas pin lifecycle: persists across restart, becomes Detached when ancho
     await expect(pin).toBeVisible()
     await expect(pin).toHaveAttribute('data-pin-status', 'unsent')
 
-    // Send so it becomes a sent pin
+    // Add a second (whole-Frame) annotation so we can verify both Resolve and Resolve all
+    await mobileCard.getByRole('button', { name: 'Annotate frame mobile-login.html' }).click()
+    await expect(popover).toBeVisible()
+    await popover.getByRole('textbox', { name: 'Annotation comment' }).fill('Overall spacing')
+    await popover.getByRole('button', { name: 'Add annotation' }).click()
+    const framePin = mobileCard.locator('[data-pin-id="2"]')
+    await expect(framePin).toBeVisible()
+
+    // Send so both become sent pins
     await win1.getByRole('button', { name: 'Send' }).click()
     await expect(pin).toHaveAttribute('data-pin-status', 'sent', { timeout: 5000 })
+    await expect(framePin).toHaveAttribute('data-pin-status', 'sent', { timeout: 5000 })
     const sentPinsList = win1.getByRole('list', { name: 'Sent annotations' })
-    await expect(sentPinsList.locator('.message-annotation-pill')).toHaveCount(1, { timeout: 5000 })
+    await expect(sentPinsList.locator('.message-annotation-pill')).toHaveCount(2, { timeout: 5000 })
   } finally {
     await first.harness.close()
   }
@@ -381,12 +390,19 @@ test('Canvas pin lifecycle: persists across restart, becomes Detached when ancho
     await expect(win2.locator('.detached-badge')).toBeVisible({ timeout: 5000 })
     await expect(win2.locator('.detached-badge')).toHaveText('Detached')
 
-    // Resolve from the pin popover removes it from both the Frame and the AgentPanel
+    // Resolve from the pin popover removes pin #1 from both the Frame and the AgentPanel
     await pin.click()
     const pinPopover = mobileCard.getByRole('dialog', { name: 'Pin #1' })
     await expect(pinPopover).toBeVisible()
     await pinPopover.getByRole('button', { name: 'Resolve' }).click()
     await expect(pin).toHaveCount(0)
+    await expect(win2.locator('.annotation-chip.sent')).toHaveCount(1)
+
+    // Resolve all in AgentPanel removes remaining sent pin #2 from both the Frame and AgentPanel
+    const framePin = mobileCard.locator('[data-pin-id="2"]')
+    await expect(framePin).toBeVisible()
+    await win2.getByRole('button', { name: 'Resolve all' }).click()
+    await expect(framePin).toHaveCount(0)
     await expect(win2.locator('.annotation-chip.sent')).toHaveCount(0)
   } finally {
     await second.harness.close()
