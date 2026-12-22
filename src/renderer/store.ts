@@ -121,6 +121,8 @@ interface HarnessState {
   manualEditCursor: Record<string, Record<string, number>>
   /** Frame filenames whose manual-edits chip is explicitly attached to each panel's composer. */
   attachedManualEdits: Record<string, string[]>
+  /** Frame paths (e.g. `design/home.html`) attached via "Send to Agent…". */
+  attachedFrames: Record<string, string[]>
   loadRecentProjects(): Promise<void>
   openProject(folder: string, agent: AgentId): void
   addPanel(agent: AgentId, areaId?: string): void
@@ -210,6 +212,11 @@ interface HarnessState {
   attachManualEdits(panelId: string, frame: string): void
   detachManualEdits(panelId: string, frame: string): void
   resetManualCanvasEdits(panelId: string, frames: readonly string[]): void
+  attachFrame(panelId: string, frameFile: string): void
+  detachFrame(panelId: string, frameFile: string): void
+  clearAttachedFrames(panelId: string): void
+  renameAttachedFrame(oldFile: string, newFile: string): void
+  removeAttachedFrame(frameFile: string): void
 }
 
 const DEFAULT_AGENT_SETTINGS: Record<AgentId, AgentSettings> = {
@@ -338,6 +345,7 @@ export const useHarness = create<HarnessState>((set, get) => ({
   manualCanvasEdits: {},
   manualEditCursor: {},
   attachedManualEdits: {},
+  attachedFrames: {},
 
   async loadRecentProjects() {
     const recentProjects = await window.harness.project.loadRecent()
@@ -388,6 +396,7 @@ export const useHarness = create<HarnessState>((set, get) => ({
       manualCanvasEdits: {},
       manualEditCursor: {},
       attachedManualEdits: {},
+      attachedFrames: {},
     })
     void window.harness.project.addRecent(folder).then((recentProjects) => set({ recentProjects }))
     window.harness.stage.watch(folder)
@@ -1236,6 +1245,75 @@ export const useHarness = create<HarnessState>((set, get) => ({
         manualEditCursor: { ...current.manualEditCursor, [panelId]: nextCursor },
         attachedManualEdits,
       }
+    })
+  },
+
+  attachFrame(panelId, frameFile) {
+    set((current) => {
+      const existing = current.attachedFrames[panelId] ?? []
+      if (existing.includes(frameFile)) return current
+      return {
+        attachedFrames: {
+          ...current.attachedFrames,
+          [panelId]: [...existing, frameFile],
+        },
+      }
+    })
+  },
+
+  detachFrame(panelId, frameFile) {
+    set((current) => {
+      const existing = current.attachedFrames[panelId]
+      if (!existing || !existing.includes(frameFile)) return current
+      const next = existing.filter((f) => f !== frameFile)
+      if (next.length === 0) {
+        const { [panelId]: _removed, ...rest } = current.attachedFrames
+        return { attachedFrames: rest }
+      }
+      return {
+        attachedFrames: {
+          ...current.attachedFrames,
+          [panelId]: next,
+        },
+      }
+    })
+  },
+
+  clearAttachedFrames(panelId) {
+    set((current) => {
+      if (!(panelId in current.attachedFrames)) return current
+      const { [panelId]: _removed, ...rest } = current.attachedFrames
+      return { attachedFrames: rest }
+    })
+  },
+
+  renameAttachedFrame(oldFile, newFile) {
+    if (oldFile === newFile) return
+    set((current) => {
+      let changed = false
+      const next: Record<string, string[]> = {}
+      for (const [panelId, files] of Object.entries(current.attachedFrames)) {
+        if (files.includes(oldFile)) {
+          changed = true
+          next[panelId] = [...new Set(files.map((f) => (f === oldFile ? newFile : f)))]
+        } else {
+          next[panelId] = files
+        }
+      }
+      return changed ? { attachedFrames: next } : current
+    })
+  },
+
+  removeAttachedFrame(frameFile) {
+    set((current) => {
+      let changed = false
+      const next: Record<string, string[]> = {}
+      for (const [panelId, files] of Object.entries(current.attachedFrames)) {
+        const filtered = files.filter((f) => f !== frameFile)
+        if (filtered.length !== files.length) changed = true
+        if (filtered.length > 0) next[panelId] = filtered
+      }
+      return changed ? { attachedFrames: next } : current
     })
   },
 }))

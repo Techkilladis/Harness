@@ -3748,3 +3748,122 @@ button.canvas-pin {
   font-weight: 500;
   cursor: default;
 }
+
+.canvas-frame-menu-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-control-s);
+  background: transparent;
+  color: var(--fg-2);
+  cursor: pointer;
+}
+
+.canvas-frame-menu-btn:hover {
+  background: var(--fill-hover);
+  color: var(--fg);
+}
+
+.canvas-frame-menu-btn svg {
+  width: 14px;
+  height: 14px;
+}
+
+.canvas-frame-menu {
+  position: absolute;
+  z-index: 35;
+  min-width: 184px;
+  padding: 4px;
+  border-radius: var(--radius-control-l);
+  background: var(--bg);
+  box-shadow: var(--shadow-menu);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  cursor: default;
+}
+
+.canvas-frame-menu-item {
+  width: 100%;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: var(--radius-control-s);
+  background: transparent;
+  color: var(--fg);
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.canvas-frame-menu-item:hover {
+  background: var(--fill-hover);
+}
+
+.canvas-frame-menu-item.sub {
+  padding-left: 18px;
+  font-size: 12px;
+  color: var(--fg-2);
+}
+
+.canvas-frame-menu-item.sub:hover {
+  color: var(--fg);
+}
+
+.canvas-frame-menu-item.danger {
+  color: var(--del);
+}
+
+.canvas-frame-menu-submenu {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.canvas-frame-menu-empty {
+  padding: 4px 18px;
+  font-size: 11.5px;
+  color: var(--fg-2);
+}
+
+.canvas-frame-menu-divider {
+  height: 1px;
+  margin: 3px 6px;
+  background: var(--border);
+}
+
+.canvas-width-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.frame-chips {
+  list-style: none;
+  margin: 0;
+  padding: 0 0 6px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.frame-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px 2px 8px;
+  border-radius: 999px;
+  background: var(--fill-2);
+  color: var(--fg);
+  font-size: 11.5px;
+  max-width: 100%;
+}
+
+.frame-chip-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

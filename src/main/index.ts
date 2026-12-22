@@ -22,12 +22,16 @@ import {
 import {
   addCanvasPointerToInstructionFiles,
   createCanvasWatcher,
+  deleteCanvasFrame,
+  duplicateCanvasFrame,
   ensureCanvasReadme,
   findInstructionFilesMissingPointer,
   getCanvasMimeType,
   listCanvasFrames,
   readDesignTokens,
+  renameCanvasFrame,
   resolveCanvasAsset,
+  setCanvasFrameWidth,
   updateBoardPositions,
 } from './canvas'
 import {
@@ -493,6 +497,18 @@ void app.whenReady().then(() => {
   )
   ipcMain.handle(IPC.canvasRestoreElement, (_event, folder: string, frameFile: string, target: FrameRestoreTarget) =>
     patchFrameFileRestore(folder, frameFile, target),
+  )
+  ipcMain.handle(IPC.canvasDuplicateFrame, (_event, folder: string, frameName: string) =>
+    duplicateCanvasFrame(folder, frameName),
+  )
+  ipcMain.handle(IPC.canvasRenameFrame, (_event, folder: string, frameName: string, newName: string) =>
+    renameCanvasFrame(folder, frameName, newName),
+  )
+  ipcMain.handle(IPC.canvasDeleteFrame, (_event, folder: string, frameName: string) =>
+    deleteCanvasFrame(folder, frameName, (targetPath) => shell.trashItem(targetPath)),
+  )
+  ipcMain.handle(IPC.canvasSetFrameWidth, (_event, folder: string, frameName: string, width: number) =>
+    setCanvasFrameWidth(folder, frameName, width),
   )
   window.on('closed', () => canvasWatcher.close())
   const capturesDirFor = (folder: string) => join(projectDir(userData, folder), 'captures')

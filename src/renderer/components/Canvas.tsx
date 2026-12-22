@@ -1,5 +1,5 @@
-import { Minus, Plus, RotateCcw } from 'lucide-react'
-import { useCallback, useEffect, useRef, useState, type FormEvent, type PointerEvent as ReactPointerEvent, type WheelEvent as ReactWheelEvent } from 'react'
+import { Ellipsis, Minus, Plus, RotateCcw } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState, type FormEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type WheelEvent as ReactWheelEvent } from 'react'
 import {
   reconcileCanvasPin,
   reconcileCanvasPins,
@@ -15,6 +15,8 @@ import {
   createCanvasHistory,
   DEFAULT_FRAME_HEIGHT,
   frameUrl,
+  MAX_FRAME_WIDTH,
+  MIN_FRAME_WIDTH,
   pushCanvasHistory,
   redoCanvasHistory,
   roundPosition,
@@ -28,7 +30,7 @@ import {
   type DesignToken,
   type FramePosition,
 } from '../../shared/canvas'
-import { frameOverlapSummary, useHarness } from '../store'
+import { frameOverlapSummary, panelOptionLabel, useHarness } from '../store'
 
 const MIN_ZOOM = 0.15
 const MAX_ZOOM = 3
@@ -36,6 +38,7 @@ const ZOOM_STEP = 1.15
 const MIN_FRAME_HEIGHT = 40
 const MAX_FRAME_HEIGHT = 20000
 const DRAG_THRESHOLD = 8
+const FRAME_WIDTH_PRESETS = [390, 768, 1280, 1440] as const
 
 function clampZoom(zoom: number): number {
   return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Number(zoom.toFixed(3))))
@@ -113,6 +116,17 @@ interface InlineTextEdit {
   value: string
 }
 
+interface FrameMenuState {
+  frame: CanvasFrame
+  x: number
+  y: number
+  showAgents: boolean
+}
+
+type FrameDialogState =
+  | { kind: 'rename'; frame: CanvasFrame; value: string }
+  | { kind: 'width'; frame: CanvasFrame; value: string }
+
 /** Pan/zoom board displaying `<project>/design/*.html` as sandboxed iframes (opaque origin, scripts on). */
 export function Canvas({ folder }: CanvasProps) {
   const annotations = useHarness((s) => s.annotations)
@@ -126,6 +140,11 @@ export function Canvas({ folder }: CanvasProps) {
   const setFrameDetachedPins = useHarness((s) => s.setFrameDetachedPins)
   const updateAnnotationRect = useHarness((s) => s.updateAnnotationRect)
   const recordManualCanvasEdit = useHarness((s) => s.recordManualCanvasEdit)
+  const attachFrame = useHarness((s) => s.attachFrame)
+  const renameAttachedFrame = useHarness((s) => s.renameAttachedFrame)
+  const removeAttachedFrame = useHarness((s) => s.removeAttachedFrame)
+  const dockHidden = useHarness((s) => s.dock.hidden)
+  const minimizedPanelIds = useHarness((s) => s.dock.minimizedPanelIds)
   const [frames, setFrames] = useState<CanvasFrame[]>([])
   const [designTokens, setDesignTokens] = useState<DesignToken[]>([])
   const [framesLoaded, setFramesLoaded] = useState(false)
@@ -146,6 +165,8 @@ export function Canvas({ folder }: CanvasProps) {
   const [comment, setComment] = useState('')
   const [toastError, setToastError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
+  const [frameMenu, setFrameMenu] = useState<FrameMenuState | null>(null)
+  const [frameDialog, setFrameDialog] = useState<FrameDialogState | null>(null)
 
   const boardRef = useRef<HTMLDivElement>(null)
   const iframeRefs = useRef<Map<string, HTMLIFrameElement>>(new Map())
@@ -242,6 +263,8 @@ export function Canvas({ folder }: CanvasProps) {
     setInlineEdit(null)
     setActivePinId(null)
     setComment('')
+    setFrameMenu(null)
+    setFrameDialog(null)
     clearToastError()
     historyRef.current = createCanvasHistory()
     frameDragRef.current = null
@@ -377,6 +400,16 @@ export function Canvas({ folder }: CanvasProps) {
         .catch((error: unknown) => console.error('Failed to save canvas positions:', error))
     }
     const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && frameMenu) {
+        event.preventDefault()
+        setFrameMenu(null)
+        return
+      }
+      if (event.key === 'Escape' && frameDialog) {
+        event.preventDefault()
+        setFrameDialog(null)
+        return
+      }
       if (event.key === 'Escape' && inlineEdit) {
         event.preventDefault()
         setInlineEdit(null)
@@ -457,7 +490,7 @@ export function Canvas({ folder }: CanvasProps) {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [activePinId, dismissPending, folder, inlineEdit, pending, showToastError])
+  }, [activePinId, dismissPending, folder, frameDialog, frameMenu, inlineEdit, pending, showToastError])
 
   useEffect(() => {
     const onMessage = (event: MessageEvent<unknown>) => {
@@ -986,6 +1019,67 @@ export function Canvas({ folder }: CanvasProps) {
     setPointerFiles([])
   }
 
+  function openFrameMenuAt(clientX: number, clientY: number, frame: CanvasFrame) {
+    const boardRect = boardRef.current?.getBoundingClientRect()
+    const x = boardRect ? Math.min(Math.max(8, clientX - boardRect.left), Math.max(8, boardRect.width - 220)) : clientX
+    const y = boardRect ? Math.min(Math.max(8, clientY - boardRect.top), Math.max(8, boardRect.height - 240)) : clientY
+    setFrameMenu({ frame, x, y, showAgents: false })
+  }
+
+  function handleFrameContextMenu(event: ReactMouseEvent<HTMLDivElement>, frame: CanvasFrame) {
+    event.preventDefault()
+    event.stopPropagation()
+    openFrameMenuAt(event.clientX, event.clientY, frame)
+  }
+
+  async function handleDuplicateFrame(frame: CanvasFrame) {
+    if (!folder) return
+    setFrameMenu(null)
+    const result = await window.harness.canvas.duplicateFrame(folder, frame.name)
+    if (result.status === 'error') {
+      showToastError(result.message)
+      return
+    }
+    setFrames(result.frames)
+  }
+
+  async function handleDeleteFrame(frame: CanvasFrame) {
+    if (!folder) return
+    setFrameMenu(null)
+    const result = await window.harness.canvas.deleteFrame(folder, frame.name)
+    if (result.status === 'error') {
+      showToastError(result.message)
+      return
+    }
+    removeAttachedFrame(frame.file)
+    setFrames(result.frames)
+  }
+
+  async function submitFrameDialog(event: FormEvent) {
+    event.preventDefault()
+    if (!folder || !frameDialog) return
+    const current = frameDialog
+    if (current.kind === 'rename') {
+      const result = await window.harness.canvas.renameFrame(folder, current.frame.name, current.value)
+      if (result.status === 'error') {
+        showToastError(result.message)
+        return
+      }
+      renameAttachedFrame(current.frame.file, result.file)
+      setFrames(result.frames)
+      setFrameDialog(null)
+      return
+    }
+    const parsedWidth = Number(current.value)
+    const result = await window.harness.canvas.setFrameWidth(folder, current.frame.name, parsedWidth)
+    if (result.status === 'error') {
+      showToastError(result.message)
+      return
+    }
+    setFrames(result.frames)
+    setFrameDialog(null)
+  }
+
   return (
     <div
       ref={boardRef}
@@ -995,7 +1089,10 @@ export function Canvas({ folder }: CanvasProps) {
       data-zoom={view.zoom}
       data-pan-x={Math.round(view.pan.x)}
       data-pan-y={Math.round(view.pan.y)}
-      onPointerDown={handlePointerDown}
+      onPointerDown={(event) => {
+        if (frameMenu) setFrameMenu(null)
+        handlePointerDown(event)
+      }}
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
       onPointerCancel={handlePointerUp}
@@ -1042,10 +1139,14 @@ export function Canvas({ folder }: CanvasProps) {
                 <div
                   className={`canvas-frame-header${draggingFrame === frame.name ? ' dragging' : ''}`}
                   data-frame-handle={frame.name}
-                  onPointerDown={(event) => handleFramePointerDown(event, frame)}
+                  onPointerDown={(event) => {
+                    if (frameMenu) setFrameMenu(null)
+                    handleFramePointerDown(event, frame)
+                  }}
                   onPointerMove={handleFramePointerMove}
                   onPointerUp={handleFramePointerUp}
                   onPointerCancel={handleFramePointerCancel}
+                  onContextMenu={(event) => handleFrameContextMenu(event, frame)}
                 >
                   <span className="canvas-frame-title">{frame.name}</span>
                   <div className="canvas-banner-actions">
@@ -1074,6 +1175,20 @@ export function Canvas({ folder }: CanvasProps) {
                       </button>
                     )}
                     <span className="canvas-frame-meta">{frame.width}px</span>
+                    <button
+                      type="button"
+                      className="canvas-frame-menu-btn"
+                      aria-label={`Frame actions for ${frame.name}`}
+                      aria-haspopup="menu"
+                      onPointerDown={(event) => event.stopPropagation()}
+                      onClick={(event) => {
+                        event.stopPropagation()
+                        const rect = event.currentTarget.getBoundingClientRect()
+                        openFrameMenuAt(rect.left, rect.bottom + 4, frame)
+                      }}
+                    >
+                      <Ellipsis aria-hidden="true" />
+                    </button>
                   </div>
                 </div>
                 <div className="canvas-frame-viewport" style={{ width: frame.width, height }}>
@@ -1247,6 +1362,148 @@ export function Canvas({ folder }: CanvasProps) {
             )
           })}
         </div>
+      )}
+
+      {frameMenu && (
+        <div
+          className="canvas-frame-menu"
+          role="menu"
+          aria-label={`Actions for ${frameMenu.frame.name}`}
+          style={{ left: frameMenu.x, top: frameMenu.y }}
+          onPointerDown={(event) => event.stopPropagation()}
+          onClick={(event) => event.stopPropagation()}
+        >
+          <button
+            type="button"
+            role="menuitem"
+            className="canvas-frame-menu-item"
+            onClick={() => void handleDuplicateFrame(frameMenu.frame)}
+          >
+            Duplicate
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="canvas-frame-menu-item"
+            onClick={() => {
+              setFrameDialog({ kind: 'rename', frame: frameMenu.frame, value: frameMenu.frame.name })
+              setFrameMenu(null)
+            }}
+          >
+            Rename…
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="canvas-frame-menu-item"
+            onClick={() => {
+              setFrameDialog({ kind: 'width', frame: frameMenu.frame, value: String(frameMenu.frame.width) })
+              setFrameMenu(null)
+            }}
+          >
+            Set width…
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="canvas-frame-menu-item"
+            aria-expanded={frameMenu.showAgents}
+            onClick={() => setFrameMenu((prev) => (prev ? { ...prev, showAgents: !prev.showAgents } : null))}
+          >
+            Send to Agent…
+          </button>
+          {frameMenu.showAgents && (
+            <div className="canvas-frame-menu-submenu" role="group" aria-label="Choose Agent Panel">
+              {panels.length === 0 ? (
+                <div className="canvas-frame-menu-empty">No open Agent Panels</div>
+              ) : (
+                panels.map((panel) => (
+                  <button
+                    key={panel.id}
+                    type="button"
+                    role="menuitem"
+                    className="canvas-frame-menu-item sub"
+                    onClick={() => {
+                      attachFrame(panel.id, frameMenu.frame.file)
+                      setFrameMenu(null)
+                    }}
+                  >
+                    {panelOptionLabel({ sessionNames, sessions }, panel, dockHidden || minimizedPanelIds.includes(panel.id))}
+                  </button>
+                ))
+              )}
+            </div>
+          )}
+          <div className="canvas-frame-menu-divider" role="separator" />
+          <button
+            type="button"
+            role="menuitem"
+            className="canvas-frame-menu-item danger"
+            onClick={() => void handleDeleteFrame(frameMenu.frame)}
+          >
+            Delete
+          </button>
+        </div>
+      )}
+
+      {frameDialog && (
+        <form
+          className="canvas-annotation-popover"
+          role="dialog"
+          aria-label={frameDialog.kind === 'rename' ? 'Rename frame' : 'Set frame width'}
+          onPointerDown={(event) => event.stopPropagation()}
+          onSubmit={(event) => void submitFrameDialog(event)}
+        >
+          <div className="canvas-annotation-meta">
+            <span className="canvas-annotation-kind">{frameDialog.kind === 'rename' ? 'Rename' : 'Width'}</span>
+            <span className="canvas-annotation-target" title={frameDialog.frame.name}>
+              {frameDialog.frame.name}
+            </span>
+          </div>
+          {frameDialog.kind === 'rename' ? (
+            <input
+              type="text"
+              className="canvas-annotation-input"
+              aria-label="New frame name"
+              value={frameDialog.value}
+              autoFocus
+              onChange={(event) => setFrameDialog({ ...frameDialog, value: event.target.value })}
+            />
+          ) : (
+            <>
+              <input
+                type="number"
+                className="canvas-annotation-input"
+                aria-label="Frame width in pixels"
+                min={MIN_FRAME_WIDTH}
+                max={MAX_FRAME_WIDTH}
+                value={frameDialog.value}
+                autoFocus
+                onChange={(event) => setFrameDialog({ ...frameDialog, value: event.target.value })}
+              />
+              <div className="canvas-width-presets" role="group" aria-label="Width presets">
+                {FRAME_WIDTH_PRESETS.map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    className="canvas-banner-btn"
+                    onClick={() => setFrameDialog({ ...frameDialog, value: String(preset) })}
+                  >
+                    {preset}px
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
+          <div className="canvas-annotation-actions">
+            <button type="button" className="canvas-banner-btn" onClick={() => setFrameDialog(null)}>
+              Cancel
+            </button>
+            <button type="submit" className="canvas-banner-btn primary" disabled={!frameDialog.value.trim()}>
+              {frameDialog.kind === 'rename' ? 'Rename' : 'Set width'}
+            </button>
+          </div>
+        </form>
       )}
 
       {toastError && (

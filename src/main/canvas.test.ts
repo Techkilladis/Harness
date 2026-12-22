@@ -5,11 +5,15 @@ import { describe, expect, it } from 'vitest'
 import { CANVAS_POINTER_LINE } from '../shared/canvas'
 import {
   addCanvasPointerToInstructionFiles,
+  deleteCanvasFrame,
+  duplicateCanvasFrame,
   ensureCanvasReadme,
   findInstructionFilesMissingPointer,
   getCanvasMimeType,
   listCanvasFrames,
+  renameCanvasFrame,
   resolveCanvasAsset,
+  setCanvasFrameWidth,
   updateBoardPositions,
 } from './canvas'
 
@@ -184,5 +188,90 @@ describe('updateBoardPositions', () => {
     expect(JSON.parse(readFileSync(join(design, 'board.json'), 'utf8'))).toEqual({
       positions: { 'home.html': { x: 42, y: 24 } },
     })
+  })
+})
+
+describe('frame management file operations', () => {
+  it('duplicates a frame with incrementing -copy names', () => {
+    const root = makeProject()
+    const design = join(root, 'design')
+    mkdirSync(design)
+    writeFileSync(join(design, 'home.html'), '<meta name="harness:frame" content="width=390"><h1>Home</h1>')
+
+    const first = duplicateCanvasFrame(root, 'home.html')
+    expect(first.status).toBe('ok')
+    if (first.status !== 'ok') return
+    expect(first.name).toBe('home-copy.html')
+    expect(first.file).toBe('design/home-copy.html')
+    expect(readFileSync(join(design, 'home-copy.html'), 'utf8')).toBe(readFileSync(join(design, 'home.html'), 'utf8'))
+
+    const second = duplicateCanvasFrame(root, 'home.html')
+    expect(second.status).toBe('ok')
+    if (second.status !== 'ok') return
+    expect(second.name).toBe('home-copy-2.html')
+    expect(second.frames.map((f) => f.name)).toEqual(['home-copy-2.html', 'home-copy.html', 'home.html'])
+  })
+
+  it('renames a frame on disk, moves its board.json position, and rejects collisions or invalid names', () => {
+    const root = makeProject()
+    const design = join(root, 'design')
+    mkdirSync(design)
+    writeFileSync(join(design, 'home.html'), '<h1>Home</h1>')
+    writeFileSync(join(design, 'other.html'), '<h1>Other</h1>')
+    writeFileSync(join(design, 'board.json'), JSON.stringify({ keep: true, positions: { 'home.html': { x: 100, y: 40 } } }))
+
+    expect(renameCanvasFrame(root, 'home.html', '../escape.html').status).toBe('error')
+    expect(renameCanvasFrame(root, 'home.html', 'OTHER.html').status).toBe('error')
+
+    const renamed = renameCanvasFrame(root, 'home.html', 'landing')
+    expect(renamed.status).toBe('ok')
+    if (renamed.status !== 'ok') return
+    expect(renamed.name).toBe('landing.html')
+    expect(renamed.file).toBe('design/landing.html')
+    expect(readFileSync(join(design, 'landing.html'), 'utf8')).toBe('<h1>Home</h1>')
+    expect(JSON.parse(readFileSync(join(design, 'board.json'), 'utf8'))).toEqual({
+      keep: true,
+      positions: { 'landing.html': { x: 100, y: 40 } },
+    })
+  })
+
+  it('deletes a frame via trashItem and removes its board.json position', async () => {
+    const root = makeProject()
+    const design = join(root, 'design')
+    mkdirSync(design)
+    const homePath = join(design, 'home.html')
+    writeFileSync(homePath, '<h1>Home</h1>')
+    writeFileSync(join(design, 'board.json'), JSON.stringify({ positions: { 'home.html': { x: 10, y: 20 } } }))
+
+    const trashed: string[] = []
+    const res = await deleteCanvasFrame(root, 'home.html', async (targetPath) => {
+      trashed.push(targetPath)
+    })
+    expect(res.status).toBe('ok')
+    expect(trashed).toHaveLength(1)
+    expect(trashed[0]!.toLowerCase()).toContain('home.html')
+    expect(JSON.parse(readFileSync(join(design, 'board.json'), 'utf8'))).toEqual({ positions: {} })
+
+    const failed = await deleteCanvasFrame(root, 'home.html', async () => {
+      throw new Error('Recycle Bin unavailable')
+    })
+    expect(failed.status).toBe('error')
+    if (failed.status === 'error') expect(failed.message).toContain('Recycle Bin unavailable')
+  })
+
+  it('sets frame width inside the file and rejects out-of-range widths', () => {
+    const root = makeProject()
+    const design = join(root, 'design')
+    mkdirSync(design)
+    writeFileSync(join(design, 'home.html'), '<html><head><meta name="harness:frame" content="width=1440"></head><body>Hi</body></html>')
+
+    expect(setCanvasFrameWidth(root, 'home.html', 20).status).toBe('error')
+    expect(setCanvasFrameWidth(root, 'home.html', 20000).status).toBe('error')
+
+    const res = setCanvasFrameWidth(root, 'home.html', 390)
+    expect(res.status).toBe('ok')
+    if (res.status !== 'ok') return
+    expect(res.frames.find((f) => f.name === 'home.html')?.width).toBe(390)
+    expect(readFileSync(join(design, 'home.html'), 'utf8')).toContain('content="width=390"')
   })
 })

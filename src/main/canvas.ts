@@ -1,14 +1,19 @@
 // Main-process helpers for the Design Canvas: frame listing, safe asset resolution, README/pointer setup, and watching.
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, watch, writeFileSync, type FSWatcher } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, watch, writeFileSync, type FSWatcher } from 'node:fs'
 import { extname, join, resolve, sep } from 'node:path'
 import {
   autoPlaceFrames,
   CANVAS_POINTER_LINE,
+  MAX_FRAME_WIDTH,
+  MIN_FRAME_WIDTH,
   parseDesignTokens,
   parseFrameWidth,
+  patchFrameWidth,
   roundPosition,
+  sanitizeFrameName,
   type CanvasFrame,
   type DesignToken,
+  type FrameOpResult,
   type FramePosition,
 } from '../shared/canvas'
 
@@ -87,6 +92,119 @@ export function updateBoardPositions(projectFolder: string, updates: Record<stri
     positions[name] = roundPosition(pos)
   }
   writeFileSync(join(designDir, 'board.json'), `${JSON.stringify({ ...base, positions }, null, 2)}\n`, 'utf8')
+}
+
+function writeBoardPositions(designDir: string, base: Record<string, unknown>, positions: Record<string, FramePosition>): void {
+  writeFileSync(join(designDir, 'board.json'), `${JSON.stringify({ ...base, positions }, null, 2)}\n`, 'utf8')
+}
+
+function resolveTopLevelFrame(projectFolder: string, frameName: string): { designDir: string; path: string; name: string } | null {
+  const asset = resolveCanvasAsset(projectFolder, `/${encodeURIComponent(frameName)}`)
+  if (!asset || !asset.isFrame || !asset.frameName) return null
+  return { designDir: join(projectFolder, DESIGN_DIR_NAME), path: asset.path, name: asset.frameName }
+}
+
+/** Duplicates a Frame `.html` file inside `<project>/design/` under a unique `*-copy.html` name. */
+export function duplicateCanvasFrame(projectFolder: string, frameName: string): FrameOpResult {
+  const source = resolveTopLevelFrame(projectFolder, frameName)
+  if (!source) return { status: 'error', message: `Frame "${frameName}" not found in design/.` }
+  const stem = source.name.replace(/\.html$/i, '')
+  let candidate = `${stem}-copy.html`
+  let index = 2
+  while (existsSync(join(source.designDir, candidate))) {
+    candidate = `${stem}-copy-${index}.html`
+    index += 1
+  }
+  writeFileSync(join(source.designDir, candidate), readFileSync(source.path))
+  return {
+    status: 'ok',
+    name: candidate,
+    file: `${DESIGN_DIR_NAME}/${candidate}`,
+    frames: listCanvasFrames(projectFolder),
+  }
+}
+
+/** Renames a Frame `.html` file inside `<project>/design/` and moves its `board.json` position entry. */
+export function renameCanvasFrame(projectFolder: string, frameName: string, rawNewName: string): FrameOpResult {
+  const source = resolveTopLevelFrame(projectFolder, frameName)
+  if (!source) return { status: 'error', message: `Frame "${frameName}" not found in design/.` }
+  const nextName = sanitizeFrameName(rawNewName)
+  if (!nextName) return { status: 'error', message: `Invalid Frame name "${rawNewName}".` }
+  if (nextName === source.name) {
+    return {
+      status: 'ok',
+      name: source.name,
+      file: `${DESIGN_DIR_NAME}/${source.name}`,
+      frames: listCanvasFrames(projectFolder),
+    }
+  }
+  const sameInsensitive = nextName.toLowerCase() === source.name.toLowerCase()
+  const destPath = join(source.designDir, nextName)
+  if (!sameInsensitive) {
+    const existing = readdirSync(source.designDir).some((entry) => entry.toLowerCase() === nextName.toLowerCase())
+    if (existing) return { status: 'error', message: `A Frame named "${nextName}" already exists.` }
+  }
+  renameSync(source.path, destPath)
+  const base = readBoardFile(source.designDir)
+  const positions = sanitizePositions(base.positions)
+  if (source.name in positions) {
+    positions[nextName] = positions[source.name]!
+    delete positions[source.name]
+    writeBoardPositions(source.designDir, base, positions)
+  }
+  return {
+    status: 'ok',
+    name: nextName,
+    file: `${DESIGN_DIR_NAME}/${nextName}`,
+    frames: listCanvasFrames(projectFolder),
+  }
+}
+
+/** Sends a Frame `.html` file to the Recycle Bin via `trashItem` and removes its `board.json` position entry. */
+export async function deleteCanvasFrame(
+  projectFolder: string,
+  frameName: string,
+  trashItem: (targetPath: string) => Promise<void>,
+): Promise<FrameOpResult> {
+  const source = resolveTopLevelFrame(projectFolder, frameName)
+  if (!source) return { status: 'error', message: `Frame "${frameName}" not found in design/.` }
+  try {
+    await trashItem(source.path)
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    return { status: 'error', message: `Failed to delete "${source.name}": ${message}` }
+  }
+  const base = readBoardFile(source.designDir)
+  const positions = sanitizePositions(base.positions)
+  if (source.name in positions) {
+    delete positions[source.name]
+    writeBoardPositions(source.designDir, base, positions)
+  }
+  return {
+    status: 'ok',
+    name: source.name,
+    file: `${DESIGN_DIR_NAME}/${source.name}`,
+    frames: listCanvasFrames(projectFolder),
+  }
+}
+
+/** Updates `<meta name="harness:frame" content="width=...">` inside a Frame file byte-preservingly. */
+export function setCanvasFrameWidth(projectFolder: string, frameName: string, width: number): FrameOpResult {
+  const source = resolveTopLevelFrame(projectFolder, frameName)
+  if (!source) return { status: 'error', message: `Frame "${frameName}" not found in design/.` }
+  if (!Number.isFinite(width) || Math.round(width) < MIN_FRAME_WIDTH || Math.round(width) > MAX_FRAME_WIDTH) {
+    return { status: 'error', message: `Width must be between ${MIN_FRAME_WIDTH} and ${MAX_FRAME_WIDTH}px.` }
+  }
+  const nextWidth = Math.round(width)
+  const current = readFileSync(source.path, 'utf8')
+  const updated = patchFrameWidth(current, nextWidth)
+  if (updated !== current) writeFileSync(source.path, updated, 'utf8')
+  return {
+    status: 'ok',
+    name: source.name,
+    file: `${DESIGN_DIR_NAME}/${source.name}`,
+    frames: listCanvasFrames(projectFolder),
+  }
 }
 
 export function readDesignTokens(projectFolder: string): DesignToken[] {

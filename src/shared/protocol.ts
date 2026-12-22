@@ -20,6 +20,7 @@ import type {
   DesignToken,
   FrameDeletePatchResult,
   FrameFilePatchResult,
+  FrameOpResult,
   FramePosition,
   FrameRestorePatchResult,
   FrameStylePatchResult,
@@ -120,6 +121,10 @@ export const IPC = {
   canvasPatchStyle: 'canvas:patch-style',
   canvasDeleteElement: 'canvas:delete-element',
   canvasRestoreElement: 'canvas:restore-element',
+  canvasDuplicateFrame: 'canvas:duplicate-frame',
+  canvasRenameFrame: 'canvas:rename-frame',
+  canvasDeleteFrame: 'canvas:delete-frame',
+  canvasSetFrameWidth: 'canvas:set-frame-width',
   canvasChanged: 'canvas:changed',
   loadSessionNames: 'project:load-session-names',
   saveSessionNames: 'project:save-session-names',
@@ -308,6 +313,10 @@ export interface HarnessApi {
       frameFile: string,
       target: { offset: number; html: string; dataId?: string },
     ): Promise<FrameRestorePatchResult>
+    duplicateFrame(folder: string, frameName: string): Promise<FrameOpResult>
+    renameFrame(folder: string, frameName: string, newName: string): Promise<FrameOpResult>
+    deleteFrame(folder: string, frameName: string): Promise<FrameOpResult>
+    setFrameWidth(folder: string, frameName: string, width: number): Promise<FrameOpResult>
     onChanged(listener: (payload: { frames: CanvasFrame[]; tokens: DesignToken[] }) => void): () => void
   }
   storage: {

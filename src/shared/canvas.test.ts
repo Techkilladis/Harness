@@ -6,14 +6,17 @@ import {
   frameUrl,
   formatManualEditsLabel,
   formatManualEditSummary,
+  formatPromptWithFrames,
   formatPromptWithManualEdits,
   injectFrameBridge,
   normalizeStageMode,
   parseDesignTokens,
   parseFrameWidth,
+  patchFrameWidth,
   pushCanvasHistory,
   redoCanvasHistory,
   roundPosition,
+  sanitizeFrameName,
   undoCanvasHistory,
 } from './canvas'
 
@@ -422,5 +425,48 @@ describe('manual canvas edits formatting', () => {
     expect(formatPromptWithManualEdits('', edits.slice(0, 1))).toBe(
       '## Manual Canvas edits (1)\n\n### `design/mobile-login.html`\n- text on [data-id="el-1"]: "Sign in" -> "Welcome back"',
     )
+  })
+})
+
+describe('frame management helpers', () => {
+  it('sanitizes frame names and rejects traversal or invalid characters', () => {
+    expect(sanitizeFrameName('pricing')).toBe('pricing.html')
+    expect(sanitizeFrameName('  mobile-home.html  ')).toBe('mobile-home.html')
+    expect(sanitizeFrameName('My Frame.HTML')).toBe('My Frame.HTML')
+    expect(sanitizeFrameName('')).toBeNull()
+    expect(sanitizeFrameName('.html')).toBeNull()
+    expect(sanitizeFrameName('../evil.html')).toBeNull()
+    expect(sanitizeFrameName('sub/page.html')).toBeNull()
+    expect(sanitizeFrameName('bad:name.html')).toBeNull()
+    expect(sanitizeFrameName('CON.html')).toBeNull()
+    expect(sanitizeFrameName('trailing.')).toBeNull()
+  })
+
+  it('patches harness:frame width meta tag byte-preservingly or inserts one', () => {
+    const withMeta = '<!doctype html>\n<html><head><meta name="harness:frame" content="width=390; height=800"><title>Hi</title></head><body></body></html>'
+    expect(patchFrameWidth(withMeta, 1280)).toBe(
+      '<!doctype html>\n<html><head><meta name="harness:frame" content="width=1280; height=800"><title>Hi</title></head><body></body></html>',
+    )
+
+    const withSingleQuote = `<meta content='height=500' name='harness:frame'>`
+    expect(patchFrameWidth(withSingleQuote, 640)).toBe(
+      `<meta content='height=500; width=640' name='harness:frame'>\n`.trimEnd(),
+    )
+
+    const withoutMeta = '<!doctype html>\n<html><head><title>Hi</title></head><body></body></html>'
+    expect(patchFrameWidth(withoutMeta, 768)).toBe(
+      '<!doctype html>\n<html><head>\n  <meta name="harness:frame" content="width=768"><title>Hi</title></head><body></body></html>',
+    )
+
+    const fragment = '<h1>Hello</h1>'
+    expect(patchFrameWidth(fragment, 480)).toBe('<meta name="harness:frame" content="width=480">\n<h1>Hello</h1>')
+  })
+
+  it('formats attached frame chips into a Markdown prompt block', () => {
+    expect(formatPromptWithFrames('Check this', [])).toBe('Check this')
+    expect(formatPromptWithFrames('Check this', ['design/home.html', 'design/pricing.html'])).toBe(
+      'Check this\n\n## Frames (2)\n\n- `design/home.html`\n- `design/pricing.html`',
+    )
+    expect(formatPromptWithFrames('', ['design/home.html'])).toBe('## Frames (1)\n\n- `design/home.html`')
   })
 })

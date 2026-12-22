@@ -19,7 +19,7 @@ import {
   type ComposerTrigger,
   type SlashMenuEntry,
 } from '../../shared/composer'
-import { formatManualEditsLabel, formatPromptWithManualEdits } from '../../shared/canvas'
+import { formatManualEditsLabel, formatPromptWithFrames, formatPromptWithManualEdits } from '../../shared/canvas'
 import { formatPromptWithLogs } from '../../shared/console'
 import { formatPromptWithRecordings, MAX_CONTEXT_PACK_KEYFRAMES, toLoggedRecording, type ContextPack } from '../../shared/recording'
 import { RecordingChip } from './RecordingChip'
@@ -60,6 +60,7 @@ function readImage(file: File): Promise<ImageAttachment | null> {
 const hasFiles = (event: DragEvent) => event.dataTransfer.types.includes('Files')
 const EMPTY_LOGS: readonly import('../../shared/console').AttachedLogChip[] = []
 const EMPTY_MANUAL_EDIT_FRAMES: readonly string[] = []
+const EMPTY_ATTACHED_FRAMES: readonly string[] = []
 const EMPTY_MANUAL_EDIT_CURSOR: Readonly<Record<string, number>> = {}
 
 export function AgentPanel({ panel }: { panel: PanelState }) {
@@ -120,6 +121,9 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
   const attachManualEdits = useHarness((s) => s.attachManualEdits)
   const detachManualEdits = useHarness((s) => s.detachManualEdits)
   const resetManualCanvasEdits = useHarness((s) => s.resetManualCanvasEdits)
+  const panelFrames = useHarness((s) => s.attachedFrames[panel.id] ?? EMPTY_ATTACHED_FRAMES)
+  const detachFrame = useHarness((s) => s.detachFrame)
+  const clearAttachedFrames = useHarness((s) => s.clearAttachedFrames)
   const project = useHarness((s) => s.project)
   const pendingEditsByFrame = new Map(
     Object.entries(manualCanvasEdits)
@@ -341,7 +345,8 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
     panelAnnotations.length > 0 ||
     panelLogs.length > 0 ||
     panelRecordings.length > 0 ||
-    attachedManualEditsList.length > 0
+    attachedManualEditsList.length > 0 ||
+    panelFrames.length > 0
 
   async function send() {
     const prompt = draft.trim()
@@ -360,6 +365,7 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
     }
     let promptBody = formatPromptWithLogs(prompt, panelLogs)
     promptBody = formatPromptWithManualEdits(promptBody, attachedManualEditsList)
+    promptBody = formatPromptWithFrames(promptBody, panelFrames)
     const recordingImages: ImageAttachment[] = []
     if (panelRecordings.length > 0) {
       const isAgy = panel.agent === 'antigravity'
@@ -418,6 +424,7 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
     if (panelLogs.length > 0) clearAttachedLogs(panel.id)
     if (panelRecordings.length > 0) clearAttachedRecordings(panel.id)
     if (attachedActiveManualFrames.length > 0) resetManualCanvasEdits(panel.id, attachedActiveManualFrames)
+    if (panelFrames.length > 0) clearAttachedFrames(panel.id)
     setAttachError(null)
     setTrigger(null)
     setTerminalHint(null)
@@ -986,6 +993,28 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
                 </button>
               </li>
             ))}
+          </ul>
+        )}
+        {panelFrames.length > 0 && (
+          <ul className="frame-chips" aria-label="Attached frames">
+            {panelFrames.map((file) => {
+              const name = file.replace(/^design\//, '')
+              return (
+                <li key={file} className="frame-chip">
+                  <span className="frame-chip-label" title={file}>
+                    Frame: {name}
+                  </span>
+                  <button
+                    type="button"
+                    className="ghost attachment-remove"
+                    aria-label={`Detach frame ${name}`}
+                    onClick={() => detachFrame(panel.id, file)}
+                  >
+                    ×
+                  </button>
+                </li>
+              )
+            })}
           </ul>
         )}
         {(offeredManualEditFrames.length > 0 || attachedActiveManualFrames.length > 0) && (

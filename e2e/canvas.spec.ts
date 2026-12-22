@@ -880,3 +880,70 @@ test('Manual-edits chip: shows count, attachable, never auto-sent, detaches clea
     await harness.close()
   }
 })
+
+test('Frame management: duplicate, rename, set width, Send to Agent chip, and delete to Recycle Bin', async () => {
+  const userData = tempDir()
+  const folder = tempDir()
+  cpSync(fixtureDesignDir, join(folder, 'design'), { recursive: true })
+
+  const { harness, window: win, panel: claude } = await openProject(
+    'test/fixtures/claude/two-turn-text.jsonl',
+    'Claude',
+    { userData, folder },
+  )
+  try {
+    await win.getByRole('button', { name: 'Canvas' }).click()
+    const canvas = win.getByRole('region', { name: 'Design Canvas' })
+    await expect(canvas).toBeVisible()
+
+    // 1. Duplicate mobile-login.html via context menu button
+    await canvas.getByRole('button', { name: 'Frame actions for mobile-login.html' }).click()
+    const menu = canvas.getByRole('menu', { name: 'Actions for mobile-login.html' })
+    await menu.getByRole('menuitem', { name: 'Duplicate' }).click()
+    await expect(canvas.locator('[data-frame-name="mobile-login-copy.html"]')).toBeVisible()
+    expect(existsSync(join(folder, 'design', 'mobile-login-copy.html'))).toBe(true)
+
+    // 2. Rename mobile-login-copy.html -> login-v2.html (via right-click on frame header)
+    await canvas.locator('[data-frame-handle="mobile-login-copy.html"]').click({ button: 'right' })
+    await canvas.getByRole('menu', { name: 'Actions for mobile-login-copy.html' }).getByRole('menuitem', { name: 'Rename…' }).click()
+    const renameDialog = canvas.getByRole('dialog', { name: 'Rename frame' })
+    await renameDialog.getByRole('textbox', { name: 'New frame name' }).fill('login-v2')
+    await renameDialog.getByRole('button', { name: 'Rename' }).click()
+    await expect(canvas.locator('[data-frame-name="login-v2.html"]')).toBeVisible()
+    await expect(canvas.locator('[data-frame-name="mobile-login-copy.html"]')).toBeHidden()
+    expect(existsSync(join(folder, 'design', 'login-v2.html'))).toBe(true)
+    expect(existsSync(join(folder, 'design', 'mobile-login-copy.html'))).toBe(false)
+
+    // 3. Set width on login-v2.html -> 768px
+    await canvas.getByRole('button', { name: 'Frame actions for login-v2.html' }).click()
+    await canvas.getByRole('menu', { name: 'Actions for login-v2.html' }).getByRole('menuitem', { name: 'Set width…' }).click()
+    const widthDialog = canvas.getByRole('dialog', { name: 'Set frame width' })
+    await widthDialog.getByRole('button', { name: '768px' }).click()
+    await widthDialog.getByRole('button', { name: 'Set width' }).click()
+    await expect(canvas.locator('[data-frame-name="login-v2.html"]')).toHaveAttribute('data-frame-width', '768')
+    expect(readFileSync(join(folder, 'design', 'login-v2.html'), 'utf8')).toContain('width=768')
+
+    // 4. Send to Agent… adds Frame chip to Claude panel and includes it in prompt
+    await canvas.getByRole('button', { name: 'Frame actions for login-v2.html' }).click()
+    const sendMenu = canvas.getByRole('menu', { name: 'Actions for login-v2.html' })
+    await sendMenu.getByRole('menuitem', { name: 'Send to Agent…' }).click()
+    await sendMenu.getByRole('menuitem', { name: /Claude ·/ }).click()
+    const frameChips = claude.getByRole('list', { name: 'Attached frames' })
+    await expect(frameChips).toContainText('Frame: login-v2.html')
+
+    await sendPrompt(claude, 'Polish this frame')
+    const userMsg = claude.locator('.message.user').first()
+    await expect(userMsg).toContainText('Polish this frame')
+    await expect(userMsg).toContainText('## Frames (1)')
+    await expect(userMsg).toContainText('`design/login-v2.html`')
+    await expect(frameChips).toBeHidden()
+
+    // 5. Delete login-v2.html (moves to Recycle Bin)
+    await canvas.getByRole('button', { name: 'Frame actions for login-v2.html' }).click()
+    await canvas.getByRole('menu', { name: 'Actions for login-v2.html' }).getByRole('menuitem', { name: 'Delete' }).click()
+    await expect(canvas.locator('[data-frame-name="login-v2.html"]')).toBeHidden()
+    expect(existsSync(join(folder, 'design', 'login-v2.html'))).toBe(false)
+  } finally {
+    await harness.close()
+  }
+})

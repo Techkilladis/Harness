@@ -8,6 +8,8 @@ export type CanvasMode = 'interact' | 'select'
 export const CANVAS_PROTOCOL = 'harness-canvas'
 export const DEFAULT_FRAME_WIDTH = 1440
 export const DEFAULT_FRAME_HEIGHT = 900
+export const MIN_FRAME_WIDTH = 100
+export const MAX_FRAME_WIDTH = 10000
 export const BOARD_COLUMNS = 3
 export const BOARD_GAP_X = 64
 export const BOARD_GAP_Y = 80
@@ -85,6 +87,73 @@ export type FrameDeletePatchResult =
 export type FrameRestorePatchResult =
   | { status: 'patched'; dataId?: string }
   | { status: 'error'; reason: 'missing' | 'duplicate'; message: string }
+
+export type FrameOpResult =
+  | { status: 'ok'; name: string; file: string; frames: CanvasFrame[] }
+  | { status: 'error'; message: string }
+
+const INVALID_FRAME_NAME_RE = /[<>:"/\\|?*\x00-\x1f]/
+const WINDOWS_RESERVED_NAME_RE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i
+
+/** Validates a Frame filename (appending `.html` when omitted) and rejects traversal or invalid characters. */
+export function sanitizeFrameName(raw: string): string | null {
+  const trimmed = raw.trim()
+  if (!trimmed || trimmed === '.' || trimmed === '..') return null
+  if (INVALID_FRAME_NAME_RE.test(trimmed)) return null
+  const withExt = trimmed.toLowerCase().endsWith('.html') ? trimmed : `${trimmed}.html`
+  if (withExt.length <= 5 || withExt.startsWith('.') || withExt.includes('..')) return null
+  const base = withExt.slice(0, -5)
+  if (base.endsWith('.') || base.endsWith(' ') || WINDOWS_RESERVED_NAME_RE.test(withExt)) return null
+  return withExt
+}
+
+/** Formats attached Frame chips into a Markdown block appended to the prompt. */
+export function formatPromptWithFrames(prompt: string, frameFiles: readonly string[]): string {
+  if (frameFiles.length === 0) return prompt
+  const block = `## Frames (${frameFiles.length})\n\n${frameFiles.map((file) => `- \`${file}\``).join('\n')}`
+  return prompt.trim() ? `${prompt}\n\n${block}` : block
+}
+
+/** Updates `<meta name="harness:frame" content="width=...">` byte-preservingly, or inserts it when missing. */
+export function patchFrameWidth(html: string, width: number): string {
+  const nextWidth = Math.round(width)
+  for (const match of html.matchAll(META_TAG_RE)) {
+    const tag = match[0]
+    const tagStart = match.index ?? 0
+    const nameMatch = NAME_ATTR_RE.exec(tag)
+    const name = (nameMatch?.[1] ?? nameMatch?.[2] ?? nameMatch?.[3] ?? '').trim().toLowerCase()
+    if (name !== 'harness:frame') continue
+    const contentMatch = CONTENT_ATTR_RE.exec(tag)
+    if (contentMatch && contentMatch.index !== undefined) {
+      const rawContent = contentMatch[1] ?? contentMatch[2] ?? contentMatch[3] ?? ''
+      const updatedContent = WIDTH_RE.test(rawContent)
+        ? rawContent.replace(WIDTH_RE, `width=${nextWidth}`)
+        : rawContent.trim()
+          ? `${rawContent.trim()}; width=${nextWidth}`
+          : `width=${nextWidth}`
+      const quote = contentMatch[1] !== undefined ? '"' : contentMatch[2] !== undefined ? "'" : '"'
+      const replacementAttr = `content=${quote}${updatedContent}${quote}`
+      const nextTag = `${tag.slice(0, contentMatch.index)}${replacementAttr}${tag.slice(contentMatch.index + contentMatch[0].length)}`
+      return `${html.slice(0, tagStart)}${nextTag}${html.slice(tagStart + tag.length)}`
+    }
+    const insertAt = tag.endsWith('/>') ? tag.length - 2 : tag.length - 1
+    const nextTag = `${tag.slice(0, insertAt).trimEnd()} content="width=${nextWidth}"${tag.slice(insertAt)}`
+    return `${html.slice(0, tagStart)}${nextTag}${html.slice(tagStart + tag.length)}`
+  }
+
+  const metaTag = `<meta name="harness:frame" content="width=${nextWidth}">`
+  const headOpenMatch = /<head\b[^>]*>/i.exec(html)
+  if (headOpenMatch && headOpenMatch.index !== undefined) {
+    const insertAt = headOpenMatch.index + headOpenMatch[0].length
+    return `${html.slice(0, insertAt)}\n  ${metaTag}${html.slice(insertAt)}`
+  }
+  const doctypeMatch = /^<!doctype[^>]*>\s*/i.exec(html)
+  if (doctypeMatch) {
+    const insertAt = doctypeMatch[0].length
+    return `${html.slice(0, insertAt)}${metaTag}\n${html.slice(insertAt)}`
+  }
+  return `${metaTag}\n${html}`
+}
 
 // Discriminated union so future edit kinds (text, colour, delete) share the same undo/redo stack.
 export type CanvasHistoryEntry =
