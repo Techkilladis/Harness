@@ -19,6 +19,7 @@ import type { RunCommand } from '../../shared/run-commands'
 import type { StageUrlEntry } from '../../shared/stage-urls'
 import { AGENT_NAMES } from '../agents'
 import { panelOptionLabel, useHarness } from '../store'
+import { Canvas } from './Canvas'
 import { RecordingChip } from './RecordingChip'
 import { Tray } from './Tray'
 
@@ -76,6 +77,8 @@ function teardownRecordSession(session: RecordSession): void {
 export function Stage() {
   const viewport = useRef<HTMLDivElement>(null)
   const stageUrls = useHarness((s) => s.stageUrls)
+  const stageMode = useHarness((s) => s.stageMode)
+  const setStageMode = useHarness((s) => s.setStageMode)
   const loadStageUrl = useHarness((s) => s.loadStageUrl)
   const dockHidden = useHarness((s) => s.dock.hidden)
   const dockSide = useHarness((s) => s.dock.side)
@@ -167,6 +170,10 @@ export function Stage() {
   }))
 
   useLayoutEffect(() => {
+    if (stageMode === 'canvas') {
+      window.harness.stage.setBounds({ x: 0, y: 0, width: 0, height: 0 })
+      return
+    }
     const element = viewport.current
     if (!element) return
     const report = () => {
@@ -182,7 +189,7 @@ export function Stage() {
       window.removeEventListener('resize', report)
       window.harness.stage.setBounds({ x: 0, y: 0, width: 0, height: 0 })
     }
-  }, [])
+  }, [stageMode])
 
   // An auto-loaded URL shows in the pill too.
   useEffect(() => {
@@ -689,6 +696,24 @@ export function Stage() {
   return (
     <section className="stage" aria-label="Stage">
       <form className="stage-toolbar" onSubmit={load}>
+        <div className="stage-mode-switch" role="group" aria-label="Stage mode">
+          <button
+            type="button"
+            className={`stage-mode-option${stageMode === 'app' ? ' active' : ''}`}
+            aria-pressed={stageMode === 'app'}
+            onClick={() => setStageMode('app')}
+          >
+            Target App
+          </button>
+          <button
+            type="button"
+            className={`stage-mode-option${stageMode === 'canvas' ? ' active' : ''}`}
+            aria-pressed={stageMode === 'canvas'}
+            onClick={() => setStageMode('canvas')}
+          >
+            Canvas
+          </button>
+        </div>
         <div className="url-field">
           <Globe className="url-globe" aria-hidden="true" />
           <input
@@ -874,13 +899,19 @@ export function Stage() {
         </button>
       </form>
       <div ref={viewport} className="stage-viewport">
-        {still && <img className="stage-still" src={still} alt="" />}
-        {!stageUrls.current && (
-          <p>
-            Start your dev server and type its URL above,
-            <br />
-            or ask an Agent to start it: the first localhost URL it prints loads here.
-          </p>
+        {stageMode === 'canvas' ? (
+          <Canvas folder={project} />
+        ) : (
+          <>
+            {still && <img className="stage-still" src={still} alt="" />}
+            {!stageUrls.current && (
+              <p>
+                Start your dev server and type its URL above,
+                <br />
+                or ask an Agent to start it: the first localhost URL it prints loads here.
+              </p>
+            )}
+          </>
         )}
         <Tray />
       </div>

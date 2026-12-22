@@ -1,0 +1,125 @@
+// Design Canvas (Phase 4.1): standalone HTML frames in `design/` rendered as sandboxed iframes.
+
+export type StageMode = 'app' | 'canvas'
+
+export const CANVAS_PROTOCOL = 'harness-canvas'
+export const DEFAULT_FRAME_WIDTH = 1440
+export const DEFAULT_FRAME_HEIGHT = 900
+export const BOARD_COLUMNS = 3
+export const BOARD_GAP_X = 64
+export const BOARD_GAP_Y = 80
+export const CANVAS_POINTER_LINE = 'Design frames live in `design/` — see `design/README.md`.'
+
+export interface FramePosition {
+  x: number
+  y: number
+}
+
+export interface CanvasBoard {
+  positions?: Record<string, FramePosition>
+}
+
+export interface CanvasFrame {
+  name: string
+  file: string
+  width: number
+  version: number
+  x: number
+  y: number
+  hasTokensCss: boolean
+}
+
+export interface CanvasOpenResult {
+  frames: CanvasFrame[]
+  readmeCreated: boolean
+  instructionFiles: string[]
+  hasTokensCss: boolean
+}
+
+export interface CanvasBridgeMessage {
+  type: 'harness:frame-size'
+  frame: string
+  height: number
+}
+
+const META_TAG_RE = /<meta\b[^>]*>/gi
+const NAME_ATTR_RE = /\bname\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i
+const CONTENT_ATTR_RE = /\bcontent\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i
+const WIDTH_RE = /\bwidth\s*=\s*(\d+)/i
+
+export function normalizeStageMode(mode: unknown): StageMode {
+  return mode === 'canvas' ? 'canvas' : 'app'
+}
+
+/** Parses `<meta name="harness:frame" content="width=390">`, defaulting to 1440. */
+export function parseFrameWidth(html: string): number {
+  for (const [tag] of html.matchAll(META_TAG_RE)) {
+    const nameMatch = NAME_ATTR_RE.exec(tag)
+    const name = (nameMatch?.[1] ?? nameMatch?.[2] ?? nameMatch?.[3] ?? '').trim().toLowerCase()
+    if (name !== 'harness:frame') continue
+    const contentMatch = CONTENT_ATTR_RE.exec(tag)
+    const content = contentMatch?.[1] ?? contentMatch?.[2] ?? contentMatch?.[3] ?? ''
+    const widthMatch = WIDTH_RE.exec(content)
+    const width = widthMatch ? Number(widthMatch[1]) : NaN
+    if (Number.isFinite(width) && width > 0) return Math.round(width)
+  }
+  return DEFAULT_FRAME_WIDTH
+}
+
+/** Builds the custom privileged URL for a frame or asset inside `<project>/design/`. */
+export function frameUrl(name: string, version: number): string {
+  return `${CANVAS_PROTOCOL}://frame/${encodeURIComponent(name)}?v=${version}`
+}
+
+/** Injects a minimal ResizeObserver + postMessage bridge so the host fits iframe height to content. */
+export function injectFrameBridge(html: string, frameName: string): string {
+  const escaped = JSON.stringify(frameName)
+  // Measure body (not documentElement, which clamps to the iframe viewport height).
+  const script = `<script>(function(){var n=${escaped},last=0;function report(){var b=document.body;if(!b)return;var h=Math.ceil(Math.max(b.scrollHeight,b.offsetHeight,b.getBoundingClientRect().height));if(h>0&&h!==last){last=h;parent.postMessage({type:'harness:frame-size',frame:n,height:h},'*');}}if(typeof ResizeObserver==='function'){var ro=new ResizeObserver(report);if(document.body)ro.observe(document.body);}window.addEventListener('load',report);report();})();</script>`
+  if (/<\/body>/i.test(html)) return html.replace(/<\/body>/i, `${script}</body>`)
+  if (/<\/html>/i.test(html)) return html.replace(/<\/html>/i, `${script}</html>`)
+  return `${html}${script}`
+}
+
+/** Keeps existing valid positions and auto-places unpositioned frames in a grid without overlapping. */
+export function autoPlaceFrames(
+  frames: readonly { name: string; width: number; height?: number }[],
+  existingPositions: Record<string, FramePosition>,
+): Record<string, FramePosition> {
+  const positions: Record<string, FramePosition> = {}
+  let startX = 0
+  let startY = 0
+  let hasExisting = false
+
+  for (const frame of frames) {
+    const existing = existingPositions[frame.name]
+    if (existing && Number.isFinite(existing.x) && Number.isFinite(existing.y)) {
+      positions[frame.name] = { x: existing.x, y: existing.y }
+      startX = Math.max(startX, existing.x + frame.width + BOARD_GAP_X)
+      startY = hasExisting ? Math.min(startY, existing.y) : existing.y
+      hasExisting = true
+    }
+  }
+
+  let col = 0
+  let cursorX = startX
+  let cursorY = startY
+  let rowHeight = 0
+
+  for (const frame of frames) {
+    if (positions[frame.name]) continue
+    const h = frame.height && frame.height > 0 ? frame.height : DEFAULT_FRAME_HEIGHT
+    positions[frame.name] = { x: cursorX, y: cursorY }
+    cursorX += frame.width + BOARD_GAP_X
+    rowHeight = Math.max(rowHeight, h)
+    col += 1
+    if (col >= BOARD_COLUMNS) {
+      col = 0
+      cursorX = startX
+      cursorY += rowHeight + BOARD_GAP_Y
+      rowHeight = 0
+    }
+  }
+
+  return positions
+}

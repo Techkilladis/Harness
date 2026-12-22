@@ -1,11 +1,12 @@
 // Main owns windows and the Stage, and brokers MessagePorts between renderers and the Agent host.
-import { app, BrowserWindow, dialog, ipcMain, MessageChannelMain, shell, utilityProcess, WebContentsView } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, MessageChannelMain, protocol, shell, utilityProcess, WebContentsView } from 'electron'
 import updaterPkg from 'electron-updater'
 import { randomBytes, randomUUID } from 'node:crypto'
-import { cpSync, existsSync, mkdirSync, rmSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import type { AgentId, AgentSettings } from '../shared/agent'
 import type { Annotation, FrozenTree, OverlayAnnotationPayload, OverlayPin, RawReactSource } from '../shared/annotations'
+import { CANVAS_PROTOCOL, injectFrameBridge, type StageMode } from '../shared/canvas'
 import { browserConsoleLevel, isUncaughtPageError } from '../shared/console'
 import type { DockLayout } from '../shared/dock-layout'
 import { AGENT_PORT_MESSAGE, IPC, type RecordingStopPayload, type StageBounds } from '../shared/protocol'
@@ -18,6 +19,15 @@ import {
   buildUpdateAnnotatePinsScript,
   REMOVE_ANNOTATE_OVERLAY_SCRIPT,
 } from './annotate-overlay'
+import {
+  addCanvasPointerToInstructionFiles,
+  createCanvasWatcher,
+  ensureCanvasReadme,
+  findInstructionFilesMissingPointer,
+  getCanvasMimeType,
+  listCanvasFrames,
+  resolveCanvasAsset,
+} from './canvas'
 import { createProjectStore, projectDir } from './project-store'
 import { buildRecordingEventsScript, REMOVE_RECORDING_EVENTS_SCRIPT } from './recording-events'
 import {
@@ -39,6 +49,19 @@ const { autoUpdater } = updaterPkg
 
 // HARNESS_USER_DATA keeps end-to-end tests out of the real app data.
 if (process.env.HARNESS_USER_DATA) app.setPath('userData', process.env.HARNESS_USER_DATA)
+
+// Must run before app.whenReady() so sandboxed Canvas iframes load local assets over harness-canvas://.
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: CANVAS_PROTOCOL,
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      corsEnabled: true,
+    },
+  },
+])
 
 function startAgentHost(userData: string): Electron.UtilityProcess {
   return utilityProcess.fork(join(import.meta.dirname, 'agent-host.js'), [], {
@@ -358,6 +381,8 @@ void app.whenReady().then(() => {
   ipcMain.handle(IPC.addRecentProject, (_event, folder: string) => projects.addRecentProject(folder))
   ipcMain.handle(IPC.loadStageUrls, (_event, folder: string) => projects.loadStageUrls(folder))
   ipcMain.handle(IPC.saveStageUrls, (_event, folder: string, urls: StageUrlEntry[]) => projects.saveStageUrls(folder, urls))
+  ipcMain.handle(IPC.loadStageMode, (_event, folder: string) => projects.loadStageMode(folder))
+  ipcMain.handle(IPC.saveStageMode, (_event, folder: string, mode: StageMode) => projects.saveStageMode(folder, mode))
   ipcMain.handle(IPC.loadSessionNames, (_event, folder: string) => projects.loadSessionNames(folder))
   ipcMain.handle(IPC.saveSessionNames, (_event, folder: string, names: Record<string, string>) => projects.saveSessionNames(folder, names))
   ipcMain.handle(IPC.loadAgentSettings, (_event, folder: string) => projects.loadAgentSettings(folder))
@@ -379,6 +404,42 @@ void app.whenReady().then(() => {
   const agentHost = startAgentHost(userData)
   const captureHost = startCaptureHost()
   const { window, getStageViewport, captureStageStill, setRecordingActive } = createWindow(agentHost)
+  let activeCanvasProject: string | null = null
+  const canvasWatcher = createCanvasWatcher(() => {
+    if (!activeCanvasProject || window.isDestroyed()) return
+    window.webContents.send(IPC.canvasChanged, listCanvasFrames(activeCanvasProject))
+  })
+  protocol.handle(CANVAS_PROTOCOL, (request) => {
+    if (!activeCanvasProject) return new Response('No active Canvas project', { status: 404 })
+    const url = new URL(request.url)
+    const asset = resolveCanvasAsset(activeCanvasProject, url.pathname)
+    if (!asset) return new Response('Not found', { status: 404 })
+    if (asset.isFrame && asset.frameName) {
+      const html = injectFrameBridge(readFileSync(asset.path, 'utf8'), asset.frameName)
+      return new Response(html, {
+        headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' },
+      })
+    }
+    return new Response(readFileSync(asset.path), {
+      headers: { 'content-type': getCanvasMimeType(asset.path), 'cache-control': 'no-store' },
+    })
+  })
+  ipcMain.handle(IPC.canvasOpen, (_event, folder: string) => {
+    activeCanvasProject = folder
+    const readmeCreated = ensureCanvasReadme(folder)
+    const hasTokensCss = existsSync(join(folder, 'design', 'tokens.css'))
+    const instructionFiles = findInstructionFilesMissingPointer(folder)
+    const frames = listCanvasFrames(folder)
+    canvasWatcher.watch(folder)
+    return { frames, readmeCreated, instructionFiles, hasTokensCss }
+  })
+  ipcMain.on(IPC.canvasClose, () => {
+    canvasWatcher.close()
+  })
+  ipcMain.handle(IPC.canvasAddPointers, (_event, folder: string, files: string[]) =>
+    addCanvasPointerToInstructionFiles(folder, files),
+  )
+  window.on('closed', () => canvasWatcher.close())
   const capturesDirFor = (folder: string) => join(projectDir(userData, folder), 'captures')
   let activeCaptureId: string | null = null
 

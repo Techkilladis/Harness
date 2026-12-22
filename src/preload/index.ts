@@ -1,6 +1,7 @@
 /// <reference lib="dom" />
 import { contextBridge, ipcRenderer } from 'electron'
 import type { LiveAnnotateEvent } from '../shared/annotations'
+import type { CanvasFrame } from '../shared/canvas'
 import { AGENT_PORT_MESSAGE, IPC, type HarnessApi, type StageConsoleEvent } from '../shared/protocol'
 import type { CapturedRecordingInputEvent } from '../shared/recording'
 import type { RunCommandEvent } from '../shared/run-commands'
@@ -39,6 +40,8 @@ const api: HarnessApi = {
     addRecent: (folder) => ipcRenderer.invoke(IPC.addRecentProject, folder),
     loadStageUrls: (folder) => ipcRenderer.invoke(IPC.loadStageUrls, folder),
     saveStageUrls: (folder, urls) => ipcRenderer.invoke(IPC.saveStageUrls, folder, urls),
+    loadStageMode: (folder) => ipcRenderer.invoke(IPC.loadStageMode, folder),
+    saveStageMode: (folder, mode) => ipcRenderer.invoke(IPC.saveStageMode, folder, mode),
     loadSessionNames: (folder) => ipcRenderer.invoke(IPC.loadSessionNames, folder),
     saveSessionNames: (folder, names) => ipcRenderer.invoke(IPC.saveSessionNames, folder, names),
     loadAgentSettings: (folder) => ipcRenderer.invoke(IPC.loadAgentSettings, folder),
@@ -80,6 +83,18 @@ const api: HarnessApi = {
       ipcRenderer.on(IPC.recordingInputEvent, handler)
       return () => {
         ipcRenderer.removeListener(IPC.recordingInputEvent, handler)
+      }
+    },
+  },
+  canvas: {
+    open: (folder) => ipcRenderer.invoke(IPC.canvasOpen, folder),
+    close: () => ipcRenderer.send(IPC.canvasClose),
+    addPointers: (folder, files) => ipcRenderer.invoke(IPC.canvasAddPointers, folder, files),
+    onChanged: (listener) => {
+      const handler = (_event: Electron.IpcRendererEvent, frames: CanvasFrame[]) => listener(frames)
+      ipcRenderer.on(IPC.canvasChanged, handler)
+      return () => {
+        ipcRenderer.removeListener(IPC.canvasChanged, handler)
       }
     },
   },
