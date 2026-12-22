@@ -213,6 +213,8 @@ export function createUiaSidecar(
       windowsHide: true,
     })
     proc = child
+    // Ignore async EPIPE/EOF errors when the sidecar exits during a write; exit/error handlers fail pending calls.
+    child.stdin.on('error', () => {})
     const rl = createInterface({ input: child.stdout })
     rl.on('line', (line) => {
       try {
@@ -256,6 +258,12 @@ export function createUiaSidecar(
         clearTimeout(timer)
         resolve(msg)
       })
+      if (child.stdin.destroyed || !child.stdin.writable) {
+        clearTimeout(timer)
+        pending.delete(id)
+        resolve({ ok: false, error: 'uia sidecar stdin closed' })
+        return
+      }
       try {
         child.stdin.write(`${JSON.stringify({ ...payload, id })}\n`)
       } catch {

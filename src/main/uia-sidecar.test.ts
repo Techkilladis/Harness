@@ -321,4 +321,17 @@ rl.on('line', (line) => {
       viewportHeight: 360,
     })
   })
+
+  it('swallows async stdin EPIPE/EOF errors when the sidecar exits during a write', async () => {
+    const dir = makeTemp()
+    const exitScript = join(dir, 'exit-now.cjs')
+    writeFileSync(exitScript, 'process.exit(0);\n')
+    const sidecar = createUiaSidecar({ exePath: process.execPath, args: [exitScript], timeoutMs: 200 })
+    try {
+      const results = await Promise.all([sidecar.ping(), sidecar.ping(), sidecar.ping()])
+      expect(results).toEqual([false, false, false])
+    } finally {
+      sidecar.dispose()
+    }
+  })
 })

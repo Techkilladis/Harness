@@ -190,6 +190,8 @@ function createPowerShellWin32Bridge(): Win32Bridge {
       windowsHide: true,
     })
     proc = child
+    // Ignore async EPIPE/EOF errors when PowerShell exits during a write; onProcEnd fails pending calls.
+    child.stdin.on('error', () => {})
     const rl = createInterface({ input: child.stdout })
     rl.on('line', (line) => {
       try {
@@ -204,21 +206,31 @@ function createPowerShellWin32Bridge(): Win32Bridge {
         // ignore non-JSON noise
       }
     })
-    child.on('exit', () => {
+    const onProcEnd = () => {
       for (const resolver of pending.values()) resolver({ ok: false, reason: 'helper exited' })
       pending.clear()
       proc = null
-    })
+    }
+    child.on('error', onProcEnd)
+    child.on('exit', onProcEnd)
     return child
   }
 
   const send = (payload: Record<string, unknown>): Promise<Record<string, unknown>> => {
     const child = ensureProc()
     if (!child) return Promise.resolve({ ok: false, reason: 'win32 helper unavailable' })
+    if (child.stdin.destroyed || !child.stdin.writable) {
+      return Promise.resolve({ ok: false, reason: 'win32 helper stdin closed' })
+    }
     const id = nextId++
     return new Promise((resolve) => {
       pending.set(id, resolve)
-      child.stdin.write(`${JSON.stringify({ ...payload, id })}\n`)
+      try {
+        child.stdin.write(`${JSON.stringify({ ...payload, id })}\n`)
+      } catch {
+        pending.delete(id)
+        resolve({ ok: false, reason: 'win32 helper write failed' })
+      }
     })
   }
 
