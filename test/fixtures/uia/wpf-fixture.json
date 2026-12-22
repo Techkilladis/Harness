@@ -1,0 +1,87 @@
+{
+  "windowTitle": "Harness WPF Fixture",
+  "processName": "HarnessFixture",
+  "viewport": { "width": 480, "height": 360 },
+  "nodes": [
+    {
+      "id": 1,
+      "parentId": null,
+      "automationId": "MainWindow",
+      "controlType": "Window",
+      "name": "Harness WPF Fixture",
+      "rect": { "x": 0, "y": 0, "width": 480, "height": 360 },
+      "depth": 0,
+      "order": 0
+    },
+    {
+      "id": 2,
+      "parentId": 1,
+      "automationId": "RootPanel",
+      "controlType": "Group",
+      "name": "",
+      "rect": { "x": 24, "y": 48, "width": 432, "height": 280 },
+      "depth": 1,
+      "order": 1
+    },
+    {
+      "id": 3,
+      "parentId": 2,
+      "automationId": "TitleText",
+      "controlType": "Text",
+      "name": "Harness WPF Fixture",
+      "rect": { "x": 24, "y": 48, "width": 432, "height": 28 },
+      "depth": 2,
+      "order": 2
+    },
+    {
+      "id": 4,
+      "parentId": 2,
+      "automationId": "CounterText",
+      "controlType": "Text",
+      "name": "Clicks: 0",
+      "rect": { "x": 24, "y": 84, "width": 432, "height": 20 },
+      "depth": 2,
+      "order": 3
+    },
+    {
+      "id": 5,
+      "parentId": 2,
+      "automationId": "ButtonRow",
+      "controlType": "Group",
+      "name": "",
+      "rect": { "x": 24, "y": 120, "width": 432, "height": 36 },
+      "depth": 2,
+      "order": 4
+    },
+    {
+      "id": 6,
+      "parentId": 5,
+      "automationId": "IncrementButton",
+      "controlType": "Button",
+      "name": "Increment",
+      "rect": { "x": 24, "y": 120, "width": 96, "height": 36 },
+      "depth": 3,
+      "order": 5
+    },
+    {
+      "id": 7,
+      "parentId": 5,
+      "automationId": "CrashButton",
+      "controlType": "Button",
+      "name": "Simulate Crash",
+      "rect": { "x": 128, "y": 120, "width": 128, "height": 36 },
+      "depth": 3,
+      "order": 6
+    },
+    {
+      "id": 8,
+      "parentId": 2,
+      "automationId": "NoteInput",
+      "controlType": "Edit",
+      "name": "Type here to test direct input",
+      "rect": { "x": 24, "y": 168, "width": 432, "height": 32 },
+      "depth": 2,
+      "order": 7
+    }
+  ]
+}

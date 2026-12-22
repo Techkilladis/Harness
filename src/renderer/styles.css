@@ -4071,6 +4071,16 @@ button.canvas-pin {
   color: var(--fg-3);
 }
 
+.win-annotate-path {
+  margin-top: 2px;
+  font-size: 10.5px;
+  color: var(--fg-3);
+  opacity: 0.85;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .win-annotate-popover textarea {
   width: 100%;
   box-sizing: border-box;

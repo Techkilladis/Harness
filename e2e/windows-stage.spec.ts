@@ -110,3 +110,98 @@ test('Windows Stage: Annotate swaps to frozen mirror, drags region annotation, a
     await harness.close()
   }
 })
+
+test('Windows Stage: click resolves UIA element with AutomationId, ControlType, Name, and ancestor path', async () => {
+  const userData = tempDir()
+  const folder = tempDir()
+  writeFileSync(join(folder, 'HarnessFixture.csproj'), '<Project Sdk="Microsoft.NET.Sdk"></Project>')
+
+  const { harness, window } = await openProject('test/fixtures/claude/image.jsonl', 'Claude', { userData, folder })
+  try {
+    const fakeWindow = {
+      hwnd: '0x1234',
+      pid: 9999,
+      processName: 'HarnessFixture',
+      title: 'Harness WPF Fixture',
+      bounds: { x: 0, y: 0, width: 480, height: 360 },
+      minSize: { width: 200, height: 150 },
+      minimized: false,
+    }
+    const frozenDataUrl =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
+
+    await harness.evaluate(
+      ({ ipcMain }, { win, frozen }) => {
+        ipcMain.removeHandler('windows-stage:list')
+        ipcMain.handle('windows-stage:list', () => [win])
+        ipcMain.removeHandler('windows-stage:freeze')
+        ipcMain.handle('windows-stage:freeze', () => frozen)
+        ipcMain.removeHandler('windows-stage:element-at')
+        ipcMain.handle('windows-stage:element-at', (_event, nx: number, ny: number) => {
+          if (nx < 0.5 && ny < 0.5) {
+            return {
+              selector: '#IncrementButton',
+              outerHtml: '<Button AutomationId="IncrementButton" Name="Increment" />',
+              uiaPath: ['Window#MainWindow', 'Group#RootPanel', 'Group#ButtonRow', 'Button#IncrementButton'],
+              normalizedRect: { x: 0.05, y: 0.33, width: 0.2, height: 0.1 },
+              element: {
+                automationId: 'IncrementButton',
+                controlType: 'Button',
+                name: 'Increment',
+                rect: { x: 24, y: 120, width: 96, height: 36 },
+                ancestorPath: [
+                  { automationId: 'MainWindow', controlType: 'Window', name: 'Harness WPF Fixture' },
+                  { automationId: 'RootPanel', controlType: 'Group', name: '' },
+                  { automationId: 'ButtonRow', controlType: 'Group', name: '' },
+                ],
+              },
+            }
+          }
+          return null
+        })
+        ipcMain.removeAllListeners('windows-stage:attach')
+        ipcMain.on('windows-stage:attach', () => undefined)
+        ipcMain.removeAllListeners('windows-stage:detach')
+        ipcMain.on('windows-stage:detach', () => undefined)
+        ipcMain.removeAllListeners('windows-stage:sync')
+        ipcMain.on('windows-stage:sync', () => undefined)
+      },
+      { win: fakeWindow, frozen: frozenDataUrl },
+    )
+
+    await window.getByRole('button', { name: 'Windows window picker' }).click()
+    await window.getByRole('menuitem', { name: /Harness WPF Fixture/ }).click()
+    await expect(window.getByText(/Tracking.*Harness WPF Fixture/)).toBeVisible()
+
+    await window.getByRole('button', { name: 'Annotate' }).click()
+    const overlay = window.getByLabel('Windows region annotation overlay')
+    await expect(overlay).toBeVisible()
+    const box = (await overlay.boundingBox())!
+
+    // Click in upper-left quadrant -> resolves UIA element #IncrementButton.
+    await window.mouse.click(box.x + box.width * 0.25, box.y + box.height * 0.25)
+    const dialog = window.getByRole('dialog', { name: 'Add annotation' })
+    await expect(dialog).toBeVisible()
+    await expect(dialog.getByText('#IncrementButton')).toBeVisible()
+    await expect(dialog.getByText('Window#MainWindow > Group#RootPanel > Group#ButtonRow > Button#IncrementButton')).toBeVisible()
+
+    await window.getByLabel('Annotation comment').fill('Make Increment button wider')
+    await window.getByRole('button', { name: 'Add', exact: true }).click()
+
+    // Click in lower-right quadrant -> sidecar returns null -> falls back to region annotation.
+    await window.mouse.click(box.x + box.width * 0.85, box.y + box.height * 0.85)
+    await expect(dialog).toBeVisible()
+    await expect(dialog.getByText(/region/)).toBeVisible()
+    await window.getByRole('button', { name: 'Cancel', exact: true }).click()
+
+    // Send the element annotation and verify the sent annotation pill + unresolved pin render.
+    await window.getByLabel('Prompt').fill('Please update WPF button')
+    await window.getByRole('button', { name: 'Send', exact: true }).click()
+    await expect(window.getByText('Please update WPF button')).toBeVisible()
+    await expect(window.getByRole('list', { name: 'Sent annotations' }).getByText('#1')).toBeVisible()
+    await expect(window.getByText('1 sent pin')).toBeVisible()
+    await expect(window.getByRole('list', { name: 'Unresolved pins' }).getByText('#IncrementButton')).toBeVisible()
+  } finally {
+    await harness.close()
+  }
+})

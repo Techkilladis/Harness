@@ -13,7 +13,9 @@ import { AGENT_PORT_MESSAGE, IPC, type RecordingStopPayload, type StageBounds } 
 import type { CapturedRecordingInputEvent, CaptureHostToMain, ContextPack, MainToCaptureHost } from '../shared/recording'
 import type { RunCommand, SavedRunCommands } from '../shared/run-commands'
 import type { StageUrlEntry } from '../shared/stage-urls'
+import { uiaElementToHit } from '../shared/uia'
 import { windowBoundsToScreen, type WindowsWindowInfo } from '../shared/windows-stage'
+import { createUiaSidecar } from './uia-sidecar'
 import { createWindowsOverlayController } from './windows-overlay'
 import {
   buildAnnotateOverlayScript,
@@ -591,6 +593,7 @@ void app.whenReady().then(() => {
 
   let lastWindowsBounds: StageBounds = { x: 0, y: 0, width: 0, height: 0 }
   let lastWindowsVisible = false
+  const uiaSidecar = createUiaSidecar()
   const windowsOverlay = createWindowsOverlayController({
     captureMirror: async (target) => {
       try {
@@ -655,6 +658,13 @@ void app.whenReady().then(() => {
   })
   ipcMain.on(IPC.windowsStageDetach, () => windowsOverlay.detach())
   ipcMain.handle(IPC.windowsStageFreeze, () => windowsOverlay.freeze())
+  ipcMain.handle(IPC.windowsStageElementAt, async (_event, nx: number, ny: number) => {
+    const active = windowsOverlay.getActive()
+    if (!active) return null
+    const hit = await uiaSidecar.elementFromPoint({ hwnd: active.hwnd, nx, ny }).catch(() => null)
+    if (!hit) return null
+    return uiaElementToHit(hit.element, hit.windowRect ?? active.bounds)
+  })
   ipcMain.on(IPC.windowsStageSync, (_event, bounds: StageBounds, visible: boolean) => {
     lastWindowsBounds = bounds
     lastWindowsVisible = visible
@@ -682,6 +692,7 @@ void app.whenReady().then(() => {
     quitting = true
     event.preventDefault()
     void runCommands.stopAll().finally(() => {
+      uiaSidecar.dispose()
       windowsOverlay.dispose()
       captureHost.kill()
       agentHost.kill()

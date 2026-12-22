@@ -1023,6 +1023,7 @@ export function Stage() {
                 title={windowsTarget.title}
                 targetUrl={currentWindowsUrl}
                 pins={windowsPins}
+                onElementAt={(nx, ny) => window.harness.windowsStage.elementAt(nx, ny)}
                 onAdd={(input) => addAnnotation(input)}
                 onPopoverChange={(open) => {
                   winPopoverOpenRef.current = open

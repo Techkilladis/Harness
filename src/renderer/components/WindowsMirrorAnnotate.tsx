@@ -14,11 +14,15 @@ import {
   type Point,
   type Rect,
 } from '../../shared/annotations'
+import type { WindowsElementHit } from '../../shared/uia'
 
 const DRAG_THRESHOLD_PX = 6
 
 interface DraftTarget {
+  kind: 'element' | 'region'
   selector: string
+  outerHtml?: string
+  uiaPath?: string[]
   rect: Rect
   viewport: { width: number; height: number }
 }
@@ -48,13 +52,15 @@ export function WindowsMirrorAnnotate(props: {
   title: string
   targetUrl: string
   pins: readonly Annotation[]
+  onElementAt?(nx: number, ny: number): Promise<WindowsElementHit | null>
   onAdd(input: LiveAnnotateSubmission): void
   onPopoverChange(open: boolean): void
 }) {
-  const { snapshot, title, targetUrl, pins, onAdd, onPopoverChange } = props
+  const { snapshot, title, targetUrl, pins, onElementAt, onAdd, onPopoverChange } = props
   const containerRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const dragStartRef = useRef<Point | null>(null)
+  const lookupSeqRef = useRef(0)
   const [dragRect, setDragRect] = useState<Rect | null>(null)
   const [draft, setDraft] = useState<DraftTarget | null>(null)
   const [comment, setComment] = useState('')
@@ -62,6 +68,7 @@ export function WindowsMirrorAnnotate(props: {
   const [naturalSize, setNaturalSize] = useState({ width: 0, height: 0 })
 
   const cancelDraft = useCallback(() => {
+    lookupSeqRef.current++
     setDraft(null)
     setComment('')
   }, [])
@@ -88,7 +95,13 @@ export function WindowsMirrorAnnotate(props: {
     if (draft) inputRef.current?.focus()
   }, [draft, onPopoverChange])
 
-  useEffect(() => () => onPopoverChange(false), [onPopoverChange])
+  useEffect(
+    () => () => {
+      lookupSeqRef.current++
+      onPopoverChange(false)
+    },
+    [onPopoverChange],
+  )
 
   useEffect(() => {
     if (!draft) return
@@ -161,28 +174,73 @@ export function WindowsMirrorAnnotate(props: {
     }
     const emptyTree: FrozenTree = { url: targetUrl, viewport, nodes: [] }
     const moved = Math.hypot(end.x - start.x, end.y - start.y)
-    const resolved =
-      moved >= DRAG_THRESHOLD_PX
-        ? resolveGesture(emptyTree, { type: 'drag', start, end })
-        : resolveGesture(emptyTree, { type: 'click', point: end })
     setComment('')
-    setDraft({ selector: resolved.selector, rect: resolved.rect, viewport })
+    if (moved >= DRAG_THRESHOLD_PX) {
+      const resolved = resolveGesture(emptyTree, { type: 'drag', start, end })
+      setDraft({ kind: 'region', selector: resolved.selector, rect: resolved.rect, viewport })
+      return
+    }
+    const seq = ++lookupSeqRef.current
+    if (onElementAt && imgRect.width > 0 && imgRect.height > 0) {
+      const nx = Math.min(1, Math.max(0, end.x / imgRect.width))
+      const ny = Math.min(1, Math.max(0, end.y / imgRect.height))
+      void onElementAt(nx, ny)
+        .catch(() => null)
+        .then((hit) => {
+          if (lookupSeqRef.current !== seq) return
+          if (hit) {
+            setDraft({
+              kind: 'element',
+              selector: hit.selector,
+              outerHtml: hit.outerHtml,
+              uiaPath: hit.uiaPath,
+              rect: {
+                x: Math.round(hit.normalizedRect.x * imgRect.width),
+                y: Math.round(hit.normalizedRect.y * imgRect.height),
+                width: Math.max(8, Math.round(hit.normalizedRect.width * imgRect.width)),
+                height: Math.max(8, Math.round(hit.normalizedRect.height * imgRect.height)),
+              },
+              viewport,
+            })
+            return
+          }
+          const resolved = resolveGesture(emptyTree, { type: 'click', point: end })
+          setDraft({ kind: 'region', selector: resolved.selector, rect: resolved.rect, viewport })
+        })
+      return
+    }
+    const resolved = resolveGesture(emptyTree, { type: 'click', point: end })
+    setDraft({ kind: 'region', selector: resolved.selector, rect: resolved.rect, viewport })
   }
 
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault()
     const trimmed = comment.trim()
     if (!draft || !trimmed) return
-    onAdd({
-      kind: 'region',
-      selector: draft.selector,
-      rect: draft.rect,
-      elements: [],
-      url: targetUrl,
-      viewport: draft.viewport,
-      comment: trimmed,
-      snapshot: snapshot ?? '',
-    })
+    if (draft.kind === 'element') {
+      onAdd({
+        kind: 'element',
+        selector: draft.selector,
+        outerHtml: draft.outerHtml ?? '',
+        ...(draft.uiaPath && draft.uiaPath.length > 0 ? { uiaPath: draft.uiaPath } : {}),
+        rect: draft.rect,
+        url: targetUrl,
+        viewport: draft.viewport,
+        comment: trimmed,
+        snapshot: snapshot ?? '',
+      })
+    } else {
+      onAdd({
+        kind: 'region',
+        selector: draft.selector,
+        rect: draft.rect,
+        elements: [],
+        url: targetUrl,
+        viewport: draft.viewport,
+        comment: trimmed,
+        snapshot: snapshot ?? '',
+      })
+    }
     cancelDraft()
   }
 
@@ -271,7 +329,12 @@ export function WindowsMirrorAnnotate(props: {
             style={popoverStyle}
             onSubmit={handleSubmit}
           >
-            <div className="win-annotate-meta">{draft.selector}</div>
+            <div className="win-annotate-meta">
+              {draft.selector}
+              {draft.uiaPath && draft.uiaPath.length > 0 && (
+                <div className="win-annotate-path">{draft.uiaPath.join(' > ')}</div>
+              )}
+            </div>
             <textarea
               ref={inputRef}
               aria-label="Annotation comment"

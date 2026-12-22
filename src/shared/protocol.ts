@@ -33,6 +33,7 @@ import type { LoggedEvent, TurnDiffEvent } from './event-log'
 import type { CapturedRecordingInputEvent, ContextPack, RecordingEvent, StillFrameInput } from './recording'
 import type { RunCommand, RunCommandEvent, RunCommandState, SavedRunCommands } from './run-commands'
 import type { StageUrlEntry } from './stage-urls'
+import type { WindowsElementHit } from './uia'
 import type { WindowsStageEvent, WindowsWindowInfo } from './windows-stage'
 
 export type RendererToHost =
@@ -150,6 +151,7 @@ export const IPC = {
   windowsStageDetach: 'windows-stage:detach',
   windowsStageSync: 'windows-stage:sync',
   windowsStageFreeze: 'windows-stage:freeze',
+  windowsStageElementAt: 'windows-stage:element-at',
   windowsStageEvent: 'windows-stage:event',
   recordingStart: 'recording:start',
   recordingCaptureStill: 'recording:capture-still',
@@ -285,6 +287,7 @@ export interface HarnessApi {
     detach(): void
     sync(bounds: StageBounds, visible: boolean): void
     freeze(): Promise<string | null>
+    elementAt(nx: number, ny: number): Promise<WindowsElementHit | null>
     onEvent(listener: (event: WindowsStageEvent) => void): () => void
   }
   recording: {

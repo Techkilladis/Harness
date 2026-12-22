@@ -79,6 +79,7 @@ export type OverlayAnnotationPayload =
       outerHtml: string
       computedStyles?: Record<string, string>
       reactPath?: string[]
+      uiaPath?: string[]
       /** Resolved source location as `file:line`, or Canvas Frame path (`design/*.html`). */
       source?: string
       frame?: string
@@ -272,6 +273,9 @@ export function formatAnnotationsPrompt(prompt: string, annotations: readonly An
     if (annotation.kind === 'element') {
       if (annotation.reactPath && annotation.reactPath.length > 0) {
         lines.push(`- React: \`${annotation.reactPath.join(' > ')}\``)
+      }
+      if (annotation.uiaPath && annotation.uiaPath.length > 0) {
+        lines.push(`- UIA: \`${annotation.uiaPath.join(' > ')}\``)
       }
       if (annotation.computedStyles) {
         const pairs = Object.entries(annotation.computedStyles)

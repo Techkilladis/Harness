@@ -10,6 +10,8 @@ extraResources:
     to: bin/ffmpeg.exe
   - from: resources/bin/whisper-cli.exe
     to: bin/whisper-cli.exe
+  - from: resources/bin/harness-uia.exe
+    to: bin/harness-uia.exe
 win:
   target: nsis
   signAndEditExecutable: false
