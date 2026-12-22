@@ -330,6 +330,7 @@ export function Stage() {
         frozen = null
       }
       setAndroidFrozenFrame(frozen)
+      void window.harness.androidStage.freeze().catch(() => undefined)
       setAnnotating(true)
       return
     }
@@ -1236,6 +1237,7 @@ export function Stage() {
                   title={androidDevice.label}
                   targetUrl={currentAndroidUrl}
                   pins={androidPins}
+                  onElementAt={(nx, ny) => window.harness.androidStage.elementAt(nx, ny)}
                   onAdd={(input) => addAnnotation(input)}
                   onPopoverChange={(open) => {
                     winPopoverOpenRef.current = open

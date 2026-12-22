@@ -843,6 +843,8 @@ void app.whenReady().then(() => {
   ipcMain.on(IPC.androidStageInput, (_event, input: AndroidInputEvent) => {
     androidStage.sendInput(input)
   })
+  ipcMain.handle(IPC.androidStageFreeze, () => androidStage.freeze())
+  ipcMain.handle(IPC.androidStageElementAt, (_event, nx: number, ny: number) => androidStage.elementAt(nx, ny))
 
   let pendingUpdate: string | null = null
   const updater = setupUpdater({

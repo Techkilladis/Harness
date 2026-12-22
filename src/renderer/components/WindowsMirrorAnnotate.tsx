@@ -14,7 +14,16 @@ import {
   type Point,
   type Rect,
 } from '../../shared/annotations'
-import type { WindowsElementCandidate, WindowsElementHit } from '../../shared/uia'
+export interface MirrorElementCandidate {
+  selector: string
+  outerHtml: string
+  uiaPath?: string[]
+  normalizedRect: Rect
+}
+
+export interface MirrorElementHit extends MirrorElementCandidate {
+  ancestors?: MirrorElementCandidate[]
+}
 
 const DRAG_THRESHOLD_PX = 6
 
@@ -25,7 +34,7 @@ interface DraftTarget {
   uiaPath?: string[]
   rect: Rect
   viewport: { width: number; height: number }
-  ancestors?: WindowsElementCandidate[]
+  ancestors?: MirrorElementCandidate[]
   ancestorIndex?: number
 }
 
@@ -65,7 +74,7 @@ export function WindowsMirrorAnnotate(props: {
   pins: readonly Annotation[]
   label?: string
   emptyMessage?: string
-  onElementAt?(nx: number, ny: number): Promise<WindowsElementHit | null>
+  onElementAt?(nx: number, ny: number): Promise<MirrorElementHit | null>
   onAdd(input: LiveAnnotateSubmission): void
   onPopoverChange(open: boolean): void
 }) {

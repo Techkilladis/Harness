@@ -92,6 +92,8 @@ const api: HarnessApi = {
     attach: (device, options) => ipcRenderer.send(IPC.androidStageAttach, device, options ?? {}),
     detach: () => ipcRenderer.send(IPC.androidStageDetach),
     sendInput: (event) => ipcRenderer.send(IPC.androidStageInput, event),
+    freeze: () => ipcRenderer.invoke(IPC.androidStageFreeze),
+    elementAt: (nx, ny) => ipcRenderer.invoke(IPC.androidStageElementAt, nx, ny),
     onVideoPacket: (listener) => {
       const handler = (_event: Electron.IpcRendererEvent, payload: ScrcpyVideoPacket) => listener(payload)
       ipcRenderer.on(IPC.androidStageVideo, handler)

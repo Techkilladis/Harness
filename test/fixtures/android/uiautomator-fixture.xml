@@ -1,0 +1,16 @@
+<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>
+<hierarchy rotation="0">
+  <node index="0" text="" resource-id="" class="android.widget.FrameLayout" package="com.harness.fixture" content-desc="" bounds="[0,0][1080,2400]">
+    <node index="0" text="" resource-id="android:id/content" class="android.widget.FrameLayout" package="com.harness.fixture" content-desc="" bounds="[0,100][1080,2340]">
+      <node index="0" text="" resource-id="com.harness.fixture:id/root_container" class="android.widget.LinearLayout" package="com.harness.fixture" content-desc="" bounds="[0,100][1080,2340]">
+        <node index="0" text="Harness Fixture &amp; &quot;Demo&quot;" resource-id="com.harness.fixture:id/title" class="android.widget.TextView" package="com.harness.fixture" content-desc="App title" bounds="[64,180][1016,280]" />
+        <node index="1" text="" resource-id="com.harness.fixture:id/card" class="android.view.ViewGroup" package="com.harness.fixture" content-desc="" bounds="[48,320][1032,760]">
+          <node index="0" text="Enter email" resource-id="com.harness.fixture:id/email_input" class="android.widget.EditText" package="com.harness.fixture" content-desc="Email field" bounds="[96,380][984,500]" />
+          <node index="1" text="Submit" resource-id="com.harness.fixture:id/submit_button" class="android.widget.Button" package="com.harness.fixture" content-desc="" bounds="[96,540][984,680]" />
+        </node>
+        <node index="2" text="Cancel" resource-id="" class="android.widget.Button" package="com.harness.fixture" content-desc="" bounds="[96,820][480,940]" />
+        <node index="3" text="" resource-id="" class="android.view.View" package="com.harness.fixture" content-desc="" bounds="[0,2200][1080,2340]" />
+      </node>
+    </node>
+  </node>
+</hierarchy>

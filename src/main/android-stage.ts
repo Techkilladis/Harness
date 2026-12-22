@@ -7,6 +7,12 @@ import net from 'node:net'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import {
+  hitTestAndroidUiTree,
+  parseUiAutomatorXml,
+  type AndroidElementHit,
+  type AndroidUiTree,
+} from '../shared/android-uia'
+import {
   buildHeadlessEmulatorArgs,
   buildScrcpyKeyPacket,
   buildScrcpyTextPacket,
@@ -81,6 +87,8 @@ export interface AndroidStageController {
   listDevices(): Promise<AndroidDeviceInfo[]>
   attach(device: AndroidDeviceInfo, options?: { packageName?: string | null }): Promise<void>
   sendInput(event: AndroidInputEvent): boolean
+  freeze(): Promise<void>
+  elementAt(nx: number, ny: number): Promise<AndroidElementHit | null>
   detach(): void
   getActive(): AndroidDeviceInfo | null
   dispose(): void
@@ -306,6 +314,7 @@ export function createAndroidStageController(
   let status: AndroidStageStatus = 'idle'
   let scrcpy: AndroidScrcpySession | null = null
   let logcat: AndroidLogcatHandle | null = null
+  let frozenTree: AndroidUiTree | null = null
   const ownedEmulators = new Map<string, { stop(serial?: string): void }>()
   let attachGeneration = 0
 
@@ -322,7 +331,22 @@ export function createAndroidStageController(
     logcat = null
     scrcpy?.close()
     scrcpy = null
+    frozenTree = null
     activeSerial = null
+  }
+
+  const dumpUiTree = async (): Promise<AndroidUiTree | null> => {
+    const serial = activeSerial
+    if (!serial) return null
+    const gen = attachGeneration
+    const res = await bridge
+      .execAdb(['-s', serial, 'exec-out', 'uiautomator', 'dump', '/dev/tty'])
+      .catch(() => ({ code: 1, stdout: '', stderr: '' }))
+    if (gen !== attachGeneration || res.code !== 0) return null
+    const tree = parseUiAutomatorXml(res.stdout, serial)
+    if (tree.nodes.length === 0) return null
+    frozenTree = tree
+    return tree
   }
 
   const stopOwnedEmulator = (serial: string | null) => {
@@ -448,6 +472,18 @@ export function createAndroidStageController(
             : buildScrcpyTextPacket(event)
       scrcpy.sendControl(packet)
       return true
+    },
+
+    async freeze() {
+      frozenTree = null
+      await dumpUiTree()
+    },
+
+    async elementAt(nx, ny) {
+      if (!Number.isFinite(nx) || !Number.isFinite(ny)) return null
+      const tree = frozenTree ?? (await dumpUiTree())
+      if (!tree) return null
+      return hitTestAndroidUiTree(tree, nx, ny)
     },
 
     detach() {

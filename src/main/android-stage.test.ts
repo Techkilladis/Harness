@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import type { AndroidStageEvent } from '../shared/android-stage'
 import { createAndroidStageController, type AndroidBridge } from './android-stage'
@@ -140,5 +142,50 @@ describe('createAndroidStageController', () => {
 
     ctrl.detach()
     expect(fake.stoppedEmulators).toEqual(['Pixel_8_API_35'])
+  })
+
+  it('freezes uiautomator dump XML and hit-tests elements without re-dumping until next freeze', async () => {
+    const fixtureXml = readFileSync(
+      join(process.cwd(), 'test/fixtures/android/uiautomator-fixture.xml'),
+      'utf8',
+    )
+    let dumpCalls = 0
+    const fake = createFakeBridge({
+      execAdb: vi.fn(async (args: string[]) => {
+        if (args.includes('uiautomator')) {
+          dumpCalls += 1
+          return { code: 0, stdout: fixtureXml, stderr: '' }
+        }
+        return { code: 0, stdout: '', stderr: '' }
+      }),
+    })
+
+    const ctrl = createAndroidStageController({
+      bridge: fake.bridge,
+      scrcpyServerPath: '/fake/scrcpy-server.jar',
+      onEvent: () => undefined,
+    })
+
+    // Before attach, elementAt returns null cleanly.
+    expect(await ctrl.elementAt(0.5, 0.25)).toBeNull()
+
+    await ctrl.attach({ id: 'emulator-5554', kind: 'emulator', label: 'Pixel 8', state: 'device' })
+    await ctrl.freeze()
+    expect(dumpCalls).toBe(1)
+
+    const hit = await ctrl.elementAt(0.5, 0.25)
+    expect(dumpCalls).toBe(1)
+    expect(hit?.selector).toBe('#submit_button')
+    expect(hit?.element.resourceId).toBe('com.harness.fixture:id/submit_button')
+    expect(hit?.element.className).toBe('android.widget.Button')
+    expect(hit?.element.text).toBe('Submit')
+    expect(hit?.element.rect).toEqual({ x: 96, y: 540, width: 888, height: 140 })
+
+    // Invalid coordinates return null.
+    expect(await ctrl.elementAt(Number.NaN, 0.5)).toBeNull()
+
+    // Detach clears cached tree.
+    ctrl.detach()
+    expect(await ctrl.elementAt(0.5, 0.25)).toBeNull()
   })
 })

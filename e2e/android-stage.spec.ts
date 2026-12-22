@@ -211,3 +211,109 @@ test('Android Stage: region Annotation freezes the Stage, pins a region, deliver
     await harness.close()
   }
 })
+
+test('Android Stage: element Annotation hit-tests uiautomator dump, captures element identity, and supports Alt+scroll', async () => {
+  const userData = tempDir()
+  const folder = tempDir()
+  mkdirSync(join(folder, 'android', 'app'), { recursive: true })
+  writeFileSync(
+    join(folder, 'android', 'app', 'build.gradle'),
+    `android { defaultConfig { applicationId "com.harness.fixture" } }`,
+  )
+
+  const { harness, window, panel } = await openProject('test/fixtures/claude/two-turn-text.jsonl', 'Claude', {
+    userData,
+    folder,
+  })
+  try {
+    await harness.evaluate(({ ipcMain }) => {
+      ;(globalThis as Record<string, unknown>).__androidFreezeCalls = 0
+      ipcMain.removeHandler('android-stage:list')
+      ipcMain.handle('android-stage:list', () => [
+        { id: 'emulator-5554', kind: 'emulator', label: 'Pixel 8', state: 'device', model: 'Pixel 8' },
+      ])
+      ipcMain.removeAllListeners('android-stage:attach')
+      ipcMain.on('android-stage:attach', (event, dev) => {
+        event.sender.send('android-stage:event', {
+          type: 'status',
+          status: 'streaming',
+          device: dev,
+          videoWidth: 1080,
+          videoHeight: 2400,
+        })
+      })
+      ipcMain.removeAllListeners('android-stage:detach')
+      ipcMain.on('android-stage:detach', () => undefined)
+      ipcMain.removeAllListeners('android-stage:input')
+      ipcMain.on('android-stage:input', () => undefined)
+      ipcMain.removeHandler('android-stage:freeze')
+      ipcMain.handle('android-stage:freeze', () => {
+        ;(globalThis as Record<string, unknown>).__androidFreezeCalls =
+          ((globalThis as Record<string, unknown>).__androidFreezeCalls as number) + 1
+      })
+      ipcMain.removeHandler('android-stage:element-at')
+      ipcMain.handle('android-stage:element-at', () => ({
+        selector: '#submit_button',
+        outerHtml:
+          '<Button resource-id="com.harness.fixture:id/submit_button" class="android.widget.Button" text="Submit" bounds="[96,540][984,680]" />',
+        normalizedRect: { x: 96 / 1080, y: 540 / 2400, width: 888 / 1080, height: 140 / 2400 },
+        element: {
+          resourceId: 'com.harness.fixture:id/submit_button',
+          className: 'android.widget.Button',
+          text: 'Submit',
+          rect: { x: 96, y: 540, width: 888, height: 140 },
+          ancestorPath: [],
+        },
+        ancestors: [
+          {
+            selector: '#card',
+            outerHtml:
+              '<ViewGroup resource-id="com.harness.fixture:id/card" class="android.view.ViewGroup" bounds="[48,320][1032,760]" />',
+            normalizedRect: { x: 48 / 1080, y: 320 / 2400, width: 984 / 1080, height: 440 / 2400 },
+          },
+          {
+            selector: '#submit_button',
+            outerHtml:
+              '<Button resource-id="com.harness.fixture:id/submit_button" class="android.widget.Button" text="Submit" bounds="[96,540][984,680]" />',
+            normalizedRect: { x: 96 / 1080, y: 540 / 2400, width: 888 / 1080, height: 140 / 2400 },
+          },
+        ],
+      }))
+    })
+
+    await window.getByRole('button', { name: 'Android device picker' }).click()
+    await window.getByRole('menu', { name: 'Android devices' }).getByRole('menuitem', { name: /Pixel 8/ }).click()
+    await expect(window.getByLabel('Android screen: Pixel 8')).toBeVisible()
+
+    await window.getByRole('button', { name: 'Annotate' }).click()
+    const overlay = window.getByLabel('Android region annotation overlay')
+    await expect(overlay).toBeVisible()
+    await expect
+      .poll(async () => harness.evaluate(() => (globalThis as Record<string, unknown>).__androidFreezeCalls as number))
+      .toBe(1)
+
+    const box = (await overlay.boundingBox())!
+    await window.mouse.click(box.x + box.width * 0.5, box.y + box.height * 0.25)
+
+    const popover = overlay.getByRole('dialog', { name: 'Add annotation' })
+    await expect(popover).toBeVisible()
+    await expect(popover).toContainText('#submit_button')
+
+    // Alt+scroll up walks to the parent container (#card), then back down to #submit_button.
+    await window.keyboard.down('Alt')
+    await window.mouse.wheel(0, -100)
+    await expect(popover).toContainText('#card')
+    await window.mouse.wheel(0, 100)
+    await expect(popover).toContainText('#submit_button')
+    await window.keyboard.up('Alt')
+
+    await popover.getByLabel('Annotation comment').fill('Make Submit button taller')
+    await popover.getByRole('button', { name: 'Add' }).click()
+
+    await expect(overlay.locator('.annotate-pin')).toHaveText('1')
+    await expect(panel.getByText(/#1.*#submit_button/)).toBeVisible()
+    await expect(panel.getByText(/Make Submit button taller/)).toBeVisible()
+  } finally {
+    await harness.close()
+  }
+})

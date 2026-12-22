@@ -38,6 +38,7 @@ import type { DockLayout } from './dock-layout'
 import type { LoggedEvent, TurnDiffEvent } from './event-log'
 import type { CapturedRecordingInputEvent, ContextPack, RecordingEvent, StillFrameInput } from './recording'
 import type { RunCommand, RunCommandEvent, RunCommandState, SavedRunCommands } from './run-commands'
+import type { AndroidElementHit } from './android-uia'
 import type { StageUrlEntry } from './stage-urls'
 import type { WindowsElementHit } from './uia'
 import type { WindowsStageEvent, WindowsWindowInfo } from './windows-stage'
@@ -165,6 +166,8 @@ export const IPC = {
   androidStageInput: 'android-stage:input',
   androidStageVideo: 'android-stage:video',
   androidStageEvent: 'android-stage:event',
+  androidStageFreeze: 'android-stage:freeze',
+  androidStageElementAt: 'android-stage:element-at',
   recordingStart: 'recording:start',
   recordingCaptureStill: 'recording:capture-still',
   recordingSetPaused: 'recording:set-paused',
@@ -311,6 +314,8 @@ export interface HarnessApi {
     attach(device: AndroidDeviceInfo, options?: { folder?: string | null; packageName?: string | null }): void
     detach(): void
     sendInput(event: AndroidInputEvent): void
+    freeze(): Promise<void>
+    elementAt(nx: number, ny: number): Promise<AndroidElementHit | null>
     onVideoPacket(listener: (packet: ScrcpyVideoPacket) => void): () => void
     onEvent(listener: (event: AndroidStageEvent) => void): () => void
   }
