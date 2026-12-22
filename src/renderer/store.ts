@@ -46,6 +46,19 @@ import {
 } from '../shared/annotations'
 import { onHostMessage, sendToHost } from './agent-port'
 import { AGENT_NAMES } from './agents'
+import {
+  appendConsoleEntries,
+  CRASH_LOG_LINES,
+  DEFAULT_ATTACH_LOG_LINES,
+  makeAttachedLogChip,
+  makeCrashLogChip,
+  resolveCrashTargetPanelId,
+  splitLogChunk,
+  type AttachedLogChip,
+  type ConsoleLogEntry,
+  type ConsoleLogLevel,
+  type CrashReport,
+} from '../shared/console'
 import { findOverlaps, type Overlap } from '../shared/edge-signals'
 import { applyAgentEvent, applyLoggedEvent, markDiffReviewed, newPanel, replaySession, type PanelState } from './chat'
 
@@ -84,6 +97,15 @@ interface HarnessState {
   runCommands: SavedRunCommands
   runCommandSuggestions: RunCommand[]
   runCommandStates: Record<string, RunCommandState>
+  consoleLogs: ConsoleLogEntry[]
+  consoleOpen: boolean
+  consoleHasError: boolean
+  /** The Agent Panel whose turn most recently changed files. */
+  lastChangedPanelId: string | null
+  /** Pending "App crashed: attach?" offers keyed by panelId. */
+  crashOffers: Record<string, CrashReport>
+  /** Log / crash chips attached to each panel's composer, sent only with a prompt. */
+  attachedLogs: Record<string, AttachedLogChip[]>
   loadRecentProjects(): Promise<void>
   openProject(folder: string, agent: AgentId): void
   addPanel(agent: AgentId, areaId?: string): void
@@ -148,6 +170,15 @@ interface HarnessState {
   stopRunCommand(id: string): Promise<void>
   attachRunCommand(id: string, url: string): Promise<void>
   selectTargetApp(id: string): Promise<void>
+  toggleConsole(): void
+  clearConsole(): void
+  appendConsoleLog(source: string, level: ConsoleLogLevel, text: string): void
+  reportCrash(source: string, error: string): void
+  attachConsoleLogs(panelId?: string | null, count?: number): void
+  attachCrashOffer(panelId: string): void
+  dismissCrashOffer(panelId: string): void
+  removeAttachedLog(panelId: string, chipId: string): void
+  clearAttachedLogs(panelId: string): void
 }
 
 const DEFAULT_AGENT_SETTINGS: Record<AgentId, AgentSettings> = {
@@ -161,6 +192,8 @@ let nextListRequest = 1
 let nextQueuedId = 1
 let nextLocalPrompt = 1
 let nextAnnotationId = 1
+let nextConsoleLogId = 1
+let nextCrashId = 1
 const pendingListRequests = new Map<string, AgentId>()
 /** The project whose remembered Stage URLs have been read back; nothing is saved before then. */
 let restoredProject: string | null = null
@@ -231,6 +264,12 @@ export const useHarness = create<HarnessState>((set, get) => ({
   runCommands: emptySavedRunCommands(),
   runCommandSuggestions: [],
   runCommandStates: {},
+  consoleLogs: [],
+  consoleOpen: false,
+  consoleHasError: false,
+  lastChangedPanelId: null,
+  crashOffers: {},
+  attachedLogs: {},
 
   async loadRecentProjects() {
     const recentProjects = await window.harness.project.loadRecent()
@@ -267,6 +306,12 @@ export const useHarness = create<HarnessState>((set, get) => ({
       runCommands: emptySavedRunCommands(),
       runCommandSuggestions: [],
       runCommandStates: {},
+      consoleLogs: [],
+      consoleOpen: false,
+      consoleHasError: false,
+      lastChangedPanelId: null,
+      crashOffers: {},
+      attachedLogs: {},
     })
     void window.harness.project.addRecent(folder).then((recentProjects) => set({ recentProjects }))
     window.harness.stage.watch(folder)
@@ -817,6 +862,107 @@ export const useHarness = create<HarnessState>((set, get) => ({
     const url = runCommandStates[id]?.url
     if (url) await get().loadStageUrl(url)
   },
+
+  toggleConsole() {
+    set((state) => ({ consoleOpen: !state.consoleOpen }))
+  },
+
+  clearConsole() {
+    set({ consoleLogs: [], consoleHasError: false })
+  },
+
+  appendConsoleLog(source, level, text) {
+    const lines = splitLogChunk(text)
+    if (lines.length === 0) return
+    const timestamp = Date.now()
+    const incoming: ConsoleLogEntry[] = lines.map((line) => ({
+      id: nextConsoleLogId++,
+      source,
+      level,
+      text: line,
+      timestamp,
+    }))
+    set((state) => ({
+      consoleLogs: appendConsoleEntries(state.consoleLogs, incoming),
+      consoleHasError: state.consoleHasError || level === 'error',
+    }))
+  },
+
+  reportCrash(source, error) {
+    const state = get()
+    const targetPanelId = resolveCrashTargetPanelId(
+      state.lastChangedPanelId,
+      state.focusedPanelId,
+      state.panels.map((p) => p.id),
+    )
+    const crash: CrashReport = {
+      id: nextCrashId++,
+      source,
+      error,
+      lines: state.consoleLogs.slice(-CRASH_LOG_LINES),
+      timestamp: Date.now(),
+    }
+    set((current) => ({
+      consoleHasError: true,
+      ...(targetPanelId ? { crashOffers: { ...current.crashOffers, [targetPanelId]: crash } } : {}),
+    }))
+  },
+
+  attachConsoleLogs(panelId, count = DEFAULT_ATTACH_LOG_LINES) {
+    const state = get()
+    const targetId =
+      panelId && state.panels.some((p) => p.id === panelId)
+        ? panelId
+        : resolveCrashTargetPanelId(
+            null,
+            state.focusedPanelId,
+            state.panels.map((p) => p.id),
+          )
+    if (!targetId || state.consoleLogs.length === 0) return
+    const chip = makeAttachedLogChip(state.consoleLogs, count)
+    set((current) => ({
+      attachedLogs: { ...current.attachedLogs, [targetId]: [...(current.attachedLogs[targetId] ?? []), chip] },
+    }))
+  },
+
+  attachCrashOffer(panelId) {
+    const crash = get().crashOffers[panelId]
+    if (!crash) return
+    const chip = makeCrashLogChip(crash)
+    set((current) => {
+      const { [panelId]: _removed, ...restOffers } = current.crashOffers
+      return {
+        crashOffers: restOffers,
+        attachedLogs: { ...current.attachedLogs, [panelId]: [...(current.attachedLogs[panelId] ?? []), chip] },
+      }
+    })
+  },
+
+  dismissCrashOffer(panelId) {
+    set((current) => {
+      if (!current.crashOffers[panelId]) return current
+      const { [panelId]: _removed, ...restOffers } = current.crashOffers
+      return { crashOffers: restOffers }
+    })
+  },
+
+  removeAttachedLog(panelId, chipId) {
+    set((current) => {
+      const list = current.attachedLogs[panelId]
+      if (!list) return current
+      return {
+        attachedLogs: { ...current.attachedLogs, [panelId]: list.filter((chip) => chip.id !== chipId) },
+      }
+    })
+  },
+
+  clearAttachedLogs(panelId) {
+    set((current) => {
+      if (!current.attachedLogs[panelId]) return current
+      const { [panelId]: _removed, ...rest } = current.attachedLogs
+      return { attachedLogs: rest }
+    })
+  },
 }))
 
 /** A panel's display name: its Session's custom or auto name, or "New session". */
@@ -911,10 +1057,11 @@ onHostMessage((message) => {
   }
 
   if (message.type === 'turn-diff') {
-    useHarness.setState(({ panels }) => ({
+    useHarness.setState(({ panels, lastChangedPanelId }) => ({
       panels: panels.map((panel) =>
         panel.id === message.panelId ? applyLoggedEvent(panel, message.diff) : panel,
       ),
+      lastChangedPanelId: message.diff.files.length > 0 ? message.panelId : lastChangedPanelId,
     }))
     if (message.diff.files.length > 0 && useHarness.getState().stageUrls.current) {
       window.harness.stage.reload()
@@ -975,6 +1122,10 @@ useHarness.subscribe((state, previous) => {
 window.harness.runCommands.onEvent((event) => {
   const state = useHarness.getState()
   if (event.folder !== state.project) return
+  if (event.type === 'log') {
+    state.appendConsoleLog(event.commandName, event.stream === 'stderr' ? 'warn' : 'info', event.text)
+    return
+  }
   if (event.type === 'state') {
     const stopped = event.state.status === 'stopped' || event.state.status === 'failed'
     useHarness.setState(({ runCommandStates, runCommands }) => ({
@@ -988,6 +1139,14 @@ window.harness.runCommands.onEvent((event) => {
           }
         : {}),
     }))
+    if (event.state.status === 'failed') {
+      const failedCmd = state.runCommands.commands.find((c) => c.id === event.state.id)
+      const source = failedCmd?.name ?? event.state.id
+      const code = event.state.exitCode === null || event.state.exitCode === undefined ? 'unknown' : String(event.state.exitCode)
+      const error = `Run Command "${source}" exited with code ${code}`
+      useHarness.getState().appendConsoleLog(source, 'error', error)
+      useHarness.getState().reportCrash(source, error)
+    }
     return
   }
   const cmd = state.runCommands.commands.find((c) => c.id === event.commandId)
@@ -998,4 +1157,13 @@ window.harness.runCommands.onEvent((event) => {
   const nextUrls = shouldLoad ? selectStageUrl(previous, event.url, isActive) : previous
   useHarness.setState({ stageUrls: nextUrls })
   if (shouldLoad) void window.harness.stage.load(event.url)
+})
+
+window.harness.stage.onConsoleEvent((event) => {
+  const state = useHarness.getState()
+  if (event.type === 'log') {
+    state.appendConsoleLog('browser', event.level, event.text)
+    return
+  }
+  state.reportCrash('browser', event.error)
 })

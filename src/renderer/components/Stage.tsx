@@ -1,4 +1,4 @@
-import { ChevronDown, Globe, Link2, MessageSquarePlus, PanelLeft, PanelRight, Play, RotateCw, Square } from 'lucide-react'
+import { ChevronDown, Globe, Link2, MessageSquarePlus, PanelLeft, PanelRight, Paperclip, Play, RotateCw, Square, Terminal, Trash2, X } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { resolveAnnotationTarget, type OverlayPin } from '../../shared/annotations'
 import type { RunCommand } from '../../shared/run-commands'
@@ -31,6 +31,9 @@ export function Stage() {
   const runCommands = useHarness((s) => s.runCommands)
   const runCommandSuggestions = useHarness((s) => s.runCommandSuggestions)
   const runCommandStates = useHarness((s) => s.runCommandStates)
+  const consoleOpen = useHarness((s) => s.consoleOpen)
+  const consoleHasError = useHarness((s) => s.consoleHasError)
+  const toggleConsole = useHarness((s) => s.toggleConsole)
   const [url, setUrl] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [menuOpen, setMenuOpen] = useState(false)
@@ -276,6 +279,17 @@ export function Stage() {
         )}
         <button
           type="button"
+          className={`icon-button console-toggle${consoleOpen ? ' active' : ''}`}
+          aria-label={consoleHasError ? 'Console (errors)' : 'Console'}
+          aria-pressed={consoleOpen}
+          title={consoleOpen ? 'Hide Console' : 'Show Console'}
+          onClick={toggleConsole}
+        >
+          <Terminal aria-hidden="true" />
+          {consoleHasError && <span className="error-dot" aria-label="error" />}
+        </button>
+        <button
+          type="button"
           className="icon-button dock-toggle"
           aria-label={dockHidden ? 'Show Dock' : 'Hide Dock'}
           aria-pressed={!dockHidden}
@@ -295,6 +309,72 @@ export function Stage() {
           </p>
         )}
         <Tray />
+      </div>
+      {consoleOpen && <ConsoleDrawer targetPanelId={resolvedTarget || null} />}
+    </section>
+  )
+}
+
+function ConsoleDrawer({ targetPanelId }: { targetPanelId: string | null }) {
+  const logs = useHarness((s) => s.consoleLogs)
+  const clearConsole = useHarness((s) => s.clearConsole)
+  const toggleConsole = useHarness((s) => s.toggleConsole)
+  const attachConsoleLogs = useHarness((s) => s.attachConsoleLogs)
+  const bodyRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    const el = bodyRef.current
+    if (el) el.scrollTop = el.scrollHeight
+  }, [logs.length])
+
+  return (
+    <section className="console-drawer" aria-label="Console drawer">
+      <header className="console-drawer-header">
+        <span className="console-drawer-title">Console</span>
+        <span className="console-drawer-count">{logs.length}</span>
+        <div className="console-drawer-actions">
+          <button
+            type="button"
+            className="console-action"
+            aria-label="Attach logs"
+            disabled={logs.length === 0 || !targetPanelId}
+            onClick={() => attachConsoleLogs(targetPanelId)}
+          >
+            <Paperclip aria-hidden="true" />
+            <span>Attach logs</span>
+          </button>
+          <button
+            type="button"
+            className="icon-button console-icon-action"
+            aria-label="Clear console"
+            title="Clear console"
+            disabled={logs.length === 0}
+            onClick={clearConsole}
+          >
+            <Trash2 aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            className="icon-button console-icon-action"
+            aria-label="Close console"
+            title="Close console"
+            onClick={toggleConsole}
+          >
+            <X aria-hidden="true" />
+          </button>
+        </div>
+      </header>
+      <div ref={bodyRef} className="console-drawer-body" role="log" aria-live="polite">
+        {logs.length === 0 ? (
+          <p className="console-empty">No logs yet. Run Command output and browser console messages appear here.</p>
+        ) : (
+          logs.map((entry) => (
+            <div key={entry.id} className={`console-line ${entry.level}`}>
+              <span className="console-source">{entry.source}</span>
+              <span className="console-text">{entry.text}</span>
+            </div>
+          ))
+        )}
       </div>
     </section>
   )

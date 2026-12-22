@@ -1,7 +1,7 @@
 /// <reference lib="dom" />
 import { contextBridge, ipcRenderer } from 'electron'
 import type { LiveAnnotateEvent } from '../shared/annotations'
-import { AGENT_PORT_MESSAGE, IPC, type HarnessApi } from '../shared/protocol'
+import { AGENT_PORT_MESSAGE, IPC, type HarnessApi, type StageConsoleEvent } from '../shared/protocol'
 import type { RunCommandEvent } from '../shared/run-commands'
 
 const api: HarnessApi = {
@@ -21,6 +21,13 @@ const api: HarnessApi = {
       ipcRenderer.on(IPC.stageAnnotateEvent, handler)
       return () => {
         ipcRenderer.removeListener(IPC.stageAnnotateEvent, handler)
+      }
+    },
+    onConsoleEvent: (listener) => {
+      const handler = (_event: Electron.IpcRendererEvent, payload: StageConsoleEvent) => listener(payload)
+      ipcRenderer.on(IPC.stageConsoleEvent, handler)
+      return () => {
+        ipcRenderer.removeListener(IPC.stageConsoleEvent, handler)
       }
     },
     reload: () => ipcRenderer.send(IPC.stageReload),

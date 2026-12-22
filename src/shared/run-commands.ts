@@ -31,6 +31,7 @@ export interface SavedRunCommands {
 export type RunCommandEvent =
   | { folder: string; type: 'state'; state: RunCommandState }
   | { folder: string; type: 'url'; commandId: string; url: string }
+  | { folder: string; type: 'log'; commandId: string; commandName: string; stream: 'stdout' | 'stderr'; text: string }
 
 const IGNORED_NAME_RE = /^(?:build|test|lint|typecheck|format|clean|check|release|pack|dist|prepare|pre(?:build|test|start|dev)|post(?:build|test|start|dev))(?:[:_-]|$)/i
 const SERVICE_NAME_RE = /^(?:api|server|backend|worker|db|database|proxy|gateway)(?:[:_-]|$)/i

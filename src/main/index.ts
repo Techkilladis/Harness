@@ -5,6 +5,7 @@ import { randomBytes } from 'node:crypto'
 import { join } from 'node:path'
 import type { AgentId, AgentSettings } from '../shared/agent'
 import type { Annotation, FrozenTree, OverlayAnnotationPayload, OverlayPin, RawReactSource } from '../shared/annotations'
+import { browserConsoleLevel, isUncaughtPageError } from '../shared/console'
 import type { DockLayout } from '../shared/dock-layout'
 import { AGENT_PORT_MESSAGE, IPC, type StageBounds } from '../shared/protocol'
 import type { RunCommand, SavedRunCommands } from '../shared/run-commands'
@@ -92,9 +93,26 @@ function createWindow(agentHost: Electron.UtilityProcess): BrowserWindow {
     injectAnnotateOverlay()
   })
 
+  stage.webContents.on('render-process-gone', (_event, details) => {
+    if (details.reason === 'clean-exit' || window.isDestroyed()) return
+    const error = `Renderer crashed (${details.reason})`
+    window.webContents.send(IPC.stageConsoleEvent, { type: 'log', level: 'error', text: error })
+    window.webContents.send(IPC.stageConsoleEvent, { type: 'crash', error })
+  })
+
   stage.webContents.on('console-message', (details) => {
     const message = details.message
-    if (typeof message !== 'string' || !message.startsWith(annotateToken)) return
+    if (typeof message !== 'string') return
+    if (!message.startsWith(annotateToken)) {
+      if (!window.isDestroyed()) {
+        const level = browserConsoleLevel(details.level)
+        window.webContents.send(IPC.stageConsoleEvent, { type: 'log', level, text: message })
+        if (isUncaughtPageError(level, message)) {
+          window.webContents.send(IPC.stageConsoleEvent, { type: 'crash', error: message })
+        }
+      }
+      return
+    }
     let payload: {
       type: string
       open?: boolean

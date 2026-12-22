@@ -2639,3 +2639,182 @@ details[open] > summary > .disclosure {
   font-size: 12px;
   opacity: 0.85;
 }
+
+/* Console drawer and crash chips (P2.7) */
+.console-toggle {
+  position: relative;
+}
+
+.error-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--del);
+}
+
+.console-toggle .error-dot {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+}
+
+.console-drawer {
+  display: flex;
+  flex-direction: column;
+  height: 220px;
+  flex: none;
+  background: var(--surface);
+}
+
+.console-drawer-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 12px;
+  background: var(--surface-2);
+  font-size: 12.5px;
+}
+
+.console-drawer-title {
+  font-weight: 500;
+  color: var(--fg);
+}
+
+.console-drawer-count {
+  color: var(--fg-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.console-drawer-actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.console-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: var(--bg);
+  color: var(--fg);
+  font-size: 12.5px;
+}
+
+.console-action:hover:not(:disabled) {
+  background: var(--hover);
+}
+
+.console-action:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.console-icon-action {
+  width: 26px;
+  height: 26px;
+}
+
+.console-drawer-body {
+  flex: 1;
+  overflow: auto;
+  padding: 6px 12px;
+  font: 12.5px/18px var(--font-mono);
+}
+
+.console-empty {
+  margin: 8px 0;
+  color: var(--fg-3);
+  font-family: var(--font);
+}
+
+.console-line {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 1px 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.console-line.error .console-text {
+  color: var(--del);
+}
+
+.console-line.warn .console-text {
+  color: var(--fg-2);
+}
+
+.console-source {
+  flex: none;
+  padding: 0 6px;
+  border-radius: var(--radius-ref);
+  background: var(--surface-2);
+  color: var(--fg-2);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.crash-offer-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  align-self: flex-start;
+  margin-bottom: 6px;
+  padding: 2px 6px 2px 8px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--del-tint);
+  color: var(--del);
+  font-size: 12.5px;
+}
+
+.crash-offer-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.log-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0 0 6px;
+  padding: 0;
+  list-style: none;
+}
+
+.log-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px 2px 8px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
+  color: var(--fg);
+  font-size: 12.5px;
+}
+
+.log-chip.crash {
+  background: var(--del-tint);
+  color: var(--del);
+}
+
+.log-chip-label {
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

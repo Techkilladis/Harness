@@ -13,6 +13,7 @@ import type {
 } from './agent'
 import type { AgentStatus, SetupAction } from './agent-setup'
 import type { Annotation, AnnotationRecord, LiveAnnotateEvent, OverlayPin, StageFreezeResult } from './annotations'
+import type { ConsoleLogLevel } from './console'
 import type { DockLayout } from './dock-layout'
 import type { LoggedEvent, TurnDiffEvent } from './event-log'
 import type { RunCommand, RunCommandEvent, RunCommandState, SavedRunCommands } from './run-commands'
@@ -89,6 +90,7 @@ export const IPC = {
   stageAnnotateStop: 'stage:annotate-stop',
   stageAnnotatePins: 'stage:annotate-pins',
   stageAnnotateEvent: 'stage:annotate-event',
+  stageConsoleEvent: 'stage:console-event',
   loadStageUrls: 'project:load-stage-urls',
   saveStageUrls: 'project:save-stage-urls',
   loadSessionNames: 'project:load-session-names',
@@ -120,6 +122,10 @@ export interface StageBounds {
   height: number
 }
 
+export type StageConsoleEvent =
+  | { type: 'log'; level: ConsoleLogLevel; text: string }
+  | { type: 'crash'; error: string }
+
 /** Exposed on `window.harness` by the preload. */
 export interface HarnessApi {
   /** Shows the folder dialog; null when cancelled. */
@@ -146,6 +152,8 @@ export interface HarnessApi {
     setAnnotatePins(pins: OverlayPin[]): void
     /** Subscribes to annotation submissions and Esc exits from the live Stage overlay. */
     onAnnotateEvent(listener: (event: LiveAnnotateEvent) => void): () => void
+    /** Subscribes to browser console messages and uncaught page errors from the Stage. */
+    onConsoleEvent(listener: (event: StageConsoleEvent) => void): () => void
     /** Reloads the loaded Stage Target App (bypassing cache); deferred only while paused or typing an annotation. */
     reload(): void
     /** Watches the project folder for non-ignored file changes and auto-reloads the Stage. */

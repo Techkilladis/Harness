@@ -19,6 +19,7 @@ import {
   type ComposerTrigger,
   type SlashMenuEntry,
 } from '../../shared/composer'
+import { formatPromptWithLogs } from '../../shared/console'
 import { isUntestedVersion, TESTED_VERSIONS, usageNotice } from '../../shared/edge-signals'
 import { AGENT_NAMES, formatResetTime } from '../agents'
 import type { PanelState } from '../chat'
@@ -52,6 +53,7 @@ function readImage(file: File): Promise<ImageAttachment | null> {
 }
 
 const hasFiles = (event: DragEvent) => event.dataTransfer.types.includes('Files')
+const EMPTY_LOGS: readonly import('../../shared/console').AttachedLogChip[] = []
 
 export function AgentPanel({ panel }: { panel: PanelState }) {
   const focusedPanelId = useHarness((s) => s.focusedPanelId)
@@ -95,6 +97,12 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
   const moveAnnotation = useHarness((s) => s.moveAnnotation)
   const moveAllAnnotations = useHarness((s) => s.moveAllAnnotations)
   const sendAnnotationsToNewSession = useHarness((s) => s.sendAnnotationsToNewSession)
+  const crashOffer = useHarness((s) => s.crashOffers[panel.id] ?? null)
+  const panelLogs = useHarness((s) => s.attachedLogs[panel.id] ?? EMPTY_LOGS)
+  const attachCrashOffer = useHarness((s) => s.attachCrashOffer)
+  const dismissCrashOffer = useHarness((s) => s.dismissCrashOffer)
+  const removeAttachedLog = useHarness((s) => s.removeAttachedLog)
+  const clearAttachedLogs = useHarness((s) => s.clearAttachedLogs)
   const panelAnnotations = allAnnotations.filter(
     (annotation) => annotation.panelId === panel.id && annotation.status !== 'sent',
   )
@@ -291,8 +299,9 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
 
   async function send() {
     const prompt = draft.trim()
-    if (!prompt && images.length === 0 && panelAnnotations.length === 0) return
-    const bareCommand = images.length === 0 && panelAnnotations.length === 0 ? /^\/([^\s]+)$/.exec(prompt) : null
+    if (!prompt && images.length === 0 && panelAnnotations.length === 0 && panelLogs.length === 0) return
+    const bareCommand =
+      images.length === 0 && panelAnnotations.length === 0 && panelLogs.length === 0 ? /^\/([^\s]+)$/.exec(prompt) : null
     if (bareCommand) {
       const entry = allCommands.find((c) => c.name === bareCommand[1])
       if (entry && (entry.action === 'map' || entry.action === 'hint')) {
@@ -300,6 +309,7 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
         return
       }
     }
+    const promptWithLogs = formatPromptWithLogs(prompt, panelLogs)
     if (panelAnnotations.length > 0) {
       const budget = Math.max(0, MAX_ANNOTATION_IMAGES - images.length)
       const { snapshotGroups, cropAnnotations } = planAnnotationImages(panelAnnotations, budget)
@@ -318,13 +328,14 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
         if (crop) snapshots.push(crop)
       }
       const batch = panelAnnotations.map(({ panelId: _panelId, status: _status, ...rest }) => rest)
-      sendPrompt(panel.id, formatAnnotationsPrompt(prompt, panelAnnotations), [...images, ...snapshots], batch)
+      sendPrompt(panel.id, formatAnnotationsPrompt(promptWithLogs, panelAnnotations), [...images, ...snapshots], batch)
       markAnnotationsSent(panelAnnotations.map((annotation) => annotation.id))
     } else {
-      sendPrompt(panel.id, prompt, images)
+      sendPrompt(panel.id, promptWithLogs, images)
     }
     setDraft('')
     setImages([])
+    if (panelLogs.length > 0) clearAttachedLogs(panel.id)
     setAttachError(null)
     setTrigger(null)
     setTerminalHint(null)
@@ -829,6 +840,41 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
             </div>
           </div>
         )}
+        {crashOffer && (
+          <div className="crash-offer-chip" role="alert">
+            <button type="button" className="crash-offer-action" onClick={() => attachCrashOffer(panel.id)}>
+              <span className="error-dot" aria-hidden="true" />
+              <span>App crashed: attach?</span>
+            </button>
+            <button
+              type="button"
+              className="ghost attachment-remove"
+              aria-label="Dismiss crash offer"
+              onClick={() => dismissCrashOffer(panel.id)}
+            >
+              ×
+            </button>
+          </div>
+        )}
+        {panelLogs.length > 0 && (
+          <ul className="log-chips" aria-label="Attached logs">
+            {panelLogs.map((chip) => (
+              <li key={chip.id} className={`log-chip${chip.isCrash ? ' crash' : ''}`}>
+                <span className="log-chip-label" title={chip.text}>
+                  {chip.label}
+                </span>
+                <button
+                  type="button"
+                  className="ghost attachment-remove"
+                  aria-label={`Remove ${chip.label}`}
+                  onClick={() => removeAttachedLog(panel.id, chip.id)}
+                >
+                  ×
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
         <textarea
           ref={textareaRef}
           aria-label="Prompt"
@@ -1018,7 +1064,7 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
               className="round-button send"
               aria-label="Send"
               onClick={send}
-              disabled={!draft.trim() && images.length === 0 && panelAnnotations.length === 0}
+              disabled={!draft.trim() && images.length === 0 && panelAnnotations.length === 0 && panelLogs.length === 0}
               title={panel.working ? 'Queues until the current turn ends' : 'Send (Enter)'}
             >
               <ArrowUp aria-hidden="true" />

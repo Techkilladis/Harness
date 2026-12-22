@@ -115,8 +115,10 @@ export function createRunCommandManager(options: RunCommandManagerOptions): RunC
       entries.set(command.id, entry)
       emitState(folder, entry.state)
 
-      const onOutput = (chunk: Buffer) => {
-        for (const url of findLocalUrls(chunk.toString())) {
+      const onOutput = (stream: 'stdout' | 'stderr') => (chunk: Buffer) => {
+        const text = chunk.toString()
+        options.onEvent({ folder, type: 'log', commandId: command.id, commandName: command.name, stream, text })
+        for (const url of findLocalUrls(text)) {
           if (entry.state.url !== url) {
             entry.state = { ...entry.state, url }
             emitState(folder, entry.state)
@@ -124,8 +126,8 @@ export function createRunCommandManager(options: RunCommandManagerOptions): RunC
           options.onEvent({ folder, type: 'url', commandId: command.id, url })
         }
       }
-      child.stdout?.on('data', onOutput)
-      child.stderr?.on('data', onOutput)
+      child.stdout?.on('data', onOutput('stdout'))
+      child.stderr?.on('data', onOutput('stderr'))
 
       child.on('exit', (code) => {
         if (entry.stopping || entry.child !== child) return

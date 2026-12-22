@@ -65,6 +65,16 @@ describe('createRunCommandManager', () => {
       expect(events.some((e) => e.type === 'url' && e.commandId === 'web:dev' && e.url === 'http://127.0.0.1:4321/')).toBe(
         true,
       )
+      expect(
+        events.some(
+          (e) =>
+            e.type === 'log' &&
+            e.commandId === 'web:dev' &&
+            e.commandName === 'dev' &&
+            e.stream === 'stdout' &&
+            e.text.includes('ready on http://127.0.0.1:4321/'),
+        ),
+      ).toBe(true)
     })
 
     const attached = await manager.attach(folder, 'service:api', 'http://127.0.0.1:9000/')
