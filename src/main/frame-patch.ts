@@ -2,6 +2,7 @@
 // Inserts ` data-id="..."` inside the target opening tag without disturbing any other byte.
 import { randomBytes } from 'node:crypto'
 import { readFileSync, writeFileSync } from 'node:fs'
+import type { FrameFilePatchResult } from '../shared/canvas'
 import { DESIGN_DIR_NAME, resolveCanvasAsset } from './canvas'
 
 export interface FramePatchTarget {
@@ -12,10 +13,6 @@ export interface FramePatchTarget {
 
 export type FramePatchResult =
   | { status: 'unchanged' | 'patched'; html: string; dataId: string }
-  | { status: 'error'; reason: 'missing' | 'duplicate'; message: string }
-
-export type FrameFilePatchResult =
-  | { status: 'unchanged' | 'patched'; dataId: string }
   | { status: 'error'; reason: 'missing' | 'duplicate'; message: string }
 
 interface ParsedElement {
@@ -92,9 +89,10 @@ function parseSimpleSelector(raw: string): SelectorPart {
     part.nthOfType = Number(nthMatch[1])
     rest = rest.replace(nthMatch[0], '')
   }
-  const attrRe = /\[data-id\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\]]+))\]/gi
+  const attrRe = /\[data-id\s*=\s*(?:"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)'|([^\]]+))\]/gi
   for (const match of rest.matchAll(attrRe)) {
-    part.dataId = match[1] ?? match[2] ?? match[3]?.trim()
+    const rawValue = match[1] ?? match[2]
+    part.dataId = rawValue !== undefined ? rawValue.replace(/\\(.)/g, '$1') : match[3]?.trim()
   }
   rest = rest.replace(attrRe, '')
 

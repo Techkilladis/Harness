@@ -13,7 +13,7 @@ import type {
 } from './agent'
 import type { AgentStatus, SetupAction } from './agent-setup'
 import type { Annotation, AnnotationRecord, LiveAnnotateEvent, OverlayPin, StageFreezeResult } from './annotations'
-import type { CanvasFrame, CanvasOpenResult, FramePosition, StageMode } from './canvas'
+import type { CanvasFrame, CanvasOpenResult, FrameFilePatchResult, FramePosition, StageMode } from './canvas'
 import type { ConsoleLogLevel } from './console'
 import type { DockLayout } from './dock-layout'
 import type { LoggedEvent, TurnDiffEvent } from './event-log'
@@ -271,10 +271,7 @@ export interface HarnessApi {
       folder: string,
       frameFile: string,
       target: { selector: string; dataId?: string },
-    ): Promise<
-      | { status: 'unchanged' | 'patched'; dataId: string }
-      | { status: 'error'; reason: 'missing' | 'duplicate'; message: string }
-    >
+    ): Promise<FrameFilePatchResult>
     onChanged(listener: (frames: CanvasFrame[]) => void): () => void
   }
   storage: {

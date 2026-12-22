@@ -58,6 +58,10 @@ export interface CanvasFreezeRequest {
   requestId: string
 }
 
+export type FrameFilePatchResult =
+  | { status: 'unchanged' | 'patched'; dataId: string }
+  | { status: 'error'; reason: 'missing' | 'duplicate'; message: string }
+
 // Discriminated union so future edit kinds (text, colour, delete) share the same undo/redo stack.
 export type CanvasHistoryEntry = {
   kind: 'move'

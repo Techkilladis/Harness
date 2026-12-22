@@ -18,6 +18,7 @@ import {
   undoCanvasHistory,
   type CanvasBridgeMessage,
   type CanvasFrame,
+  type CanvasFreezeRequest,
   type CanvasHistory,
   type CanvasMode,
   type FramePosition,
@@ -49,6 +50,18 @@ function isEditableTarget(target: EventTarget | null): boolean {
 
 function updateFrameCoords(prev: CanvasFrame[], name: string, pos: FramePosition): CanvasFrame[] {
   return prev.map((f) => (f.name === name ? { ...f, x: pos.x, y: pos.y } : f))
+}
+
+function ensureOuterHtmlDataId(outerHtml: string, dataId: string): string {
+  if (!outerHtml) return ''
+  const closeIdx = outerHtml.indexOf('>')
+  if (closeIdx === -1) return outerHtml
+  const openTag = outerHtml.slice(0, closeIdx)
+  if (/\sdata-id\s*=/i.test(openTag)) return outerHtml
+  const escaped = dataId.replace(/&/g, '&amp;').replace(/"/g, '&quot;')
+  const selfClosing = openTag.endsWith('/')
+  const insertAt = selfClosing ? openTag.slice(0, -1).trimEnd().length : closeIdx
+  return `${outerHtml.slice(0, insertAt)} data-id="${escaped}"${outerHtml.slice(insertAt)}`
 }
 
 interface CanvasProps {
@@ -97,7 +110,7 @@ export function Canvas({ folder }: CanvasProps) {
   const [regionDrag, setRegionDrag] = useState<RegionDragState | null>(null)
   const [pending, setPending] = useState<PendingCanvasAnnotation | null>(null)
   const [comment, setComment] = useState('')
-  const [patchError, setPatchError] = useState<string | null>(null)
+  const [toastError, setToastError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
 
   const boardRef = useRef<HTMLDivElement>(null)
@@ -108,16 +121,67 @@ export function Canvas({ folder }: CanvasProps) {
   const regionDragRef = useRef<RegionDragState | null>(null)
   const altScrollRef = useRef<{ frame: string; point: Point; steps: number } | null>(null)
   const freezeReqSeqRef = useRef(0)
+  const pendingFreezeReqIdsRef = useRef<Map<string, string>>(new Map())
+  const frozenSnapshotsRef = useRef<Map<string, string>>(new Map())
+  const selectSessionGenRef = useRef(0)
+  const popoverGenRef = useRef(0)
+  const toastTimerRef = useRef<number | null>(null)
   const pendingFramesRef = useRef<CanvasFrame[] | null>(null)
   const historyRef = useRef<CanvasHistory>(createCanvasHistory())
   const [panning, setPanning] = useState(false)
   const [draggingFrame, setDraggingFrame] = useState<string | null>(null)
 
+  const showToastError = useCallback((message: string) => {
+    setToastError(message)
+    if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current)
+    toastTimerRef.current = window.setTimeout(() => {
+      toastTimerRef.current = null
+      setToastError(null)
+    }, 6000)
+  }, [])
+
+  const clearToastError = useCallback(() => {
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current)
+      toastTimerRef.current = null
+    }
+    setToastError(null)
+  }, [])
+
+  const dismissPending = useCallback(() => {
+    popoverGenRef.current += 1
+    setPending(null)
+    setComment('')
+    setSubmitting(false)
+  }, [])
+
+  const captureFrameSnapshot = useCallback(async (frameName: string): Promise<string> => {
+    const overlay = overlayRefs.current.get(frameName)
+    if (!overlay) return ''
+    const rect = overlay.getBoundingClientRect()
+    return (
+      (await window.harness.canvas.captureFrame({
+        x: rect.left,
+        y: rect.top,
+        width: rect.width,
+        height: rect.height,
+      })) ?? ''
+    )
+  }, [])
+
   const requestFreezeForFrame = useCallback((frameName: string) => {
     const iframe = iframeRefs.current.get(frameName)
     if (!iframe?.contentWindow) return
     const requestId = `frz-${++freezeReqSeqRef.current}`
-    iframe.contentWindow.postMessage({ type: 'harness:freeze-request', frame: frameName, requestId }, '*')
+    pendingFreezeReqIdsRef.current.set(frameName, requestId)
+    const msg: CanvasFreezeRequest = { type: 'harness:freeze-request', frame: frameName, requestId }
+    iframe.contentWindow.postMessage(msg, '*')
+  }, [])
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current)
+    }
   }, [])
 
   useEffect(() => {
@@ -126,11 +190,15 @@ export function Canvas({ folder }: CanvasProps) {
     setPointerFiles([])
     setCanvasMode('interact')
     setFrozenTrees({})
+    pendingFreezeReqIdsRef.current.clear()
+    frozenSnapshotsRef.current.clear()
+    selectSessionGenRef.current += 1
+    popoverGenRef.current += 1
     setHoverHighlight(null)
     setRegionDrag(null)
     setPending(null)
     setComment('')
-    setPatchError(null)
+    clearToastError()
     historyRef.current = createCanvasHistory()
     frameDragRef.current = null
     regionDragRef.current = null
@@ -160,18 +228,27 @@ export function Canvas({ folder }: CanvasProps) {
 
   useEffect(() => {
     if (canvasMode !== 'select') {
+      selectSessionGenRef.current += 1
+      popoverGenRef.current += 1
+      pendingFreezeReqIdsRef.current.clear()
+      frozenSnapshotsRef.current.clear()
+      setFrozenTrees({})
       setHoverHighlight(null)
       setRegionDrag(null)
       setPending(null)
-      setPatchError(null)
+      setComment('')
+      setSubmitting(false)
+      clearToastError()
       regionDragRef.current = null
       altScrollRef.current = null
       return
     }
     for (const frame of frames) {
-      requestFreezeForFrame(frame.name)
+      if (!pendingFreezeReqIdsRef.current.has(frame.name)) {
+        requestFreezeForFrame(frame.name)
+      }
     }
-  }, [canvasMode, frames, requestFreezeForFrame])
+  }, [canvasMode, clearToastError, frames, requestFreezeForFrame])
 
   useEffect(() => {
     if (!folder) return
@@ -184,8 +261,7 @@ export function Canvas({ folder }: CanvasProps) {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && pending) {
         event.preventDefault()
-        setPending(null)
-        setPatchError(null)
+        dismissPending()
         return
       }
       if (!(event.ctrlKey || event.metaKey) || event.altKey) return
@@ -202,7 +278,7 @@ export function Canvas({ folder }: CanvasProps) {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [folder, pending])
+  }, [dismissPending, folder, pending])
 
   useEffect(() => {
     const onMessage = (event: MessageEvent<unknown>) => {
@@ -217,12 +293,22 @@ export function Canvas({ folder }: CanvasProps) {
         return
       }
       if (data.type === 'harness:frame-tree' && data.tree && Array.isArray(data.tree.nodes)) {
-        setFrozenTrees((prev) => ({ ...prev, [data.frame!]: data.tree as FrozenTree }))
+        const frameName = data.frame
+        if (data.requestId !== pendingFreezeReqIdsRef.current.get(frameName)) return
+        setFrozenTrees((prev) => ({ ...prev, [frameName]: data.tree as FrozenTree }))
+        const gen = selectSessionGenRef.current
+        const reqId = data.requestId
+        void captureFrameSnapshot(frameName).then((snap) => {
+          if (!snap) return
+          if (selectSessionGenRef.current !== gen) return
+          if (pendingFreezeReqIdsRef.current.get(frameName) !== reqId) return
+          frozenSnapshotsRef.current.set(frameName, snap)
+        })
       }
     }
     window.addEventListener('message', onMessage)
     return () => window.removeEventListener('message', onMessage)
-  }, [])
+  }, [captureFrameSnapshot])
 
   useEffect(() => {
     const board = boardRef.current
@@ -271,20 +357,16 @@ export function Canvas({ folder }: CanvasProps) {
   }
 
   async function openCommentPopover(frame: CanvasFrame, target: ResolvedTarget, height: number) {
+    const gen = ++popoverGenRef.current
+    const sessionGen = selectSessionGenRef.current
     const tree = treeForFrame(frame, height)
-    const overlay = overlayRefs.current.get(frame.name)
-    let snapshot = ''
-    if (overlay) {
-      const rect = overlay.getBoundingClientRect()
-      snapshot = (await window.harness.canvas.captureFrame({
-        x: rect.left,
-        y: rect.top,
-        width: rect.width,
-        height: rect.height,
-      })) ?? ''
+    let snapshot = frozenSnapshotsRef.current.get(frame.name) ?? ''
+    if (!snapshot) {
+      snapshot = await captureFrameSnapshot(frame.name)
+      if (popoverGenRef.current !== gen || selectSessionGenRef.current !== sessionGen) return
+      if (snapshot) frozenSnapshotsRef.current.set(frame.name, snapshot)
     }
     setComment('')
-    setPatchError(null)
     setPending({
       frame,
       target,
@@ -299,8 +381,9 @@ export function Canvas({ folder }: CanvasProps) {
     if (!pending || !folder || submitting) return
     const trimmed = comment.trim()
     if (!trimmed) return
+    const gen = popoverGenRef.current
+    const sessionGen = selectSessionGenRef.current
     setSubmitting(true)
-    setPatchError(null)
     try {
       const { frame, target, snapshot, viewport, url } = pending
       let payload: OverlayAnnotationPayload
@@ -341,17 +424,22 @@ export function Canvas({ folder }: CanvasProps) {
           selector: target.selector,
           ...(target.node?.dataId ? { dataId: target.node.dataId } : {}),
         })
+        if (popoverGenRef.current !== gen || selectSessionGenRef.current !== sessionGen) return
         if (patchResult.status === 'error') {
-          setPatchError(patchResult.message)
+          showToastError(patchResult.message)
           return
         }
         const dataId = patchResult.dataId
+        const outerHtml =
+          patchResult.status === 'patched'
+            ? ensureOuterHtmlDataId(target.node?.outerHtml ?? '', dataId)
+            : (target.node?.outerHtml ?? '')
         payload = {
           kind: 'element',
           frame: frame.file,
           dataId,
           selector: `[data-id=${JSON.stringify(dataId)}]`,
-          outerHtml: target.node?.outerHtml ?? '',
+          outerHtml,
           rect: target.rect,
           url,
           viewport,
@@ -359,11 +447,11 @@ export function Canvas({ folder }: CanvasProps) {
         }
       }
       addAnnotation({ ...payload, snapshot })
-      setPending(null)
-      setComment('')
-      setPatchError(null)
+      dismissPending()
     } finally {
-      setSubmitting(false)
+      if (popoverGenRef.current === gen && selectSessionGenRef.current === sessionGen) {
+        setSubmitting(false)
+      }
     }
   }
 
@@ -437,7 +525,7 @@ export function Canvas({ folder }: CanvasProps) {
 
   function handlePointerDown(event: ReactPointerEvent<HTMLDivElement>) {
     if (event.button !== 0) return
-    if ((event.target as HTMLElement).closest('.canvas-frame, .canvas-controls, .canvas-mode-switch, .canvas-banner, .canvas-annotation-popover')) return
+    if ((event.target as HTMLElement).closest('.canvas-frame, .canvas-controls, .canvas-mode-switch, .canvas-banner, .canvas-annotation-popover, .canvas-toast')) return
     event.currentTarget.setPointerCapture(event.pointerId)
     dragRef.current = { startX: event.clientX, startY: event.clientY, panX: view.pan.x, panY: view.pan.y }
     setPanning(true)
@@ -642,7 +730,16 @@ export function Canvas({ folder }: CanvasProps) {
                     src={frameUrl(frame.name, frame.version)}
                     style={{ width: frame.width, height }}
                     onLoad={() => {
-                      if (canvasMode === 'select') requestFreezeForFrame(frame.name)
+                      if (canvasMode === 'select') {
+                        frozenSnapshotsRef.current.delete(frame.name)
+                        setFrozenTrees((prev) => {
+                          if (!(frame.name in prev)) return prev
+                          const next = { ...prev }
+                          delete next[frame.name]
+                          return next
+                        })
+                        requestFreezeForFrame(frame.name)
+                      }
                     }}
                   />
                   {canvasMode === 'select' && (
@@ -693,6 +790,15 @@ export function Canvas({ folder }: CanvasProps) {
         </div>
       )}
 
+      {toastError && (
+        <div className="canvas-toast" role="alert">
+          <span>{toastError}</span>
+          <button type="button" className="canvas-banner-btn" onClick={clearToastError}>
+            Dismiss
+          </button>
+        </div>
+      )}
+
       {pending && (
         <form className="canvas-annotation-popover" role="dialog" aria-label="Add annotation" onSubmit={(event) => void submitAnnotation(event)}>
           <div className="canvas-annotation-meta">
@@ -708,16 +814,8 @@ export function Canvas({ folder }: CanvasProps) {
             autoFocus
             onChange={(event) => setComment(event.target.value)}
           />
-          {patchError && <p className="canvas-annotation-error" role="alert">{patchError}</p>}
           <div className="canvas-annotation-actions">
-            <button
-              type="button"
-              className="canvas-banner-btn"
-              onClick={() => {
-                setPending(null)
-                setPatchError(null)
-              }}
-            >
+            <button type="button" className="canvas-banner-btn" onClick={dismissPending}>
               Cancel
             </button>
             <button type="submit" className="canvas-banner-btn primary" disabled={!comment.trim() || submitting}>

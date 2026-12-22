@@ -67,6 +67,15 @@ describe('patchFrameAddDataId (golden files)', () => {
     })
   })
 
+  it('handles escaped quotes inside [data-id="..."] selectors produced by JSON.stringify', () => {
+    const input = "<body><button data-id='say \"hi\"'>Save</button></body>"
+    expect(patchFrameAddDataId(input, { selector: '[data-id="say \\"hi\\""]' })).toEqual({
+      status: 'unchanged',
+      html: input,
+      dataId: 'say "hi"',
+    })
+  })
+
   it('refuses duplicate data-id values already present in the document', () => {
     const dupInput = '<body><button data-id="dup">A</button><button data-id="dup">B</button></body>'
     const res1 = patchFrameAddDataId(dupInput, { selector: '[data-id="dup"]', dataId: 'dup' })

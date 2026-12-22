@@ -3355,7 +3355,6 @@ details[open] > summary > .disclosure {
   padding: 4px;
   border-radius: var(--radius-pill);
   background: var(--bg);
-  border: 1px solid var(--border);
   box-shadow: var(--shadow-menu);
   cursor: default;
 }
@@ -3385,7 +3384,7 @@ details[open] > summary > .disclosure {
   color: var(--fg-2);
   border-radius: var(--radius-pill);
   padding: 1px 8px;
-  font-size: 11px;
+  font-size: 12.5px;
   font-weight: 500;
   cursor: pointer;
 }
@@ -3405,16 +3404,16 @@ details[open] > summary > .disclosure {
 
 .canvas-select-highlight {
   position: absolute;
-  border: 2px solid #f85149;
-  background: rgba(248, 81, 73, 0.12);
+  border: 2px solid var(--del);
+  background: var(--del-tint);
   pointer-events: none;
   box-sizing: border-box;
 }
 
 .canvas-select-region {
   position: absolute;
-  border: 2px dashed #f85149;
-  background: rgba(248, 81, 73, 0.16);
+  border: 2px dashed var(--del);
+  background: var(--del-tint);
   pointer-events: none;
   box-sizing: border-box;
 }
@@ -3432,7 +3431,6 @@ details[open] > summary > .disclosure {
   padding: 12px;
   border-radius: var(--radius-control-l);
   background: var(--bg);
-  border: 1px solid var(--border);
   box-shadow: var(--shadow-menu);
   cursor: default;
 }
@@ -3470,17 +3468,37 @@ details[open] > summary > .disclosure {
   color: var(--fg);
   border-radius: var(--radius-control);
   padding: 8px 10px;
-  font-size: 13px;
+  font-size: 14px;
 }
 
 .canvas-annotation-error {
   margin: 0;
   font-size: 12px;
-  color: #f85149;
+  color: var(--del);
 }
 
 .canvas-annotation-actions {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
+}
+
+.canvas-toast {
+  position: absolute;
+  top: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 30;
+  max-width: min(480px, calc(100% - 28px));
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: var(--radius-control-l);
+  background: var(--bg);
+  color: var(--del);
+  box-shadow: var(--shadow-menu);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: default;
 }

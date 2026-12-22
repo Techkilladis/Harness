@@ -451,10 +451,15 @@ void app.whenReady().then(() => {
   })
   ipcMain.handle(IPC.canvasCaptureFrame, async (_event, bounds: StageBounds) => {
     if (window.isDestroyed()) return null
-    const x = Math.max(0, Math.round(bounds.x))
-    const y = Math.max(0, Math.round(bounds.y))
-    const width = Math.round(bounds.width)
-    const height = Math.round(bounds.height)
+    const content = window.getContentBounds()
+    const rawX = Math.round(bounds.x)
+    const rawY = Math.round(bounds.y)
+    const rawRight = rawX + Math.round(bounds.width)
+    const rawBottom = rawY + Math.round(bounds.height)
+    const x = Math.max(0, rawX)
+    const y = Math.max(0, rawY)
+    const width = Math.min(content.width, rawRight) - x
+    const height = Math.min(content.height, rawBottom) - y
     if (width <= 0 || height <= 0) return null
     const image = await window.webContents.capturePage({ x, y, width, height })
     return image.isEmpty() ? null : image.toDataURL()

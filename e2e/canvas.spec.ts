@@ -286,6 +286,14 @@ test('Canvas Annotation tracer: Select freezes frame, annotates element (writes 
     await expect(sent.locator('.message-annotation-pill')).toHaveCount(4, { timeout: 5000 })
     await expect(sent).toContainText('#1')
     await expect(sent).toContainText('#4')
+    const sentImages = win.locator('.message.user .message-images img')
+    await expect(sentImages.first()).toBeVisible({ timeout: 5000 })
+    const imageSrc = await sentImages.first().getAttribute('src')
+    expect(imageSrc).toMatch(/^data:image\//)
+    // Snapshot was frozen once per Frame so all 4 annotations share 1 marked-up Snapshot (+ at most 1 small-region crop)
+    const imageCount = await sentImages.count()
+    expect(imageCount).toBeGreaterThanOrEqual(1)
+    expect(imageCount).toBeLessThanOrEqual(2)
   } finally {
     await harness.close()
   }
