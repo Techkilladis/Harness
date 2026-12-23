@@ -972,7 +972,7 @@ test('Holding the right button pans the Canvas from anywhere, and Select picks w
       .scrim { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.4) }
       .card { position: absolute; left: 100px; top: 100px; width: 300px; height: 200px; background: #fff }
       #ok { margin: 20px; width: 120px; height: 40px }
-      dialog { position: fixed; left: 420px; top: 20px; width: 100px; height: 80px; margin: 0; padding: 0; border: 0 }
+      dialog { position: fixed; left: 320px; top: 20px; width: 100px; height: 80px; margin: 0; padding: 0; border: 0 }
     </style></head><body>
       <dialog id="top"><p id="top-text" style="margin:0;height:40px">Top</p></dialog>
       <main><section><div><div><p id="behind" style="margin:0;height:500px;background:#eee">Behind the popup</p></div></div></section></main>
@@ -1053,7 +1053,7 @@ test('Holding the right button pans the Canvas from anywhere, and Select picks w
   for (const [x, y, selector] of [
     [150, 140, 'button#ok'],
     [300, 280, 'card'],
-    [450, 40, 'p#top-text'],
+    [350, 40, 'p#top-text'],
   ] as const) {
     const box = (await iframe.boundingBox())!
     await win.mouse.click(box.x + x, box.y + y)
