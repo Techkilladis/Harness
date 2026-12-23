@@ -624,12 +624,7 @@ export function Canvas({ folder }: CanvasProps) {
     const gen = ++popoverGenRef.current
     const sessionGen = selectSessionGenRef.current
     const tree = treeForFrame(frame, height)
-    let snapshot = frozenSnapshotsRef.current.get(frame.name) ?? ''
-    if (!snapshot) {
-      snapshot = await captureFrameSnapshot(frame.name)
-      if (popoverGenRef.current !== gen || selectSessionGenRef.current !== sessionGen) return
-      if (snapshot) frozenSnapshotsRef.current.set(frame.name, snapshot)
-    }
+    const snapshot = frozenSnapshotsRef.current.get(frame.name) ?? ''
     setComment('')
     setPopoverTab('comment')
     setTextDraft(target.kind === 'element' ? (target.node?.text ?? '') : '')
@@ -641,6 +636,15 @@ export function Canvas({ folder }: CanvasProps) {
       viewport: tree.viewport,
       url: tree.url,
     })
+    if (!snapshot) {
+      void captureFrameSnapshot(frame.name).then((captured) => {
+        if (!captured || popoverGenRef.current !== gen || selectSessionGenRef.current !== sessionGen) return
+        frozenSnapshotsRef.current.set(frame.name, captured)
+        setPending((current) =>
+          current?.frame.name === frame.name && current.snapshot === '' ? { ...current, snapshot: captured } : current,
+        )
+      })
+    }
   }
 
   async function applyTextEdit(
@@ -794,7 +798,13 @@ export function Canvas({ folder }: CanvasProps) {
     const sessionGen = selectSessionGenRef.current
     setSubmitting(true)
     try {
-      const { frame, target, snapshot, viewport, url } = pending
+      const { frame, target, viewport, url } = pending
+      let snapshot = pending.snapshot
+      if (!snapshot) {
+        snapshot = (await captureFrameSnapshot(frame.name)) || ''
+        if (popoverGenRef.current !== gen || selectSessionGenRef.current !== sessionGen) return
+        if (snapshot) frozenSnapshotsRef.current.set(frame.name, snapshot)
+      }
       let payload: OverlayAnnotationPayload
       if (target.kind === 'frame') {
         payload = {
