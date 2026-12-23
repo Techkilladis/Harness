@@ -12,5 +12,6 @@
     "isolatedModules": true,
     "noEmit": true
   },
-  "include": ["src/renderer", "src/shared"]
+  "include": ["src/renderer", "src/shared"],
+  "exclude": ["src/shared/project-paths.ts"]
 }

@@ -3,7 +3,7 @@ import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import type { LoggedEvent } from '../shared/event-log'
-import { projectDir } from '../main/project-store'
+import { projectDir } from '../shared/project-paths'
 
 export interface EventLog {
   append(event: LoggedEvent): void

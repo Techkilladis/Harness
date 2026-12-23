@@ -3,11 +3,13 @@
 import { existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { basename, extname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { isRecordingKept, RETENTION_FILE } from '../shared/project-paths'
 import type { ClearRawVideoResult, StorageStats } from '../shared/protocol'
+
+export { isRecordingKept }
 
 export const RAW_MEDIA_RETENTION_DAYS = 14
 const DAY_MS = 24 * 60 * 60 * 1000
-const RETENTION_FILE = 'retention.json'
 const RAW_MEDIA_EXTENSIONS = new Set(['.webm', '.mp4', '.mkv', '.wav', '.ogg', '.m4a', '.mp3'])
 
 export interface SweepRetentionOptions {
@@ -27,17 +29,6 @@ export function isRawMediaFile(filename: string): boolean {
 
 function isPackRawMediaFile(filename: string, rawNames: ReadonlySet<string>): boolean {
   return isRawMediaFile(filename) || rawNames.has(filename.toLowerCase())
-}
-
-export function isRecordingKept(captureDir: string): boolean {
-  const file = join(captureDir, RETENTION_FILE)
-  if (!existsSync(file)) return false
-  try {
-    const parsed = JSON.parse(readFileSync(file, 'utf8')) as { kept?: boolean }
-    return Boolean(parsed.kept)
-  } catch {
-    return false
-  }
 }
 
 export function setRecordingKept(capturesDir: string, captureId: string, kept: boolean): void {

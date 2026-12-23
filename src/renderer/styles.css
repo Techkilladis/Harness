@@ -3495,9 +3495,9 @@ button.canvas-pin {
 }
 
 .canvas-pin[data-detached='true'] {
-  background: #92400e;
-  color: #fef3c7;
-  border: 1.5px dashed #fbbf24;
+  background: var(--surface-2);
+  color: var(--fg);
+  border: 1.5px dashed var(--fg-2);
   opacity: 0.92;
 }
 
@@ -3649,7 +3649,7 @@ button.canvas-pin {
 .canvas-popover-tab.active {
   background: var(--bg);
   color: var(--fg);
-  box-shadow: var(--shadow-xs);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.08), 0 0 0 1px var(--border);
 }
 
 .canvas-colour-group {
@@ -3722,7 +3722,7 @@ button.canvas-pin {
   position: absolute;
   z-index: 25;
   box-sizing: border-box;
-  border: 2px solid var(--accent);
+  border: 2px solid var(--fg);
   border-radius: 3px;
   background: var(--bg);
   color: var(--fg);
@@ -3991,12 +3991,12 @@ button.canvas-pin {
   max-height: 100%;
   object-fit: contain;
   border-radius: var(--radius-control);
-  background: #111;
+  background: var(--surface);
   outline: none;
 }
 
 .android-stage-canvas:focus-visible {
-  box-shadow: 0 0 0 2px var(--accent);
+  box-shadow: 0 0 0 2px var(--fg-3);
 }
 
 .tray[data-windows-stage='true'] {

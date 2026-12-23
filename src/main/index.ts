@@ -627,7 +627,8 @@ void app.whenReady().then(() => {
     }
 
     await stopWindowsHooks()
-    if (androidStage.getActive()) {
+    const activeAndroid = androidStage.getActive()
+    if (activeAndroid) {
       activeRecordingMode = 'android'
       setRecordingActive(false)
       return {
@@ -635,7 +636,7 @@ void app.whenReady().then(() => {
         sourceId: window.getMediaSourceId(),
         cropBounds: getStageViewport(),
         capturesDir: capturesDirFor(folder),
-        physicalTouchesNotCaptured: true,
+        ...(activeAndroid.kind === 'device' ? { physicalTouchesNotCaptured: true } : {}),
       }
     }
     activeRecordingMode = 'web'

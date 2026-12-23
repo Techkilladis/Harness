@@ -1,25 +1,17 @@
 // Per-project state in app data (SPEC "Persistence"): `projects\<id>\`, keyed by the folder path.
-import { createHash } from 'node:crypto'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
-import { join, win32 } from 'node:path'
+import { join } from 'node:path'
 import type { AgentId, AgentSettings } from '../shared/agent'
 import type { Annotation } from '../shared/annotations'
 import { normalizeStageMode, type StageMode } from '../shared/canvas'
 import { normalizeDockLayout, type DockLayout } from '../shared/dock-layout'
+import { normalizeFolderKey, projectDir } from '../shared/project-paths'
 import { normalizeSavedRunCommands, type SavedRunCommands } from '../shared/run-commands'
 import type { StageUrlEntry } from '../shared/stage-urls'
 
+export { projectDir }
+
 const MAX_RECENT_PROJECTS = 10
-
-function normalizeFolderKey(folder: string): string {
-  return win32.resolve(folder).toLowerCase()
-}
-
-/** Per-project app data folder (`%APPDATA%\Harness\projects\<id>`). Windows paths ignore case and trailing separators. */
-export function projectDir(root: string, folder: string): string {
-  const hash = createHash('sha256').update(normalizeFolderKey(folder)).digest('hex').slice(0, 16)
-  return join(root, 'projects', hash)
-}
 
 export interface ProjectStore {
   loadRecentProjects(): Promise<string[]>

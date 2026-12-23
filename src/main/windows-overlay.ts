@@ -108,6 +108,7 @@ public static class HarnessWin32 {
                 processName = procName,
                 title = title,
                 bounds = new { x = r.Left, y = r.Top, width = w, height = h },
+                // shortcut: hardcoded floor instead of WM_GETMINMAXINFO; query real min tracking size when windows reject resize.
                 minSize = new { width = 200, height = 150 },
                 minimized = IsIconic(hwnd)
             });
@@ -336,6 +337,7 @@ export function createWindowsOverlayController(
           return
         }
 
+        // shortcut: checks requested bounds against lastSyncedBounds; read back GetWindowRect after SetWindowPos to catch OS clamping/drift.
         if (!lastSyncedBounds || hasWindowDrifted(lastSyncedBounds, args.bounds, 0) || lastStatus !== 'tracking') {
           lastSyncedBounds = args.bounds
           emitStatus({ type: 'status', status: 'tracking', window: target })
