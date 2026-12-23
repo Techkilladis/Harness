@@ -3,11 +3,16 @@ import { createRoot } from 'react-dom/client'
 import '@fontsource-variable/geist'
 import '@fontsource-variable/geist-mono'
 import { App } from './App'
+import { UpdateCard } from './components/UpdateCard'
 import './styles.css'
 import './theme-store'
 
+// The update card's view loads this same page as #update.
+const isUpdateCard = location.hash === '#update'
+if (isUpdateCard) document.documentElement.classList.add('update-page')
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <App />
+    {isUpdateCard ? <UpdateCard /> : <App />}
   </StrictMode>,
 )

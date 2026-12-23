@@ -1,4 +1,5 @@
 /// <reference lib="dom" />
+import type { UpdateView } from '../shared/update'
 import { contextBridge, ipcRenderer } from 'electron'
 import type { AndroidStageEvent, ScrcpyVideoPacket } from '../shared/android-stage'
 import type { LiveAnnotateEvent } from '../shared/annotations'
@@ -156,14 +157,20 @@ const api: HarnessApi = {
     clearRawVideo: () => ipcRenderer.invoke(IPC.storageClearRawVideo),
   },
   update: {
-    onReady: (listener) => {
-      const handler = (_event: Electron.IpcRendererEvent, version: string) => listener(version)
-      ipcRenderer.on(IPC.updateReady, handler)
+    version: () => ipcRenderer.invoke(IPC.appVersion),
+    check: () => ipcRenderer.invoke(IPC.updateCheck),
+    setBusy: (source, busy) => ipcRenderer.send(IPC.updateBusy, source, busy),
+    setCorner: (corner) => ipcRenderer.send(IPC.updateCorner, corner),
+    onView: (listener) => {
+      const handler = (_event: Electron.IpcRendererEvent, view: UpdateView | null) => listener(view)
+      ipcRenderer.on(IPC.updateView, handler)
+      void ipcRenderer.invoke(IPC.updateView).then(listener)
       return () => {
-        ipcRenderer.removeListener(IPC.updateReady, handler)
+        ipcRenderer.removeListener(IPC.updateView, handler)
       }
     },
-    restart: () => ipcRenderer.send(IPC.updateRestart),
+    act: (action) => ipcRenderer.send(IPC.updateAction, action),
+    setCardHeight: (height) => ipcRenderer.send(IPC.updateCardHeight, height),
   },
 }
 contextBridge.exposeInMainWorld('harness', api)

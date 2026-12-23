@@ -20,12 +20,23 @@ export function App() {
   const openProject = useHarness((s) => s.openProject)
   const toggleDockHidden = useHarness((s) => s.toggleDockHidden)
   const [agent, setAgent] = useState<AgentId>('claude')
-  const [updateVersion, setUpdateVersion] = useState<string | null>(null)
   const firstRunDone = useSetup((s) => s.firstRunDone)
   const settingsOpen = useSetup((s) => s.settingsOpen)
   const openSettings = useSetup((s) => s.openSettings)
 
-  useEffect(() => window.harness.update.onReady(setUpdateVersion), [])
+  // The restart card waits for Agents to finish and for Recordings still being packed (Stage reports the rest).
+  const agentsBusy = useHarness(
+    (s) =>
+      s.panels.some((p) => p.working || p.permissions.length > 0) ||
+      Object.values(s.attachedRecordings).some((packs) => packs?.some((pack) => pack.status === 'processing')),
+  )
+  useEffect(() => window.harness.update.setBusy('agents', agentsBusy), [agentsBusy])
+  // Over the Stage, clear of the composer and Tray. A tracked Windows app covers the Stage, so then it sits over the Dock.
+  const updateCorner = useHarness((s) => {
+    const other = s.dock.side === 'left' ? 'right' : 'left'
+    return s.project && s.windowsTarget && !s.dock.hidden ? s.dock.side : other
+  })
+  useEffect(() => window.harness.update.setCorner(updateCorner), [updateCorner])
   useEffect(() => useSetup.getState().load(), [])
 
   useEffect(() => {
@@ -44,15 +55,6 @@ export function App() {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [project, toggleDockHidden])
 
-  const updateBanner = updateVersion ? (
-    <div className="update-banner" role="status">
-      <span>Update {updateVersion} ready</span>
-      <button className="pill primary" onClick={() => window.harness.update.restart()}>
-        Restart to update
-      </button>
-    </div>
-  ) : null
-
   async function pickFolder() {
     const folder = await window.harness.pickProjectFolder()
     if (folder) openProject(folder, agent)
@@ -62,19 +64,13 @@ export function App() {
 
   if (!project && firstRunDone === null) return <main className="launch" aria-busy="true" />
   if (!project && !firstRunDone) {
-    return (
-      <>
-        {updateBanner}
-        <SetupScreen />
-      </>
-    )
+    return <SetupScreen />
   }
 
   if (!project) {
     return (
       <main className="launch">
         {settings}
-        {updateBanner}
         <ThemeToggle className="icon-button launch-theme" />
         <h1>Harness</h1>
         <p>Open a project folder to start working with an Agent.</p>
@@ -125,7 +121,6 @@ export function App() {
 
   return (
     <div className="workspace" data-dock-side={dock.side} data-dock-hidden={dock.hidden} style={{ gridTemplateColumns }}>
-      {updateBanner}
       {settings}
       {dock.side === 'left' && !dock.hidden && <Dock />}
       <Stage />

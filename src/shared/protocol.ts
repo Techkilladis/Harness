@@ -1,5 +1,6 @@
 // The typed contract on the MessagePort between a renderer and the Agent host (ADR 0002),
 // plus the small API the preload exposes to the renderer. Main only brokers the port.
+import type { UpdateAction, UpdateBusySource, UpdateCheckResult, UpdateCorner, UpdateView } from './update'
 import type {
   AgentEvent,
   AgentId,
@@ -181,8 +182,13 @@ export const IPC = {
   storageGetStats: 'storage:get-stats',
   storageClearRawVideo: 'storage:clear-raw-video',
   listProjectFiles: 'project:list-files',
-  updateReady: 'update:ready',
-  updateRestart: 'update:restart',
+  updateView: 'update:view',
+  updateAction: 'update:action',
+  updateCheck: 'update:check',
+  updateBusy: 'update:busy',
+  updateCorner: 'update:corner',
+  updateCardHeight: 'update:card-height',
+  appVersion: 'app:version',
 } as const
 
 export interface StageBounds {
@@ -376,9 +382,17 @@ export interface HarnessApi {
     clearRawVideo(): Promise<ClearRawVideoResult>
   }
   update: {
-    /** Calls `listener` with the new version when an update is downloaded and ready to install. */
-    onReady(listener: (version: string) => void): () => void
-    /** Restarts Harness to install the downloaded update. */
-    restart(): void
+    /** The installed Harness version. */
+    version(): Promise<string>
+    /** Asks GitHub Releases for a newer version; finding one shows the update card. */
+    check(): Promise<UpdateCheckResult>
+    /** Holds the restart card back while an Agent or a Recording is running. */
+    setBusy(source: UpdateBusySource, busy: boolean): void
+    /** The bottom corner the card sits in. */
+    setCorner(corner: UpdateCorner): void
+    /** For the card's own page: what to show, or null for nothing. */
+    onView(listener: (view: UpdateView | null) => void): () => void
+    act(action: UpdateAction): void
+    setCardHeight(height: number): void
   }
 }

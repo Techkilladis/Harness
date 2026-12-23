@@ -16,6 +16,10 @@ win:
   target: nsis
   signAndEditExecutable: false
 nsis:
+  # No spaces: GitHub renames assets that have them, and latest.yml must match.
+  artifactName: Harness-Setup-${version}.${ext}
+  # Keeps app.asar uncompressed in the installer, so an update downloads only the parts that changed.
+  differentialPackage: store-asar
   oneClick: true
   perMachine: false
   allowToChangeInstallationDirectory: false
@@ -25,4 +29,3 @@ publish:
   provider: github
   owner: Techkilladis
   repo: Harness
-  releaseType: draft

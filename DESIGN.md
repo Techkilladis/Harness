@@ -63,6 +63,7 @@ Lucide, 16px, 1.5 stroke, round caps and joins, `currentColor`.
 - **Plan:** a card with check circles; done items struck through in `fg-3`.
 - **Permission card:** inverted (`fg` on `bg`), radius 18, pulsing ring. Small label, the question in 17/600, the command in a mono block, then a green **Approve** pill, an outlined red **Deny**, and a quiet "Approve for this session".
 - **Turn summary:** a centred pill: "2 files changed +7 −4 [Review diff]".
+- **Update card:** radius 16, in the bottom corner away from the Dock, above the Stage. A 14/600 title, what changed as a short list, then **Later** and an inverted primary pill (**Install**, **Restart now**). A thin monochrome bar shows the download.
 - **Tray card:** Sonner-style, radius 16, shadowed, stacked with scale 0.94 / 0.88 and fanned on hover. Identity dot, Agent · Session, status, one line of detail; Approve/Deny pills when it needs approval.
 
 ## Key constraints

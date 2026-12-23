@@ -249,7 +249,10 @@ Each slice that introduces a piece of state adds it here.
 From [How should Harness be packaged, installed and updated on Windows?](https://github.com/Techkilladis/Harness/issues/17).
 
 - electron-builder `^26` (not 27), NSIS one-click per-user installer to `%LOCALAPPDATA%\Programs\Harness`, no UAC.
-- electron-updater from this public repo's GitHub Releases; no token in the app. Only the release build needs `GH_TOKEN`. Releases are drafts until you publish them.
+- electron-updater from this public repo's GitHub Releases; no token in the app. Only the release workflow needs a token.
+- Every PR merged into `main` that changes the shipped app is released by `.github/workflows/release.yml`: it runs all tests, builds, bumps the patch version (or minor/major, from a PR label of that name), pushes the bump and tag to `main`, and publishes the release. A failed test or build releases nothing. PRs are tested by `ci.yml`; direct pushes to `main` run nothing.
+- Harness checks for a newer release at launch and from Settings → Updates. The update card, a view of its own above the Stage, asks before downloading and again before restarting. Later asks again after an hour; quitting normally installs a downloaded update. The restart card waits while an Agent or Recording is running. The first launch after an update shows what changed (`pending-update.json` in app data).
+- Updates download only the changed blocks of the installer (`differentialPackage: store-asar`), falling back to the whole installer.
 - Unsigned: no `publisherName` in `app-update.yml`; sha512 in `latest.yml` guards downloads. One SmartScreen "Run anyway" for a downloaded installer.
 - No native modules to rebuild (`node:sqlite`); keep `@electron/rebuild` in the pipeline for later ones. Build outside OneDrive or paths with spaces if node-gyp ever compiles from source.
 - Every slice that adds a sidecar adds its `extraResources` entry and checks it in an installed build.

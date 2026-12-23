@@ -67,7 +67,9 @@ import { SNAPSHOT_TREE_SCRIPT } from './snapshot-tree'
 import { createDebuggerSourceMapReader } from './source-location'
 import { createStageWatcher } from './stage-watcher'
 import { normalizeStageUrl } from './stage-url'
-import { setupUpdater } from './updater'
+import type { UpdateAction, UpdateBusySource, UpdateCorner } from '../shared/update'
+import { createUpdateCard } from './update-card'
+import { createFakeUpdater, createPendingUpdateStore, createUpdateController } from './updater'
 
 const { autoUpdater } = updaterPkg
 
@@ -875,35 +877,60 @@ void app.whenReady().then(() => {
   ipcMain.handle(IPC.androidStageFreeze, () => androidStage.freeze())
   ipcMain.handle(IPC.androidStageElementAt, (_event, nx: number, ny: number) => androidStage.elementAt(nx, ny))
 
-  let pendingUpdate: string | null = null
-  const updater = setupUpdater({
-    isPackaged: app.isPackaged,
-    updater: autoUpdater,
-    testVersion: process.env.HARNESS_TEST_UPDATE_VERSION,
-    onUpdateReady: (version) => {
-      pendingUpdate = version
-      if (!window.isDestroyed()) window.webContents.send(IPC.updateReady, version)
-    },
-    onError: (error) => console.error('Auto-update error:', error.message),
-  })
-  window.webContents.on('did-finish-load', () => {
-    if (pendingUpdate) window.webContents.send(IPC.updateReady, pendingUpdate)
-  })
-  ipcMain.on(IPC.updateRestart, () => updater.restart())
-  let quitting = false
-  app.on('before-quit', (event) => {
-    if (quitting) return
-    quitting = true
-    event.preventDefault()
-    void runCommands.stopAll().finally(() => {
-      uiaSidecar.dispose()
-      windowsOverlay.dispose()
-      androidStage.dispose()
-      void rnDevtools.stop()
-      captureHost.kill()
-      agentHost.kill()
+  // Stops everything Harness runs, once, before a normal quit or an update's installer.
+  let stopping: Promise<void> | null = null
+  let stopped = false
+  const stopEverything = () =>
+    (stopping ??= runCommands
+      .stopAll()
+      .catch((error: unknown) => console.error('Could not stop every Run Command:', error))
+      .then(() => {
+        uiaSidecar.dispose()
+        windowsOverlay.dispose()
+        androidStage.dispose()
+        void rnDevtools.stop()
+        captureHost.kill()
+        agentHost.kill()
+        stopped = true
+      }))
+
+  const updateCard = createUpdateCard(window)
+  const testVersion = process.env.HARNESS_TEST_UPDATE_VERSION
+  const updates = createUpdateController({
+    updater: testVersion ? createFakeUpdater(testVersion, () => app.quit()) : app.isPackaged ? autoUpdater : null,
+    currentVersion: app.getVersion(),
+    store: createPendingUpdateStore(join(userData, 'pending-update.json')),
+    onView: (view) => updateCard.setView(view),
+    beforeRestart: stopEverything,
+    onRestartFailed: () => {
+      app.relaunch()
       app.quit()
-    })
+    },
+    ...(process.env.HARNESS_TEST_UPDATE_REMIND_MS ? { remindMs: Number(process.env.HARNESS_TEST_UPDATE_REMIND_MS) } : {}),
+  })
+  ipcMain.handle(IPC.appVersion, () => app.getVersion())
+  ipcMain.handle(IPC.updateCheck, () => updates.check())
+  ipcMain.on(IPC.updateAction, (_event, action: UpdateAction) => {
+    if (action === 'install') void updates.install()
+    else if (action === 'later') updates.later()
+    else if (action === 'hide') updates.hide()
+    else if (action === 'restart') void updates.restart()
+  })
+  const busySources = new Set<UpdateBusySource>()
+  ipcMain.on(IPC.updateBusy, (_event, source: UpdateBusySource, busy: boolean) => {
+    if (busy) busySources.add(source)
+    else busySources.delete(source)
+    updates.setBusy(busySources.size > 0)
+  })
+  ipcMain.on(IPC.updateCorner, (_event, corner: UpdateCorner) => updateCard.setCorner(corner))
+  ipcMain.on(IPC.updateCardHeight, (_event, height: number) => updateCard.setHeight(height))
+  void updates.check()
+
+  app.on('before-quit', (event) => {
+    updates.dispose()
+    if (stopped) return
+    event.preventDefault()
+    void stopEverything().then(() => app.quit())
   })
   app.on('window-all-closed', () => {
     app.quit()

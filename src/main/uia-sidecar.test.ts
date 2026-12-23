@@ -72,6 +72,7 @@ describe('UIA sidecar path resolution and bridge', () => {
 
   it.skipIf(process.platform !== 'win32' || !existsSync(join(process.cwd(), 'resources', 'bin', 'harness-uia.exe')))(
     'pings and queries elementFromPoint({ x: 0, y: 0 }) against resources/bin/harness-uia.exe',
+    { timeout: 20_000 },
     async () => {
       const sidecar = createUiaSidecar()
       try {
@@ -249,6 +250,7 @@ rl.on('line', (line) => {
 
   it.skipIf(process.platform !== 'win32' || !existsSync(join(process.cwd(), 'resources', 'bin', 'harness-uia.exe')))(
     'starts, pauses/resumes, and stops low-level hooks cleanly on resources/bin/harness-uia.exe',
+    { timeout: 20_000 },
     async () => {
       const sidecar = createUiaSidecar()
       try {
@@ -266,6 +268,17 @@ rl.on('line', (line) => {
       }
     },
   )
+
+  it('waits for a slow first start, as after a fresh install', { timeout: 10_000 }, async () => {
+    // Replies later than the 3 s that later calls get.
+    const script = "setTimeout(() => console.log(JSON.stringify({ id: 1, ok: true })), 3200); process.stdin.resume()"
+    const sidecar = createUiaSidecar({ exePath: process.execPath, args: ['-e', script] })
+    try {
+      expect(await sidecar.ping()).toBe(true)
+    } finally {
+      sidecar.dispose()
+    }
+  })
 
   it('converts UIA hook input events into CapturedRecordingInputEvent with label and selector', () => {
     const clickEv = toWindowsRecordingInputEvent({
