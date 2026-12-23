@@ -361,7 +361,12 @@ function serve(port: MessagePortMain): void {
         send({ type: 'setup-loaded', firstRunDone: setupStore.load().firstRunDone })
         return
       case 'finish-setup':
-        setupStore.save({ ...setupStore.load(), firstRunDone: true })
+        try {
+          setupStore.save({ ...setupStore.load(), firstRunDone: true })
+        } finally {
+          // The window moves on only now, so closing Harness straight after Continue can't lose the setting.
+          send({ type: 'setup-loaded', firstRunDone: true })
+        }
         return
       case 'agent-setup': {
         const { agent, action } = message

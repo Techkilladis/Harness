@@ -64,8 +64,8 @@ export const useSetup = create<SetupState>()((set, get) => ({
   },
 
   finishFirstRun() {
+    // The Agent host answers with `setup-loaded` once it's saved.
     sendToHost({ type: 'finish-setup' })
-    set({ firstRunDone: true })
   },
 
   openSettings() {
