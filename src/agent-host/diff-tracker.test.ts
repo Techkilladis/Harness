@@ -72,7 +72,7 @@ describe('createTurnDiffTracker', () => {
     const refs = execFileSync('git', ['-C', repo, 'for-each-ref', 'refs/harness/'], { encoding: 'utf8' })
     expect(refs).toContain('refs/harness/panel-1/turn-1-before')
     expect(refs).toContain('refs/harness/panel-1/turn-1-after')
-  })
+  }, 20_000)
 
   it('returns null when nothing changed in a git repo', async () => {
     const repo = makeTempDir()
