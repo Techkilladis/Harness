@@ -1,4 +1,4 @@
-import { ArrowUp, AtSign, ChevronDown, ChevronRight, Ellipsis, Minus, Pencil, Shield, ShieldAlert, Square } from 'lucide-react'
+import { ArrowUp, AtSign, ChevronDown, ChevronRight, Ellipsis, Minus, Pencil, Shield, ShieldAlert, Square, SquareSlash } from 'lucide-react'
 import { useEffect, useRef, useState, type DragEvent, type KeyboardEvent } from 'react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
@@ -19,6 +19,7 @@ import {
   type ComposerTrigger,
   type SlashMenuEntry,
 } from '../../shared/composer'
+import { draftLabel, type ComposerDraft } from '../../shared/drafts'
 import { formatManualEditsLabel, formatPromptWithFrames, formatPromptWithManualEdits } from '../../shared/canvas'
 import { formatPromptWithLogs } from '../../shared/console'
 import { formatPromptWithRecordings, MAX_CONTEXT_PACK_KEYFRAMES, toLoggedRecording, type ContextPack } from '../../shared/recording'
@@ -58,6 +59,7 @@ function readImage(file: File): Promise<ImageAttachment | null> {
 }
 
 const hasFiles = (event: DragEvent) => event.dataTransfer.types.includes('Files')
+const EMPTY_DRAFT: ComposerDraft = { text: '', images: [] }
 const EMPTY_LOGS: readonly import('../../shared/console').AttachedLogChip[] = []
 const EMPTY_MANUAL_EDIT_FRAMES: readonly string[] = []
 const EMPTY_ATTACHED_FRAMES: readonly string[] = []
@@ -137,15 +139,25 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
   const panelAnnotations = allAnnotations.filter(
     (annotation) => annotation.panelId === panel.id && annotation.status !== 'sent',
   )
-  const sentPins = allAnnotations.filter((annotation) => annotation.status === 'sent')
+  const sentPins = allAnnotations.filter((annotation) => annotation.panelId === panel.id && annotation.status === 'sent')
   const otherPanels = allPanels.filter((other) => other.id !== panel.id)
   const labelState = { sessionNames, sessions: allSessions }
-  const [draft, setDraft] = useState('')
-  const [images, setImages] = useState<readonly ImageAttachment[]>([])
+  // The draft lives in the store, so it outlasts this component: another tab, the Tray, another Session, a restart.
+  const { text: draft, images } = useHarness((s) => s.drafts[panel.id]) ?? EMPTY_DRAFT
+  const updateDraft = useHarness((s) => s.updateDraft)
+  const setDraft = (text: string) => updateDraft(panel.id, (current) => ({ ...current, text }))
+  const setImages = (update: (images: readonly ImageAttachment[]) => readonly ImageAttachment[]) =>
+    updateDraft(panel.id, (current) => ({ ...current, images: update(current.images) }))
+  const parkedChats = useHarness((s) => s.parkedChats)
+  const drafts = useHarness((s) => s.drafts)
+  const openDraft = useHarness((s) => s.openDraft)
+  const unsentChats = parkedChats.filter((chat) => chat.agent === panel.agent && chat.sessionId === null)
   const [attachError, setAttachError] = useState<string | null>(null)
   const [queuedForRecording, setQueuedForRecording] = useState(false)
   const [draggingFiles, setDraggingFiles] = useState(false)
   const [trigger, setTrigger] = useState<ComposerTrigger | null>(null)
+  /** The Skills button opened the `/` menu, so it lists skills only. */
+  const [skillsOnly, setSkillsOnly] = useState(false)
   const [dismissedTriggerKey, setDismissedTriggerKey] = useState<string | null>(null)
   const [activeIndex, setActiveIndex] = useState(0)
   const [terminalHint, setTerminalHint] = useState<{ name: string; command: string } | null>(null)
@@ -160,6 +172,7 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
   const [editingName, setEditingName] = useState('')
   const messagesEnd = useRef<HTMLDivElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const suggestionsRef = useRef<HTMLDivElement>(null)
 
   const focused = focusedPanelId === panel.id
   const currentAutoName = panel.sessionId ? sessions.find((s) => s.sessionId === panel.sessionId)?.name : undefined
@@ -175,13 +188,18 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
   const activeTrigger = trigger && triggerKey !== dismissedTriggerKey ? trigger : null
   const fileMatches = activeTrigger?.kind === 'file' ? fuzzyFilterFiles(projectFiles, activeTrigger.query) : []
   const allCommands = buildSlashMenuEntries(panel.agent, panel.commands)
-  const commandMatches = activeTrigger?.kind === 'command' ? filterSlashEntries(allCommands, activeTrigger.query) : []
+  const menuCommands = skillsOnly ? allCommands.filter((entry) => entry.kind === 'skill') : allCommands
+  const commandMatches = activeTrigger?.kind === 'command' ? filterSlashEntries(menuCommands, activeTrigger.query) : []
   const menuCount = activeTrigger?.kind === 'file' ? fileMatches.length : commandMatches.length
   const safeActiveIndex = menuCount > 0 ? Math.min(activeIndex, menuCount - 1) : 0
 
   useEffect(() => {
     messagesEnd.current?.scrollIntoView({ block: 'end' })
   }, [panel.items, panel.permissions])
+
+  useEffect(() => {
+    suggestionsRef.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' })
+  }, [safeActiveIndex, triggerKey])
 
   useEffect(() => {
     listModels(panel.id)
@@ -195,7 +213,10 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
       if (next.kind === 'file') void loadProjectFiles()
       if (next.kind === 'command') listCommands(panel.id)
     }
-    if (!next) setDismissedTriggerKey(null)
+    if (!next) {
+      setDismissedTriggerKey(null)
+      setSkillsOnly(false)
+    }
     setTrigger(next)
   }
 
@@ -245,7 +266,9 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
       return
     }
     if (!activeTrigger) return
-    const { value, cursor } = replaceTrigger(draft, activeTrigger, `/${entry.name} `)
+    const spaced = draft[activeTrigger.end] === ' '
+    const { value, cursor } = replaceTrigger(draft, activeTrigger, spaced ? `/${entry.name}` : `/${entry.name} `)
+    setSkillsOnly(false)
     setDraft(value)
     requestAnimationFrame(() => {
       textareaRef.current?.focus()
@@ -262,6 +285,22 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
     const cursor = at + spaced.length
     setDraft(value)
     updateTrigger(value, cursor)
+    requestAnimationFrame(() => {
+      textareaRef.current?.focus()
+      textareaRef.current?.setSelectionRange(cursor, cursor)
+    })
+  }
+
+  /** The composer's skills button: opens the skill list. A skill must open the prompt, so what is typed follows it. */
+  function pickSkill() {
+    const existing = /^\s*\/\S*/.exec(draft)
+    const value = existing ? draft : draft.trim() ? `/ ${draft.trimStart()}` : '/'
+    const cursor = existing ? existing[0].length : 1
+    setDraft(value)
+    updateTrigger(value, cursor)
+    setDismissedTriggerKey(null)
+    setSkillsOnly(true)
+    setActiveIndex(0)
     requestAnimationFrame(() => {
       textareaRef.current?.focus()
       textareaRef.current?.setSelectionRange(cursor, cursor)
@@ -420,7 +459,7 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
       sendPrompt(panel.id, promptBody, baseImages, [], loggedRecordings)
     }
     setDraft('')
-    setImages([])
+    setImages(() => [])
     if (panelLogs.length > 0) clearAttachedLogs(panel.id)
     if (panelRecordings.length > 0) clearAttachedRecordings(panel.id)
     if (attachedActiveManualFrames.length > 0) resetManualCanvasEdits(panel.id, attachedActiveManualFrames)
@@ -575,6 +614,31 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
           >
             New session
           </button>
+          {unsentChats.length > 0 && (
+            <ul className="session-list" aria-label="Drafts">
+              {unsentChats.map((chat) => (
+                <li key={chat.panelId} className="session-item">
+                  <button
+                    type="button"
+                    className="session-row"
+                    role="menuitem"
+                    onClick={() => {
+                      openDraft(panel.id, chat.panelId)
+                      setPickerOpen(false)
+                    }}
+                  >
+                    <span className="session-name">
+                      <span className="session-draft-tag">Draft</span>
+                      {draftLabel(
+                        drafts[chat.panelId],
+                        allAnnotations.filter((a) => a.panelId === chat.panelId && a.status !== 'sent').length,
+                      )}
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
           {sessionsLoading && <div className="session-status">Loading sessions…</div>}
           {sessionsError && <div className="session-status error">{sessionsError}</div>}
           {!sessionsLoading && !sessionsError && sessions.length === 0 && (
@@ -770,7 +834,7 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
           </div>
         )}
         {activeTrigger?.kind === 'file' && (
-          <div className="composer-suggestions" role="listbox" aria-label="Files">
+          <div ref={suggestionsRef} className="composer-suggestions" role="listbox" aria-label="Files">
             {fileMatches.length === 0 ? (
               <div className="session-status">No matching files.</div>
             ) : (
@@ -793,9 +857,13 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
           </div>
         )}
         {activeTrigger?.kind === 'command' && (
-          <div className="composer-suggestions" role="listbox" aria-label="Commands">
+          <div ref={suggestionsRef} className="composer-suggestions" role="listbox" aria-label={skillsOnly ? 'Skills' : 'Commands'}>
             {commandMatches.length === 0 ? (
-              <div className="session-status">No matching commands.</div>
+              <div className="session-status">
+                {!panel.commandsListed
+                  ? `Loading ${skillsOnly ? 'skills' : 'commands'}…`
+                  : `No matching ${skillsOnly ? 'skills' : 'commands'}.`}
+              </div>
             ) : (
               commandMatches.map((entry, index) => (
                 <button
@@ -828,7 +896,7 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
               <span className="sent-pins-title">
                 {sentPins.length} sent {sentPins.length === 1 ? 'pin' : 'pins'}
               </span>
-              <button type="button" className="ghost sent-pins-resolve-all" onClick={resolveAllAnnotations}>
+              <button type="button" className="ghost sent-pins-resolve-all" onClick={() => resolveAllAnnotations(panel.id)}>
                 Resolve all
               </button>
             </div>
@@ -1075,15 +1143,26 @@ export function AgentPanel({ panel }: { panel: PanelState }) {
           }}
         />
         <div className="composer-controls">
-          <button
-            type="button"
-            className="composer-icon mention-trigger"
-            aria-label="Mention a file"
-            title="Mention a file (@)"
-            onClick={mentionFile}
-          >
-            <AtSign aria-hidden="true" />
-          </button>
+          <div className="composer-left">
+            <button
+              type="button"
+              className="composer-icon mention-trigger"
+              aria-label="Mention a file"
+              title="Mention a file (@)"
+              onClick={mentionFile}
+            >
+              <AtSign aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              className="composer-icon"
+              aria-label="Use a skill"
+              title={`Use a ${AGENT_NAMES[panel.agent]} skill (/)`}
+              onClick={pickSkill}
+            >
+              <SquareSlash aria-hidden="true" />
+            </button>
+          </div>
           <div className="composer-right">
             <div className="composer-popover-anchor">
               <button

@@ -17,6 +17,7 @@ import {
   frameUrl,
   MAX_FRAME_WIDTH,
   MIN_FRAME_WIDTH,
+  PAN_THRESHOLD,
   pushCanvasHistory,
   redoCanvasHistory,
   roundPosition,
@@ -30,7 +31,7 @@ import {
   type DesignToken,
   type FramePosition,
 } from '../../shared/canvas'
-import { frameOverlapSummary, panelOptionLabel, useHarness } from '../store'
+import { frameOverlapSummary, panelOptionLabel, useHarness, useStageAnnotations } from '../store'
 
 const MIN_ZOOM = 0.15
 const MAX_ZOOM = 3
@@ -129,7 +130,7 @@ type FrameDialogState =
 
 /** Pan/zoom board displaying `<project>/design/*.html` as sandboxed iframes (opaque origin, scripts on). */
 export function Canvas({ folder }: CanvasProps) {
-  const annotations = useHarness((s) => s.annotations)
+  const annotations = useStageAnnotations()
   const detachedPinIds = useHarness((s) => s.detachedPinIds)
   const project = useHarness((s) => s.project)
   const panels = useHarness((s) => s.panels)
@@ -172,11 +173,14 @@ export function Canvas({ folder }: CanvasProps) {
   const boardRef = useRef<HTMLDivElement>(null)
   const iframeRefs = useRef<Map<string, HTMLIFrameElement>>(new Map())
   const overlayRefs = useRef<Map<string, HTMLDivElement>>(new Map())
-  const dragRef = useRef<{ startX: number; startY: number; panX: number; panY: number } | null>(null)
+  /** The pan in progress: the last pointer position, and whether it has passed the threshold for a drag. */
+  const panRef = useRef<{ x: number; y: number; moved: boolean; inFrame: boolean } | null>(null)
+  const suppressContextMenuRef = useRef(false)
   const frameDragRef = useRef<FrameDragState | null>(null)
   const regionDragRef = useRef<RegionDragState | null>(null)
   const altScrollRef = useRef<{ frame: string; point: Point; steps: number } | null>(null)
   const freezeReqSeqRef = useRef(0)
+  const frameSelectHandlerRef = useRef<(message: Extract<CanvasBridgeMessage, { type: 'harness:frame-select' }>) => void>(() => {})
   const pendingFreezeReqIdsRef = useRef<Map<string, string>>(new Map())
   const frozenSnapshotsRef = useRef<Map<string, string>>(new Map())
   const selectSessionGenRef = useRef(0)
@@ -232,6 +236,10 @@ export function Canvas({ folder }: CanvasProps) {
   const requestFreezeForFrame = useCallback((frameName: string) => {
     const iframe = iframeRefs.current.get(frameName)
     if (!iframe?.contentWindow) return
+    iframe.contentWindow.postMessage(
+      { type: 'harness:select-mode', frame: frameName, enabled: canvasModeRef.current === 'select' },
+      '*',
+    )
     const requestId = `frz-${++freezeReqSeqRef.current}`
     pendingFreezeReqIdsRef.current.set(frameName, requestId)
     const msg: CanvasFreezeRequest = { type: 'harness:freeze-request', frame: frameName, requestId }
@@ -299,6 +307,9 @@ export function Canvas({ folder }: CanvasProps) {
 
   useEffect(() => {
     if (canvasMode !== 'select') {
+      for (const [frame, iframe] of iframeRefs.current) {
+        iframe.contentWindow?.postMessage({ type: 'harness:select-mode', frame, enabled: false }, '*')
+      }
       selectSessionGenRef.current += 1
       popoverGenRef.current += 1
       frozenSnapshotsRef.current.clear()
@@ -493,6 +504,43 @@ export function Canvas({ folder }: CanvasProps) {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [activePinId, dismissPending, folder, frameDialog, frameMenu, inlineEdit, pending, showToastError])
 
+  /** Zooms the board one step around a point in window coordinates. */
+  const zoomAt = useCallback((clientX: number, clientY: number, deltaY: number) => {
+    const board = boardRef.current
+    if (!board) return
+    const rect = board.getBoundingClientRect()
+    const cursorX = clientX - rect.left
+    const cursorY = clientY - rect.top
+    const factor = deltaY < 0 ? ZOOM_STEP : 1 / ZOOM_STEP
+    setView((prev) => {
+      const nextZoom = clampZoom(prev.zoom * factor)
+      const ratio = nextZoom / prev.zoom
+      return {
+        zoom: nextZoom,
+        pan: {
+          x: cursorX - (cursorX - prev.pan.x) * ratio,
+          y: cursorY - (cursorY - prev.pan.y) * ratio,
+        },
+      }
+    })
+  }, [])
+
+  const movePan = useCallback((x: number, y: number) => {
+    const drag = panRef.current
+    if (!drag) return
+    if (!drag.moved) {
+      if (Math.hypot(x - drag.x, y - drag.y) < PAN_THRESHOLD) return
+      drag.moved = true
+      setPanning(true)
+      setFrameMenu(null)
+    }
+    const dx = x - drag.x
+    const dy = y - drag.y
+    drag.x = x
+    drag.y = y
+    setView((prev) => ({ ...prev, pan: { x: prev.pan.x + dx, y: prev.pan.y + dy } }))
+  }, [])
+
   useEffect(() => {
     const onMessage = (event: MessageEvent<unknown>) => {
       if (event.origin !== 'null') return
@@ -503,6 +551,34 @@ export function Canvas({ folder }: CanvasProps) {
       if (data.type === 'harness:frame-size' && typeof data.height === 'number' && Number.isFinite(data.height)) {
         const nextHeight = Math.min(MAX_FRAME_HEIGHT, Math.max(MIN_FRAME_HEIGHT, Math.ceil(data.height)))
         setHeights((prev) => (prev[data.frame!] === nextHeight ? prev : { ...prev, [data.frame!]: nextHeight }))
+        return
+      }
+      if (data.type === 'harness:frame-wheel') {
+        const { deltaY, clientX, clientY } = data
+        if (![deltaY, clientX, clientY].every(Number.isFinite) || !deltaY) return
+        const rect = sourceIframe.getBoundingClientRect()
+        const scale = rect.width / sourceIframe.offsetWidth
+        zoomAt(rect.left + clientX! * scale, rect.top + clientY! * scale, deltaY)
+        return
+      }
+      if (data.type === 'harness:frame-select') {
+        frameSelectHandlerRef.current(data as Extract<CanvasBridgeMessage, { type: 'harness:frame-select' }>)
+        return
+      }
+      if (data.type === 'harness:frame-pan') {
+        const { phase, x, y } = data
+        if (!Number.isFinite(x) || !Number.isFinite(y)) return
+        if (phase === 'start') {
+          panRef.current = { x: x!, y: y!, moved: true, inFrame: true }
+          setPanning(true)
+          setFrameMenu(null)
+        } else if (panRef.current?.inFrame) {
+          if (phase === 'move') movePan(x!, y!)
+          else {
+            panRef.current = null
+            setPanning(false)
+          }
+        }
         return
       }
       if (data.type === 'harness:frame-tree' && data.tree && Array.isArray(data.tree.nodes)) {
@@ -522,7 +598,7 @@ export function Canvas({ folder }: CanvasProps) {
     }
     window.addEventListener('message', onMessage)
     return () => window.removeEventListener('message', onMessage)
-  }, [captureFrameSnapshot])
+  }, [captureFrameSnapshot, movePan, zoomAt])
 
   useEffect(() => {
     const board = boardRef.current
@@ -531,28 +607,14 @@ export function Canvas({ folder }: CanvasProps) {
       if (canvasMode === 'select' && event.altKey) return
       if (!event.ctrlKey && !event.metaKey && event.deltaY === 0) return
       event.preventDefault()
-      const rect = board.getBoundingClientRect()
-      const cursorX = event.clientX - rect.left
-      const cursorY = event.clientY - rect.top
-      const factor = event.deltaY < 0 ? ZOOM_STEP : 1 / ZOOM_STEP
-      setView((prev) => {
-        const nextZoom = clampZoom(prev.zoom * factor)
-        const ratio = nextZoom / prev.zoom
-        return {
-          zoom: nextZoom,
-          pan: {
-            x: cursorX - (cursorX - prev.pan.x) * ratio,
-            y: cursorY - (cursorY - prev.pan.y) * ratio,
-          },
-        }
-      })
+      zoomAt(event.clientX, event.clientY, event.deltaY)
     }
     board.addEventListener('wheel', onWheel, { passive: false })
     return () => board.removeEventListener('wheel', onWheel)
-  }, [canvasMode])
+  }, [canvasMode, zoomAt])
 
   function frameLocalPoint(event: { clientX: number; clientY: number }, frame: CanvasFrame, height: number): Point {
-    const el = overlayRefs.current.get(frame.name)
+    const el = iframeRefs.current.get(frame.name)
     if (!el) return { x: 0, y: 0 }
     const rect = el.getBoundingClientRect()
     const rawX = (event.clientX - rect.left) / view.zoom
@@ -574,12 +636,7 @@ export function Canvas({ folder }: CanvasProps) {
     const gen = ++popoverGenRef.current
     const sessionGen = selectSessionGenRef.current
     const tree = treeForFrame(frame, height)
-    let snapshot = frozenSnapshotsRef.current.get(frame.name) ?? ''
-    if (!snapshot) {
-      snapshot = await captureFrameSnapshot(frame.name)
-      if (popoverGenRef.current !== gen || selectSessionGenRef.current !== sessionGen) return
-      if (snapshot) frozenSnapshotsRef.current.set(frame.name, snapshot)
-    }
+    const snapshot = frozenSnapshotsRef.current.get(frame.name) ?? ''
     setComment('')
     setPopoverTab('comment')
     setTextDraft(target.kind === 'element' ? (target.node?.text ?? '') : '')
@@ -591,6 +648,38 @@ export function Canvas({ folder }: CanvasProps) {
       viewport: tree.viewport,
       url: tree.url,
     })
+    if (!snapshot) {
+      void captureFrameSnapshot(frame.name).then((captured) => {
+        if (!captured || popoverGenRef.current !== gen || selectSessionGenRef.current !== sessionGen) return
+        frozenSnapshotsRef.current.set(frame.name, captured)
+        setPending((current) =>
+          current?.frame.name === frame.name && current.snapshot === '' ? { ...current, snapshot: captured } : current,
+        )
+      })
+    }
+  }
+
+  frameSelectHandlerRef.current = (message) => {
+    if (canvasModeRef.current !== 'select') return
+    const frame = frames.find((candidate) => candidate.name === message.frame)
+    if (!frame || ![message.startX, message.startY, message.x, message.y].every(Number.isFinite)) return
+    const height = heights[frame.name] ?? DEFAULT_FRAME_HEIGHT
+    const start = clampToFrame({ x: message.startX, y: message.startY }, frame.width, height)
+    const end = clampToFrame({ x: message.x, y: message.y }, frame.width, height)
+    const tree = treeForFrame(frame, height)
+    const dx = Math.abs(end.x - start.x)
+    const dy = Math.abs(end.y - start.y)
+    let target: ResolvedTarget
+    if (dx >= DRAG_THRESHOLD || dy >= DRAG_THRESHOLD) {
+      target = resolveGesture(tree, { type: 'drag', start, end })
+    } else if (message.shiftKey) {
+      target = resolveGesture(tree, { type: 'point', point: end })
+    } else {
+      const steps = altScrollRef.current?.frame === frame.name ? altScrollRef.current.steps : 0
+      target = resolveGesture(tree, { type: 'click', point: end, altScrollSteps: steps })
+      altScrollRef.current = null
+    }
+    void openCommentPopover(frame, target, height)
   }
 
   async function applyTextEdit(
@@ -744,7 +833,13 @@ export function Canvas({ folder }: CanvasProps) {
     const sessionGen = selectSessionGenRef.current
     setSubmitting(true)
     try {
-      const { frame, target, snapshot, viewport, url } = pending
+      const { frame, target, viewport, url } = pending
+      let snapshot = pending.snapshot
+      if (!snapshot) {
+        snapshot = (await captureFrameSnapshot(frame.name)) || ''
+        if (popoverGenRef.current !== gen || selectSessionGenRef.current !== sessionGen) return
+        if (snapshot) frozenSnapshotsRef.current.set(frame.name, snapshot)
+      }
       let payload: OverlayAnnotationPayload
       if (target.kind === 'frame') {
         payload = {
@@ -908,25 +1003,39 @@ export function Canvas({ folder }: CanvasProps) {
     if (!target.closest('.canvas-pin, .canvas-pin-popover')) setActivePinId(null)
     if (target.closest('.canvas-frame, .canvas-controls, .canvas-mode-switch, .canvas-banner, .canvas-annotation-popover, .canvas-toast')) return
     event.currentTarget.setPointerCapture(event.pointerId)
-    dragRef.current = { startX: event.clientX, startY: event.clientY, panX: view.pan.x, panY: view.pan.y }
+    panRef.current = { x: event.clientX, y: event.clientY, moved: true, inFrame: false }
     setPanning(true)
   }
 
+  /** Holding the right button pans from anywhere on the board, whatever is under it. Frames report their own. */
+  function handleRightPointerDown(event: ReactPointerEvent<HTMLDivElement>) {
+    suppressContextMenuRef.current = false
+    if (event.button !== 2) return
+    event.stopPropagation()
+    setFrameMenu(null)
+    event.currentTarget.setPointerCapture(event.pointerId)
+    panRef.current = { x: event.clientX, y: event.clientY, moved: false, inFrame: false }
+  }
+
+  /** The right button's menu opens on release, so a drag must not end in one. */
+  function handleContextMenuCapture(event: ReactMouseEvent<HTMLDivElement>) {
+    if (!suppressContextMenuRef.current && !(panRef.current?.moved && !panRef.current.inFrame)) return
+    suppressContextMenuRef.current = false
+    event.preventDefault()
+    event.stopPropagation()
+  }
+
   function handlePointerMove(event: ReactPointerEvent<HTMLDivElement>) {
-    const drag = dragRef.current
+    const drag = panRef.current
     if (!drag) return
-    setView((prev) => ({
-      ...prev,
-      pan: {
-        x: drag.panX + (event.clientX - drag.startX),
-        y: drag.panY + (event.clientY - drag.startY),
-      },
-    }))
+    if (event.buttons === 0) handlePointerUp(event)
+    else if (!drag.inFrame) movePan(event.clientX, event.clientY)
   }
 
   function handlePointerUp(event: ReactPointerEvent<HTMLDivElement>) {
-    if (!dragRef.current) return
-    dragRef.current = null
+    if (!panRef.current) return
+    suppressContextMenuRef.current = event.button === 2 && panRef.current.moved
+    panRef.current = null
     setPanning(false)
     if (event.currentTarget.hasPointerCapture(event.pointerId)) {
       event.currentTarget.releasePointerCapture(event.pointerId)
@@ -1087,6 +1196,8 @@ export function Canvas({ folder }: CanvasProps) {
       data-zoom={view.zoom}
       data-pan-x={Math.round(view.pan.x)}
       data-pan-y={Math.round(view.pan.y)}
+      onPointerDownCapture={handleRightPointerDown}
+      onContextMenuCapture={handleContextMenuCapture}
       onPointerDown={(event) => {
         if (frameMenu) setFrameMenu(null)
         handlePointerDown(event)

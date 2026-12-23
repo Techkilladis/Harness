@@ -20,6 +20,7 @@ import type {
   ScrcpyVideoPacket,
 } from './android-stage'
 import type { Annotation, AnnotationRecord, LiveAnnotateEvent, OverlayPin, StageFreezeResult } from './annotations'
+import type { SavedDrafts } from './drafts'
 import type {
   CanvasFrame,
   CanvasOpenResult,
@@ -144,6 +145,8 @@ export const IPC = {
   saveDockLayout: 'project:save-dock-layout',
   loadAnnotations: 'project:load-annotations',
   saveAnnotations: 'project:save-annotations',
+  loadDrafts: 'project:load-drafts',
+  saveDrafts: 'project:save-drafts',
   loadRunCommands: 'project:load-run-commands',
   saveRunCommands: 'project:save-run-commands',
   runCommandsSuggest: 'run-commands:suggest',
@@ -292,6 +295,9 @@ export interface HarnessApi {
     /** Unsent and unresolved Annotations and their pins for this project folder. */
     loadAnnotations(folder: string): Promise<Annotation[]>
     saveAnnotations(folder: string, annotations: Annotation[]): Promise<void>
+    /** Unsent composer drafts and the chats they belong to, for this project folder. */
+    loadDrafts(folder: string): Promise<SavedDrafts>
+    saveDrafts(folder: string, drafts: SavedDrafts): Promise<void>
     /** Confirmed Run Commands, auto-start ids and active Target App for this project folder. */
     loadRunCommands(folder: string): Promise<SavedRunCommands>
     saveRunCommands(folder: string, runCommands: SavedRunCommands): Promise<void>

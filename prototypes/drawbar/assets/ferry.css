@@ -1,0 +1,9 @@
+/* The app being built, shown on the Stage. Deliberately not Drawbar's own style. */
+.fw{--sea:#0d4f74;--foam:#d9edf2;background:#fff;color:#12303f;font:15px/23px "Segoe UI",system-ui,sans-serif;height:100%;overflow:hidden;color-scheme:light}
+.fw .top{display:flex;gap:22px;align-items:center;padding:0 32px;height:58px}.fw .top b{font-size:18px;color:var(--sea);margin-right:auto}
+.fw .hero{background:var(--foam);padding:32px 32px 28px}.fw .hero h2{font-size:32px;line-height:38px;font-weight:600;color:var(--sea);letter-spacing:-.01em;max-width:16ch}
+.fw .pick{display:flex;gap:8px;margin-top:20px;flex-wrap:wrap}.fw .pick span{background:#fff;border-radius:6px;padding:9px 14px;min-width:128px}
+.fw .go,.fw .pick .go{background:var(--sea);color:#fff;border-radius:6px;padding:9px 18px;display:inline-block}
+.fw table{width:calc(100% - 64px);margin:16px 32px;border-collapse:collapse}.fw th{font-weight:600;text-align:left;font-size:13px;color:#4d6875;padding:8px 0}.fw td{border-top:1px solid #d5e2e8;padding:11px 0}
+.fw td:last-child{text-align:right;width:110px}.fw .bk{background:var(--sea);color:#fff;border-radius:5px;padding:5px 14px;font-size:14px;display:inline-block}
+.fw .so td{color:#587380}.fw .so .bk{background:#e6edf0;color:#4c6673}

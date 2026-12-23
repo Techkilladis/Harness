@@ -11,6 +11,7 @@ import {
   trimOuterHtml,
   type OverlayPin,
 } from '../shared/annotations'
+import { PAINTS_FUNCTIONS } from './snapshot-tree'
 
 export const ANNOTATE_HOST_ID = '__harness-annotate-host'
 
@@ -42,6 +43,7 @@ export function buildAnnotateOverlayScript(token: string, initialPins: readonly 
 
   if (window.__harnessAnnotateCleanup) window.__harnessAnnotateCleanup();
 
+  ${PAINTS_FUNCTIONS}
   ${trimOuterHtml.toString()}
   ${normalizeRect.toString()}
   ${rectContains.toString()}
@@ -62,7 +64,7 @@ export function buildAnnotateOverlayScript(token: string, initialPins: readonly 
     if (classes.length) part += '.' + classes.map((c) => CSS.escape(c)).join('.');
     const parent = el.parentElement;
     if (parent) {
-      const sameTag = [...parent.children].filter((child) => child.tagName === el.tagName);
+      const sameTag = [...parent.children].filter((child) => child !== host && child.tagName === el.tagName);
       if (sameTag.length > 1) part += ':nth-of-type(' + (sameTag.indexOf(el) + 1) + ')';
     }
     return part;
@@ -157,7 +159,7 @@ export function buildAnnotateOverlayScript(token: string, initialPins: readonly 
     const info = {
       kind: 'element',
       selector: selectorFor(el),
-      outerHtml: trimOuterHtml(el.outerHTML),
+      outerHtml: trimOuterHtml(el.contains(host) ? el.outerHTML.replace(host.outerHTML, '') : el.outerHTML),
       rect: roundRect(el.getBoundingClientRect()),
       computedStyles: getComputedStyleSnapshot(el),
       url: location.href,
@@ -174,7 +176,7 @@ export function buildAnnotateOverlayScript(token: string, initialPins: readonly 
     while (node) {
       if (node !== host && !host.contains(node) && !SKIP.has(node.tagName)) {
         const r = node.getBoundingClientRect();
-        if (r.width > 0 && r.height > 0 && rectContains(rect, r)) {
+        if (r.width > 0 && r.height > 0 && rectContains(rect, r) && isShowing(node, r)) {
           contained.push(node);
         }
       }
@@ -182,6 +184,12 @@ export function buildAnnotateOverlayScript(token: string, initialPins: readonly 
     }
     const topLevel = contained.filter((el) => !contained.some((other) => other !== el && other.contains(el)));
     return topLevel.slice(0, 12).map((el) => selectorFor(el));
+  }
+
+  /** False when something else covers the middle of the element, such as a popup in front of it. */
+  function isShowing(el, r) {
+    const hit = pickElement(r.x + r.width / 2, r.y + r.height / 2);
+    return !hit || hit.contains(el) || el.contains(hit);
   }
 
   function walkUpElement(base, steps) {
@@ -195,7 +203,8 @@ export function buildAnnotateOverlayScript(token: string, initialPins: readonly 
 
   const host = document.createElement('div');
   host.id = HOST_ID;
-  host.style.cssText = 'position:fixed;inset:0;z-index:2147483647;pointer-events:none;margin:0;padding:0;border:0;';
+  host.style.cssText = 'all:initial;position:fixed;inset:0;z-index:2147483647;pointer-events:none !important;';
+  host.popover = 'manual';
   const shadow = host.attachShadow({ mode: 'open' });
 
   const style = document.createElement('style');
@@ -340,7 +349,44 @@ export function buildAnnotateOverlayScript(token: string, initialPins: readonly 
   popover.append(targetLabel, input, actions);
   layer.append(highlight, pinsLayer, popover);
   shadow.append(style, layer);
-  (document.documentElement || document.body).appendChild(host);
+
+  // Modal dialogs and popovers paint above every z-index, and a modal makes everything outside it unusable. So the
+  // overlay is a popover itself, and lives inside whichever of those is in front.
+  let openLayers = [];
+
+  function placeHost() {
+    const open = [...document.querySelectorAll(':modal, :popover-open')].filter((el) => el !== host);
+    const added = open.filter((el) => !openLayers.includes(el));
+    openLayers = [...openLayers.filter((el) => open.includes(el)), ...added];
+    // A fullscreen element also matches :modal, but leaves the rest usable and may not take children (a video).
+    const dialogs = openLayers.filter((el) => !el.matches(':fullscreen'));
+    const modal = dialogs.findLast((el) => el.matches(':modal'));
+    const parent = dialogs.findLast((el) => !modal || modal.contains(el)) || document.documentElement;
+    if (host.parentNode === parent && added.length === 0 && host.matches(':popover-open')) return;
+    const typing = shadow.activeElement === input;
+    if (host.parentNode !== parent) parent.appendChild(host);
+    else if (host.matches(':popover-open')) host.hidePopover();
+    host.showPopover();
+    if (typing) input.focus();
+  }
+
+  // Elements that let the mouse through can still be picked, so the page's own pointer-events are set aside.
+  const hitTestSheet = new CSSStyleSheet();
+  hitTestSheet.replaceSync('*:not(#' + HOST_ID + ') { pointer-events: auto !important; }');
+  document.adoptedStyleSheets = [...document.adoptedStyleSheets, hitTestSheet];
+
+  let surfaces = new WeakMap();
+  const layerObserver = new MutationObserver((records) => {
+    surfaces = new WeakMap();
+    if (records.some((record) => record.attributeName !== 'class' && record.attributeName !== 'style')) placeHost();
+  });
+  layerObserver.observe(document, {
+    subtree: true,
+    childList: true,
+    attributes: true,
+    attributeFilter: ['open', 'popover', 'class', 'style'],
+  });
+  placeHost();
 
   let pins = ${pinsJson};
   let baseHoveredEl = null;
@@ -354,15 +400,33 @@ export function buildAnnotateOverlayScript(token: string, initialPins: readonly 
   let rafId = 0;
   let lastDetachedKey = '';
 
-  function pickElement(x, y) {
-    const stack = document.elementsFromPoint(x, y);
-    for (const el of stack) {
-      if (el === host || host.contains(el)) continue;
-      if (SKIP.has(el.tagName)) continue;
-      const rect = el.getBoundingClientRect();
-      if (rect.width > 0 && rect.height > 0) return el;
+  function surfaceOf(el) {
+    let surface = surfaces.get(el);
+    if (!surface) {
+      hitTestSheet.disabled = true;
+      const style = getComputedStyle(el);
+      const solid = paints(el, style);
+      surface = isGhost(el, style, solid) ? 'ghost' : solid ? 'solid' : 'clear';
+      hitTestSheet.disabled = false;
+      surfaces.set(el, surface);
     }
-    return null;
+    return surface;
+  }
+
+  // What the user sees at the point, as resolveTarget does for a frozen tree.
+  function pickElement(x, y) {
+    const inFront = [];
+    for (const el of document.elementsFromPoint(x, y)) {
+      if (el === host || SKIP.has(el.tagName)) continue;
+      const rect = el.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) continue;
+      if (!el.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
+      const surface = surfaceOf(el);
+      if (surface === 'ghost') continue;
+      if (surface === 'solid') return inFront.find((clear) => el.contains(clear)) || el;
+      inFront.push(el);
+    }
+    return inFront[0] || null;
   }
 
   function showRectHighlight(rect, kind, isSelected) {
@@ -490,8 +554,8 @@ export function buildAnnotateOverlayScript(token: string, initialPins: readonly 
   }
 
   function onPointerDown(e) {
-    const path = e.composedPath ? e.composedPath() : [];
-    if (path.includes(popover) || selectedInfo || e.button !== 0 || e.altKey) return;
+    suppressClick = false;
+    if (e.composedPath().includes(popover) || selectedInfo || e.button !== 0 || e.altKey) return;
     dragStart = { x: e.clientX, y: e.clientY };
     dragging = false;
   }
@@ -581,10 +645,13 @@ export function buildAnnotateOverlayScript(token: string, initialPins: readonly 
   }
 
   function onClick(e) {
-    const path = e.composedPath ? e.composedPath() : [];
-    if (path.includes(popover)) return;
-    e.preventDefault();
     e.stopPropagation();
+    const path = e.composedPath();
+    if (path.includes(popover)) {
+      if (path.includes(cancelBtn)) closePopover();
+      return;
+    }
+    e.preventDefault();
     if (suppressClick) {
       suppressClick = false;
       return;
@@ -605,7 +672,9 @@ export function buildAnnotateOverlayScript(token: string, initialPins: readonly 
       openPopover(info, null);
       return;
     }
-    const el = hoveredEl || pickElement(e.clientX, e.clientY);
+    // A popup may have opened under a resting mouse since the last move.
+    const picked = pickElement(e.clientX, e.clientY);
+    const el = picked === baseHoveredEl ? hoveredEl : picked;
     if (!el) {
       const rect = fallbackRegionAround(
         { x: e.clientX, y: e.clientY },
@@ -627,6 +696,38 @@ export function buildAnnotateOverlayScript(token: string, initialPins: readonly 
     openPopover(elementInfo(el), el);
   }
 
+  // The page must not react to annotating: menus and dialogs close on a press or focus outside them, and trap focus.
+  const PRESS_EVENTS = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'dblclick', 'auxclick', 'contextmenu', 'touchstart', 'touchend'];
+  const HOVER_EVENTS = ['pointermove', 'mousemove', 'pointerover', 'pointerout', 'pointerenter', 'pointerleave', 'mouseover', 'mouseout', 'mouseenter', 'mouseleave'];
+  const FOCUS_EVENTS = ['focus', 'blur', 'focusin', 'focusout'];
+  const TYPING_EVENTS = ['keydown', 'keypress', 'keyup', 'beforeinput', 'input'];
+
+  function shieldPress(e) {
+    e.stopPropagation();
+    if (e.type === 'mousedown' && !e.composedPath().includes(popover)) e.preventDefault();
+  }
+
+  function shieldHover(e) {
+    if (selectedInfo) e.stopPropagation();
+  }
+
+  function shieldFocus(e) {
+    if (e.target === host || e.relatedTarget === host) e.stopPropagation();
+  }
+
+  function shieldTyping(e) {
+    if (e.target !== host) return;
+    e.stopPropagation();
+    if (e.type === 'input') addBtn.disabled = !input.value.trim();
+  }
+
+  const shields = [
+    [PRESS_EVENTS, shieldPress],
+    [HOVER_EVENTS, shieldHover],
+    [FOCUS_EVENTS, shieldFocus],
+    [TYPING_EVENTS, shieldTyping],
+  ];
+
   function onKeyDown(e) {
     if (e.key !== 'Escape') return;
     e.preventDefault();
@@ -635,13 +736,6 @@ export function buildAnnotateOverlayScript(token: string, initialPins: readonly 
     else emit({ type: 'exit' });
   }
 
-  input.addEventListener('input', () => {
-    addBtn.disabled = !input.value.trim();
-  });
-  cancelBtn.addEventListener('click', (e) => {
-    e.stopPropagation();
-    closePopover();
-  });
   popover.addEventListener('submit', (e) => {
     e.preventDefault();
     e.stopPropagation();
@@ -653,12 +747,16 @@ export function buildAnnotateOverlayScript(token: string, initialPins: readonly 
     emit(rawSource ? { type: 'submit', annotation: payload, rawSource } : { type: 'submit', annotation: payload });
   });
 
-  document.addEventListener('pointerdown', onPointerDown, true);
-  document.addEventListener('pointermove', onPointerMove, true);
-  document.addEventListener('pointerup', onPointerUp, true);
+  window.addEventListener('pointerdown', onPointerDown, true);
+  window.addEventListener('pointermove', onPointerMove, true);
+  window.addEventListener('pointerup', onPointerUp, true);
   document.addEventListener('pointercancel', cancelDrag, true);
   document.addEventListener('pointerleave', onPointerLeave, true);
-  document.addEventListener('click', onClick, true);
+  window.addEventListener('click', onClick, true);
+  for (const [types, shield] of shields) for (const type of types) window.addEventListener(type, shield, true);
+  document.addEventListener('toggle', placeHost, true);
+  document.addEventListener('close', placeHost, true);
+  document.addEventListener('fullscreenchange', placeHost);
   window.addEventListener('wheel', onWheel, { capture: true, passive: false });
   window.addEventListener('keydown', onKeyDown, true);
   window.addEventListener('blur', cancelDrag);
@@ -674,12 +772,18 @@ export function buildAnnotateOverlayScript(token: string, initialPins: readonly 
   };
   window.__harnessAnnotateCleanup = () => {
     if (rafId) cancelAnimationFrame(rafId);
-    document.removeEventListener('pointerdown', onPointerDown, true);
-    document.removeEventListener('pointermove', onPointerMove, true);
-    document.removeEventListener('pointerup', onPointerUp, true);
+    window.removeEventListener('pointerdown', onPointerDown, true);
+    window.removeEventListener('pointermove', onPointerMove, true);
+    window.removeEventListener('pointerup', onPointerUp, true);
     document.removeEventListener('pointercancel', cancelDrag, true);
     document.removeEventListener('pointerleave', onPointerLeave, true);
-    document.removeEventListener('click', onClick, true);
+    window.removeEventListener('click', onClick, true);
+    for (const [types, shield] of shields) for (const type of types) window.removeEventListener(type, shield, true);
+    document.removeEventListener('toggle', placeHost, true);
+    document.removeEventListener('close', placeHost, true);
+    document.removeEventListener('fullscreenchange', placeHost);
+    layerObserver.disconnect();
+    document.adoptedStyleSheets = document.adoptedStyleSheets.filter((sheet) => sheet !== hitTestSheet);
     window.removeEventListener('wheel', onWheel, true);
     window.removeEventListener('keydown', onKeyDown, true);
     window.removeEventListener('blur', cancelDrag);

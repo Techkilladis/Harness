@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Install and sign-in steps – Drawbar</title>
+<link rel="icon" href="../assets/logo/app-icon.svg">
+<link rel="stylesheet" href="../assets/app.css">
+<script src="../assets/theme.js"></script>
+</head>
+<body class="">
+<main class="sheet"><header><h1>Install and sign-in steps</h1><p>Nothing runs until you have seen the exact command. If a step fails, you get the command to run yourself.</p></header><div class="grid"><figure><figcaption>Confirm the install<span></span></figcaption><div class="list" style="margin:0;background:var(--base)"><section class="agent"><span class="ag l" title="Antigravity">Ag</span><div><h2>Antigravity</h2><p class="mid">Not installed</p></div><div class="acts"></div><div class="more"><p>Drawbar will run the official installer in PowerShell:</p><div style="margin:8px 0 12px"><div class="cmd"><code>irm https://antigravity.google/cli/install.ps1 | iex</code><button class="btn q sm">Copy</button></div></div><div class="row"><button class="btn ink">Run installer</button><button class="btn q">Cancel</button></div></div></section></div></figure>
+<figure><figcaption>Installing<span>Output as it arrives</span></figcaption><div class="list" style="margin:0;background:var(--base)"><section class="agent"><span class="ag l" title="Antigravity">Ag</span><div><h2>Antigravity</h2><p class="mid"><span class="row"><span class="spin"></span>Installing</span></p></div><div class="acts"></div><div class="more"><pre class="out" style="margin:0">Downloading agy 1.6.2 for win-x64
+Verifying checksum
+Installing to AppData\Local\agy\bin</pre></div></section></div></figure>
+<figure><figcaption>Install failed<span></span></figcaption><div class="list" style="margin:0;background:var(--base)"><section class="agent"><span class="ag l" title="Claude Code">Cl</span><div><h2>Claude Code</h2><p class="mid">The install didn’t finish</p></div><div class="acts"><button class="btn sm">Check again</button></div><div class="more"><div class="note bad"><svg class="i " viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/></svg><div style="flex:1;min-width:0">The download timed out. Run this yourself in PowerShell, then check again.<div style="margin-top:8px"><div class="cmd"><code>irm https://claude.ai/install.ps1 | iex</code><button class="btn q sm">Copy</button></div></div></div></div></div></section></div></figure>
+<figure><figcaption>Signing in<span>Finishes in your browser</span></figcaption><div class="list" style="margin:0;background:var(--base)"><section class="agent"><span class="ag l" title="Codex">Cx</span><div><h2>Codex</h2><p class="mid"><span class="row"><span class="spin"></span>Finish signing in from your browser</span></p></div><div class="acts"></div><div class="more"><pre class="out" style="margin:0">Starting local login server on port 1455
+Opened your browser.</pre></div></section></div></figure>
+<figure><figcaption>Sign-in failed<span></span></figcaption><div class="list" style="margin:0;background:var(--base)"><section class="agent"><span class="ag l" title="Codex">Cx</span><div><h2>Codex</h2><p class="mid">Still not signed in</p></div><div class="acts"><button class="btn sm">Check again</button></div><div class="more"><p class="mid" style="margin-bottom:8px">Run this in a terminal, then check again.</p><div class="cmd"><code>codex login</code><button class="btn q sm">Copy</button></div></div></section></div></figure>
+<figure><figcaption>Checking, ready, skipped<span></span></figcaption><div class="list" style="margin:0;background:var(--base)"><section class="agent"><span class="ag l" title="Claude Code">Cl</span><div><h2>Claude Code</h2><p class="mid"><span class="row"><span class="spin"></span>Checking</span></p></div><div class="acts"></div></section><section class="agent"><span class="ag l" title="Codex">Cx</span><div><h2>Codex</h2><p class="mid">mira@ferrywell.example, Plus plan</p></div><div class="acts"><span class="row mid"><svg class="i s" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>Ready</span></div></section><section class="agent"><span class="ag l" title="Antigravity">Ag</span><div><h2>Antigravity</h2><p class="mid">Skipped</p></div><div class="acts"><button class="btn q">Undo</button></div></section></div></figure></div></main>
+</body>
+</html>

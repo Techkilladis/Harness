@@ -1938,6 +1938,11 @@ details[open] > summary > .disclosure {
   white-space: nowrap;
 }
 
+.session-draft-tag {
+  margin-right: 8px;
+  color: var(--fg-3);
+}
+
 .session-rename {
   font-size: 12px;
   color: var(--fg-2);
@@ -2186,6 +2191,7 @@ details[open] > summary > .disclosure {
   gap: 8px;
 }
 
+.composer-left,
 .composer-right {
   display: flex;
   align-items: center;
@@ -2481,6 +2487,7 @@ details[open] > summary > .disclosure {
 
 .composer-suggestion-item {
   display: flex;
+  flex: none;
   flex-direction: column;
   align-items: flex-start;
   gap: 2px;
@@ -2522,6 +2529,10 @@ details[open] > summary > .disclosure {
 }
 
 .suggestion-desc {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   font-size: 11.5px;
   color: var(--fg-2);
 }

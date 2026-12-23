@@ -31,10 +31,50 @@ export interface LaunchOptions {
 
 export const tempDir = (): string => mkdtempSync(join(tmpdir(), 'harness-e2e-'))
 
+/**
+ * The only way tests start Harness: in the background, so a run never takes focus from other work.
+ * HARNESS_TEST_BACKGROUND=0 shows the window.
+ */
+export function launchHarness(env: Record<string, string>): Promise<ElectronApplication> {
+  return electron.launch({
+    args: ['.'],
+    env: { HARNESS_TEST_BACKGROUND: '1', ...process.env, ...env } as Record<string, string>,
+  })
+}
+
+/**
+ * The only way tests open an extra native window: off-screen and unfocused, but still visible to desktopCapturer.
+ * Returns its HWND. The window is also kept on `globalThis.__testTargetWin` in main, for cleanup.
+ */
+export function openBackgroundWindow(
+  harness: ElectronApplication,
+  options: { title: string; backgroundColor: string; html: string },
+): Promise<string> {
+  return harness.evaluate(async ({ BrowserWindow }, { title, backgroundColor, html }) => {
+    const target = new BrowserWindow({
+      width: 480,
+      height: 360,
+      x: -10_000,
+      y: 0,
+      title,
+      backgroundColor,
+      show: false,
+      focusable: false,
+      skipTaskbar: true,
+    })
+    ;(globalThis as Record<string, unknown>).__testTargetWin = target
+    target.showInactive()
+    await target.loadURL(`data:text/html,${html}`)
+    const buf = target.getNativeWindowHandle()
+    const hwnd = buf.length >= 8 ? buf.readBigUInt64LE(0) : BigInt(buf.readUInt32LE(0))
+    return `0x${hwnd.toString(16)}`
+  }, options)
+}
+
 /** Launches Harness on a fresh app data folder, so it opens on the first-run Set up your Agents screen. */
 export async function launchFirstRun(testSetup: string, userData = tempDir()): Promise<{ harness: ElectronApplication; window: Page }> {
   const env = { ...process.env, HARNESS_USER_DATA: userData, HARNESS_TEST_SETUP: resolve(testSetup) } as Record<string, string>
-  const harness = await electron.launch({ args: ['.'], env })
+  const harness = await launchHarness(env)
   return { harness, window: await harness.firstWindow() }
 }
 
@@ -58,7 +98,7 @@ export async function openProject(transcript?: string, agent: Agent = 'Claude', 
   if (options.testSessions) env.HARNESS_TEST_SESSIONS = resolve(options.testSessions)
   if (options.testModels) env.HARNESS_TEST_MODELS = resolve(options.testModels)
   if (options.testCommands) env.HARNESS_TEST_COMMANDS = resolve(options.testCommands)
-  const harness = await electron.launch({ args: ['.'], env })
+  const harness = await launchHarness(env)
   await harness.evaluate(({ dialog }, folder) => {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [folder] })
   }, options.folder ?? tempDir())

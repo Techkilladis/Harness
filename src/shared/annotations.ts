@@ -37,7 +37,19 @@ export interface TreeNode {
   depth: number
   /** Pre-order DOM index; breaks depth ties in favor of the later (topmost) sibling. */
   order: number
+  /** Position in the order the screen is painted: higher is on top. Missing when the source can't tell. */
+  paint?: number
+  /** What the element puts on screen; "clear" when missing. */
+  surface?: TreeSurface
+  /** The part of `rect` its scrolling or clipping ancestors leave visible, when that is less than all of it. */
+  visible?: Rect
 }
+
+/**
+ * "solid" hides what is behind it (a background, text, an image); "clear" is see-through layout; "ghost" is
+ * see-through or decorative and lets the mouse through, so it is never what the user points at.
+ */
+export type TreeSurface = 'solid' | 'clear' | 'ghost'
 
 export interface FrozenTree {
   url: string
@@ -135,12 +147,42 @@ export interface ResolvedTarget {
   hintSelector?: string
 }
 
-/** Hit-tests a frozen tree snapshot at a viewport point; the deepest element wins (ties by later DOM order). */
+function covers({ x, y, width, height }: Rect, point: Point): boolean {
+  return point.x >= x && point.x <= x + width && point.y >= y && point.y <= y + height
+}
+
+function isInside(node: TreeNode, ancestor: TreeNode, byId: ReadonlyMap<number, TreeNode>): boolean {
+  let parentId = node.parentId
+  while (parentId != null) {
+    if (parentId === ancestor.id) return true
+    parentId = byId.get(parentId)?.parentId
+  }
+  return false
+}
+
+/**
+ * Hit-tests a frozen tree snapshot at a viewport point: what the user sees there wins, so an element in a popup beats
+ * whatever the popup covers, however deeply that is nested.
+ */
 export function resolveTarget(tree: FrozenTree, point: Point): TreeNode | null {
+  if (!tree.nodes.some((node) => node.paint !== undefined)) return resolveDeepest(tree, point)
+  const stack = tree.nodes
+    .filter((node) => (node.visible ? node.visible.width > 0 && node.visible.height > 0 : true) && covers(node.visible ?? node.rect, point))
+    .sort((a, b) => (b.paint ?? -1) - (a.paint ?? -1))
+  const solidAt = stack.findIndex((node) => node.surface === 'solid')
+  const inFront = stack.slice(0, solidAt === -1 ? undefined : solidAt).filter((node) => node.surface !== 'ghost')
+  const solid = stack[solidAt]
+  if (!solid) return inFront[0] ?? null
+  // See-through layout on top of the solid element counts only if it is part of it (a row in a card).
+  const byId = new Map(tree.nodes.map((node) => [node.id, node]))
+  return inFront.find((node) => isInside(node, solid, byId)) ?? solid
+}
+
+/** Without paint order, the deepest element is the best guess (ties by later DOM order). */
+function resolveDeepest(tree: FrozenTree, point: Point): TreeNode | null {
   let best: TreeNode | null = null
   for (const node of tree.nodes) {
-    const { x, y, width, height } = node.rect
-    if (point.x < x || point.x > x + width || point.y < y || point.y > y + height) continue
+    if (!covers(node.rect, point)) continue
     if (!best || node.depth > best.depth || (node.depth === best.depth && node.order > best.order)) {
       best = node
     }
@@ -185,9 +227,19 @@ export function isSmallRegion(rect: Rect, viewport: ViewportSize): boolean {
   return (rect.width * rect.height) / viewportArea < SMALL_REGION_AREA_RATIO
 }
 
-/** Returns the shallowest elements from the frozen tree fully contained inside `rect`. */
+/** False when something else covers the middle of the element (it is behind a popup) or it is clipped away. */
+function isShowing(tree: FrozenTree, node: TreeNode, byId: ReadonlyMap<number, TreeNode>): boolean {
+  if (node.paint === undefined) return true
+  const { x, y, width, height } = node.visible ?? node.rect
+  if (width <= 0 || height <= 0) return false
+  const hit = resolveTarget(tree, { x: x + width / 2, y: y + height / 2 })
+  return !hit || hit.id === node.id || isInside(hit, node, byId) || isInside(node, hit, byId)
+}
+
+/** Returns the shallowest visible elements from the frozen tree fully contained inside `rect`. */
 export function resolveRegionElements(tree: FrozenTree, rect: Rect): TreeNode[] {
-  const contained = tree.nodes.filter((node) => rectContains(rect, node.rect))
+  const byId = new Map(tree.nodes.map((node) => [node.id, node]))
+  const contained = tree.nodes.filter((node) => rectContains(rect, node.rect) && isShowing(tree, node, byId))
   return contained.filter((node) => !contained.some((other) => other.id !== node.id && other.depth < node.depth && rectContains(other.rect, node.rect)))
 }
 
@@ -295,7 +347,9 @@ export function formatAnnotationsPrompt(prompt: string, annotations: readonly An
   }
   const block = lines.join('\n')
   const trimmed = prompt.trim()
-  return trimmed ? `${block}\n\n${trimmed}` : block
+  if (!trimmed) return block
+  // Agents only run a slash command or skill that opens the prompt, so it stays first.
+  return trimmed.startsWith('/') ? `${trimmed}\n\n${block}` : `${block}\n\n${trimmed}`
 }
 
 export interface ParsedAnnotation {
@@ -311,6 +365,13 @@ const ANNOTATION_ITEM_RE = /^#(\d+) \[([^\]]+)\] `([^`]+)`(?: â€” ([^"\s]+))? â€
 
 /** Parses a formatted `## Annotations (n)` block back into pill summaries + the user's prompt text. */
 export function parseAnnotationsPrompt(text: string): { annotations: ParsedAnnotation[]; prompt: string } {
+  if (text.startsWith('/')) {
+    const at = text.search(/^## Annotations \(\d+\)$/m)
+    if (at === -1) return { annotations: [], prompt: text }
+    const parsed = parseAnnotationsPrompt(text.slice(at))
+    if (parsed.annotations.length === 0) return { annotations: [], prompt: text }
+    return { ...parsed, prompt: [text.slice(0, at).trim(), parsed.prompt].filter(Boolean).join('\n\n') }
+  }
   const lines = text.split('\n')
   if (!ANNOTATION_HEADER_RE.test(lines[0] ?? '')) return { annotations: [], prompt: text }
 
@@ -408,9 +469,9 @@ export function resolveAnnotation(annotations: readonly Annotation[], id: number
   return annotations.filter((annotation) => !(annotation.id === id && annotation.status === 'sent'))
 }
 
-/** Resolves all sent Annotations, leaving unsent composer chips intact. */
-export function resolveAllAnnotations(annotations: readonly Annotation[]): Annotation[] {
-  return annotations.filter((annotation) => annotation.status !== 'sent')
+/** Resolves every Annotation sent from one Agent Panel, leaving unsent chips and other panels' pins intact. */
+export function resolveAllAnnotations(annotations: readonly Annotation[], panelId: string): Annotation[] {
+  return annotations.filter((annotation) => annotation.status !== 'sent' || annotation.panelId !== panelId)
 }
 
 /** Computes a pin's live position and whether an element pin has become Detached after reload. */

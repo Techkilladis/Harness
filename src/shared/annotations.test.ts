@@ -63,6 +63,58 @@ describe('resolveTarget', () => {
     expect(resolveTarget(frozen, { x: 20, y: 20 })?.id).toBe(1)
     expect(resolveTarget(frozen, { x: 120, y: 60 })?.id).toBe(1)
   })
+
+  describe('with paint order', () => {
+    const node = (
+      id: number,
+      parentId: number | null,
+      paint: number,
+      [x, y, width, height]: [number, number, number, number],
+      extra: Partial<FrozenTree['nodes'][number]> = {},
+    ): FrozenTree['nodes'][number] => ({
+      id, parentId, paint, tag: 'div', selector: `#n${id}`, outerHtml: '', rect: { x, y, width, height }, depth: id, order: id, ...extra,
+    })
+    // A shallow popup (5, holding 6 and 7) over a deeply nested page (1 to 4); 8 is grain over everything.
+    const popup = tree([
+      node(1, null, 0, [0, 0, 900, 700], { surface: 'solid' }),
+      node(2, 1, 1, [0, 0, 900, 700]),
+      node(3, 2, 2, [100, 100, 600, 400], { surface: 'solid' }),
+      node(4, 3, 3, [120, 120, 60, 40], { surface: 'solid', depth: 20 }),
+      node(5, 1, 4, [100, 100, 300, 200], { surface: 'solid', depth: 1 }),
+      node(6, 5, 5, [110, 110, 200, 60], { depth: 2 }),
+      node(7, 6, 6, [110, 110, 40, 20], { surface: 'solid', depth: 3 }),
+      node(8, 1, 7, [0, 0, 900, 700], { surface: 'ghost', depth: 1 }),
+    ])
+
+    it('picks the popup, not the deeper element it covers', () => {
+      expect(resolveTarget(popup, { x: 120, y: 120 })?.id).toBe(7)
+      expect(resolveTarget(popup, { x: 160, y: 140 })?.id).toBe(6)
+      expect(resolveTarget(popup, { x: 350, y: 250 })?.id).toBe(5)
+      expect(resolveTarget(popup, { x: 600, y: 400 })?.id).toBe(3)
+    })
+
+    it('looks through a see-through layer that is not part of what is behind it', () => {
+      const layered = tree([
+        node(1, null, 0, [0, 0, 900, 700]),
+        node(2, 1, 1, [100, 100, 80, 40], { surface: 'solid' }),
+        node(3, 1, 2, [0, 0, 900, 700]),
+      ])
+      expect(resolveTarget(layered, { x: 120, y: 120 })?.id).toBe(2)
+    })
+
+    it('ignores the part of an element that is scrolled or clipped away', () => {
+      const clipped = tree([
+        node(1, null, 0, [0, 0, 900, 700], { surface: 'solid' }),
+        node(2, 1, 1, [0, 0, 100, 900], { surface: 'solid', visible: { x: 0, y: 0, width: 100, height: 200 } }),
+      ])
+      expect(resolveTarget(clipped, { x: 50, y: 100 })?.id).toBe(2)
+      expect(resolveTarget(clipped, { x: 50, y: 400 })?.id).toBe(1)
+    })
+
+    it('leaves covered elements out of a dragged region', () => {
+      expect(resolveRegionElements(popup, { x: 90, y: 90, width: 320, height: 220 }).map(({ id }) => id)).toEqual([5])
+    })
+  })
 })
 
 describe('trimOuterHtml', () => {
@@ -92,6 +144,14 @@ describe('formatAnnotationsPrompt', () => {
     comment: 'Make this button primary',
     snapshot: 'data:image/png;base64,AAAA',
   }
+
+  it('keeps a slash command or skill first in the prompt, and reads the message back', () => {
+    const text = formatAnnotationsPrompt('/unslop this page', [sample])
+    expect(text.startsWith('/unslop this page\n\n## Annotations (1)')).toBe(true)
+    const parsed = parseAnnotationsPrompt(text)
+    expect(parsed.prompt).toBe('/unslop this page')
+    expect(parsed.annotations.map((a) => a.id)).toEqual([1])
+  })
 
   it('formats a single annotation with selector, comment, HTML and page info', () => {
     const output = formatAnnotationsPrompt('', [sample])
@@ -510,7 +570,8 @@ describe('annotation pin lifecycle', () => {
       makeAnnotation(3, { status: 'sent' }),
     ]
     expect(resolveAnnotation(list, 1).map((a) => a.id)).toEqual([2, 3])
-    expect(resolveAllAnnotations(list).map((a) => a.id)).toEqual([2])
+    expect(resolveAllAnnotations(list, 'panel-1').map((a) => a.id)).toEqual([2])
+    expect(resolveAllAnnotations(list, 'panel-2').map((a) => a.id)).toEqual([1, 2, 3])
   })
 
   it('re-attaches element pins to a found rect or marks them Detached at their last position', () => {

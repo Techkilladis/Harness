@@ -61,6 +61,52 @@ const REACT_FIXTURE_HTML = `<!doctype html>
   </body>
 </html>`
 
+// Every popup covers #behind, which is nested deeper than anything in the popups.
+const POPUPS_HTML = `<!doctype html>
+<html lang="en">
+  <head><meta charset="UTF-8" /><title>Popups Fixture</title><style>
+    body { margin: 0; font-family: system-ui }
+    .page { padding: 40px }
+    #behind { display: block; width: 500px; height: 300px; background: #ddd }
+    .box { position: fixed; left: 80px; top: 80px; width: 260px; height: 140px; margin: 0; padding: 20px; border: 0; background: #fff }
+    .grain { position: fixed; inset: 0; z-index: 99; pointer-events: none; background: rgba(0, 0, 0, 0.05) }
+    .faded { opacity: 0; pointer-events: none; z-index: 98 }
+  </style></head>
+  <body>
+    <div class="page"><div><div><div><div><button id="behind" type="button">Behind</button></div></div></div></div></div>
+    <div id="layer" class="box" style="z-index:10" hidden><button id="layer-ok" type="button">OK</button></div>
+    <div id="through" style="position:fixed;inset:0;z-index:10;pointer-events:none" hidden>
+      <div class="box"><button id="through-ok" type="button">OK</button></div>
+    </div>
+    <dialog id="modal" class="box"><button id="modal-ok" type="button">OK</button></dialog>
+    <div id="auto" class="box" popover="auto"><button id="auto-ok" type="button">OK</button></div>
+    <div id="trap" class="box" style="z-index:10" hidden><button id="trap-ok" type="button">OK</button></div>
+    <div class="box faded"><button id="closed-ok" type="button">Closed</button></div>
+    <div class="grain"></div>
+    <script>
+      const trap = document.getElementById('trap')
+      document.addEventListener('focusin', (e) => {
+        if (!trap.hidden && !trap.contains(e.target)) document.getElementById('trap-ok').focus()
+      })
+      for (const type of ['pointerdown', 'mousedown', 'click'])
+        document.addEventListener(type, (e) => { if (!trap.contains(e.target)) trap.hidden = true }, true)
+      window.show = (id) => {
+        const el = document.getElementById(id)
+        if (id === 'modal') el.showModal()
+        else if (id === 'auto') el.showPopover()
+        else el.hidden = false
+      }
+      window.hide = (id) => {
+        const el = document.getElementById(id)
+        if (id === 'modal') el.close()
+        else if (id === 'auto') el.hidePopover()
+        else el.hidden = true
+      }
+      window.isOpen = (id) => document.getElementById(id).getBoundingClientRect().width > 0
+    </script>
+  </body>
+</html>`
+
 test.beforeAll(async () => {
   server = createServer((req, res) => {
     if (req.url === '/react') {
@@ -76,6 +122,11 @@ test.beforeAll(async () => {
     if (req.url === '/assets/app.js.map') {
       res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' })
       res.end(REACT_SOURCE_MAP)
+      return
+    }
+    if (req.url === '/popups') {
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
+      res.end(POPUPS_HTML)
       return
     }
     if (req.url === '/mutable') {
@@ -97,6 +148,48 @@ test.beforeAll(async () => {
 
 test.afterAll(async () => {
   await new Promise<void>((resolve, reject) => server.close((err) => (err ? reject(err) : resolve())))
+})
+
+test('Annotate picks what is in a popup, not what the popup covers', async () => {
+  const { harness, window, panel } = await openProject(undefined, 'Claude')
+  const url = `${fixtureUrl}popups`
+  await window.getByRole('textbox', { name: 'Stage URL' }).fill(url)
+  await window.getByRole('textbox', { name: 'Stage URL' }).press('Enter')
+  const annotateButton = window.getByRole('button', { name: 'Annotate' })
+  await expect(annotateButton).toBeEnabled()
+  await annotateButton.click()
+  const stagePage = harness.windows().find((page) => page.url() === url)!
+  const overlay = stagePage.locator('#__harness-annotate-host')
+  await expect(overlay).toBeAttached()
+  const form = overlay.locator('form.popover')
+  const chips = panel.getByRole('list', { name: 'Annotations', exact: true }).getByRole('listitem')
+  const call = (name: 'show' | 'hide' | 'isOpen', id: string) =>
+    stagePage.evaluate(([fn, arg]) => (window as unknown as Record<string, (id: string) => unknown>)[fn!]!(arg!), [name, id])
+
+  for (const [index, id] of ['layer', 'through', 'modal', 'auto', 'trap'].entries()) {
+    await call('show', id)
+    const box = (await stagePage.locator(`#${id}-ok`).boundingBox())!
+    await stagePage.mouse.move(box.x + 5, box.y + 5)
+    await stagePage.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+    await expect(form.locator('.target'), id).toHaveText(`button#${id}-ok`)
+
+    // The comment box is in front of the popup, takes the keyboard, and leaves the popup open
+    await expect(form.locator('input'), id).toBeFocused()
+    await stagePage.keyboard.type(`Fix ${id}`)
+    await form.locator('button.add').click({ timeout: 5000 })
+    await expect(chips, id).toHaveCount(index + 1)
+    await expect(chips.last()).toContainText(`Fix ${id}`)
+    expect(await call('isOpen', id), id).toBe(true)
+    await call('hide', id)
+    await expect(overlay.locator('.pin').first(), id).toBeVisible()
+  }
+
+  // With the popups gone, the same spot is the page again
+  await stagePage.mouse.move(150, 150)
+  await stagePage.mouse.click(150, 150)
+  await expect(form.locator('.target')).toHaveText('button#behind')
+  await form.locator('button.cancel').click()
+  await expect(form).toBeHidden()
 })
 
 for (const { agent, fixture } of AGENTS) {
@@ -469,15 +562,16 @@ test('persists sent and unsent pins, marks missing anchors Detached on reload, l
       .poll(() => {
         try {
           const dbFiles = readdirSync(eventDir).filter((f) => f.endsWith('.sqlite'))
-          if (dbFiles.length === 0) return 0
-          const db = new DatabaseSync(join(eventDir, dbFiles[0]!))
-          try {
-            const row = db.prepare("SELECT count(*) AS cnt FROM events WHERE type = 'annotation-batch'").get() as { cnt: number }
-            return row.cnt
-          } finally {
-            // An open handle, even after a failed query, would stop the temp folder being deleted.
-            db.close()
-          }
+          return dbFiles.reduce((total, file) => {
+            const db = new DatabaseSync(join(eventDir, file))
+            try {
+              const row = db.prepare("SELECT count(*) AS cnt FROM events WHERE type = 'annotation-batch'").get() as { cnt: number }
+              return total + row.cnt
+            } finally {
+              // An open handle, even after a failed query, would stop the temp folder being deleted.
+              db.close()
+            }
+          }, 0)
         } catch {
           return 0
         }

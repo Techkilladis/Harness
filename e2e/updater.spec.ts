@@ -1,15 +1,12 @@
-import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test'
+import { expect, test, type ElectronApplication, type Page } from '@playwright/test'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { finishedSetup, tempDir } from './harness'
+import { finishedSetup, launchHarness, tempDir } from './harness'
 
 const { version: installedVersion } = JSON.parse(readFileSync('package.json', 'utf8')) as { version: string }
 
 async function launch(env: Record<string, string>, userData = tempDir()): Promise<ElectronApplication> {
-  return electron.launch({
-    args: ['.'],
-    env: { ...process.env, HARNESS_USER_DATA: finishedSetup(userData), ...env } as Record<string, string>,
-  })
+  return launchHarness({ HARNESS_USER_DATA: finishedSetup(userData), ...env })
 }
 
 /** The update card is a view of its own, above the Stage. */

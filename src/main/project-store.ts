@@ -5,6 +5,7 @@ import type { AgentId, AgentSettings } from '../shared/agent'
 import type { Annotation } from '../shared/annotations'
 import { normalizeStageMode, type StageMode } from '../shared/canvas'
 import { normalizeDockLayout, type DockLayout } from '../shared/dock-layout'
+import { normalizeSavedDrafts, type SavedDrafts } from '../shared/drafts'
 import { normalizeFolderKey, projectDir } from '../shared/project-paths'
 import { normalizeSavedRunCommands, type SavedRunCommands } from '../shared/run-commands'
 import type { StageUrlEntry } from '../shared/stage-urls'
@@ -28,6 +29,8 @@ export interface ProjectStore {
   saveDockLayout(folder: string, layout: DockLayout): Promise<void>
   loadAnnotations(folder: string): Promise<Annotation[]>
   saveAnnotations(folder: string, annotations: Annotation[]): Promise<void>
+  loadDrafts(folder: string): Promise<SavedDrafts>
+  saveDrafts(folder: string, drafts: SavedDrafts): Promise<void>
   loadRunCommands(folder: string): Promise<SavedRunCommands>
   saveRunCommands(folder: string, runCommands: SavedRunCommands): Promise<void>
   loadMicDeviceId(): Promise<string | null>
@@ -123,6 +126,12 @@ export function createProjectStore(root: string): ProjectStore {
     },
     async saveAnnotations(folder, annotations) {
       await writeJsonAt(dirFor(folder), 'annotations.json', { folder, annotations })
+    },
+    async loadDrafts(folder) {
+      return normalizeSavedDrafts(await readJsonAt(dirFor(folder), 'drafts.json'))
+    },
+    async saveDrafts(folder, { drafts, parked }) {
+      await writeJsonAt(dirFor(folder), 'drafts.json', { folder, drafts, parked })
     },
     async loadRunCommands(folder) {
       const data = await readJsonAt<{ runCommands?: SavedRunCommands }>(dirFor(folder), 'run-commands.json')

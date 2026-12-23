@@ -13,7 +13,7 @@ import type {
   SlashCommand,
   UsageLevel,
 } from '../../shared/agent'
-import { extractFileMentions } from '../../shared/composer'
+import { AGY_BUILTIN_COMMANDS, extractFileMentions } from '../../shared/composer'
 import { EventQueue } from '../event-queue'
 import { usageReporter } from '../usage-limit'
 import {
@@ -62,6 +62,8 @@ const CLIENT_INFO = { name: 'harness', title: 'Harness', version: '0.1.0' }
 /** Harness doesn't serve files or terminals to the Agent: agy uses its own tools. */
 const CLIENT_CAPABILITIES = { fs: { readTextFile: false, writeTextFile: false }, terminal: false }
 const NOT_SIGNED_IN = 'Antigravity is not signed in.'
+/** How long listing commands waits for agy's first list. */
+const COMMANDS_WAIT_MS = 5000
 const STOPPED = 'Antigravity stopped before finishing the turn.'
 /** ACP's "authentication required" error code. */
 const AUTH_REQUIRED = -32000
@@ -190,6 +192,9 @@ export function createAntigravityAdapter({ spawn, settingsPath, readUsage }: Ant
   let permissionMode: PermissionMode = 'ask'
   let cachedModels: ModelOption[] = []
   let cachedCommands: SlashCommand[] = []
+  /** agy sends its commands and skills just after the Session opens; resolves with the first list. */
+  let commandsArrived = () => {}
+  const commandsKnown = new Promise<void>((resolve) => (commandsArrived = resolve))
   let hasModelConfigOption = false
   let modelConfigId = 'model'
   let effortConfigId = 'thought_level'
@@ -315,8 +320,9 @@ export function createAntigravityAdapter({ spawn, settingsPath, readUsage }: Ant
         cachedCommands = list.map((cmd) => ({
           name: cmd.name,
           ...(cmd.description ? { description: cmd.description } : {}),
-          kind: 'command' as const,
+          kind: AGY_BUILTIN_COMMANDS.has(cmd.name) ? ('command' as const) : ('skill' as const),
         }))
+        commandsArrived()
         return
       }
       case 'tool_call':
@@ -371,7 +377,10 @@ export function createAntigravityAdapter({ spawn, settingsPath, readUsage }: Ant
         connection?.send({ id: incoming.id, error: { code: -32601, message: `Harness does not support ${incoming.method}.` } })
         return
       }
-      if (incoming.method === 'session/update' && params.sessionId === sessionId && params.update && !loading) onUpdate(params.update)
+      if (incoming.method !== 'session/update' || !params.update) return
+      // The command list can come before the Session's id is known, or while its history loads; it still counts.
+      const isCommandList = params.update.sessionUpdate === 'available_commands_update'
+      if (isCommandList ? !sessionId || params.sessionId === sessionId : params.sessionId === sessionId && !loading) onUpdate(params.update)
       return
     }
     const waiter = responses.get(incoming.id)
@@ -561,6 +570,11 @@ export function createAntigravityAdapter({ spawn, settingsPath, readUsage }: Ant
     },
     async listCommands() {
       if (ready) await ready.catch(() => {})
+      if (cachedCommands.length === 0 && connection) {
+        let timer: ReturnType<typeof setTimeout> | undefined
+        await Promise.race([commandsKnown, new Promise((resolve) => (timer = setTimeout(resolve, COMMANDS_WAIT_MS)))])
+        clearTimeout(timer)
+      }
       return cachedCommands
     },
     async setModel(nextModel) {

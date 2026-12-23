@@ -209,6 +209,37 @@ describe('Codex AgentAdapter (recorded transcripts)', () => {
     adapter.close()
   })
 
+  it('runs a skill from /name as a $name mention plus the skill file, and leaves other prompts alone', async () => {
+    const { spawn, spawned } = fakeCodex((message, server) => {
+      if (!('method' in message) || !('id' in message)) return
+      if (message.method === 'turn/start') server.push(turnCompleted('completed'))
+      if (message.method === 'skills/list') {
+        const skills = [
+          { name: 'tdd', path: 'C:\\skills\\tdd\\SKILL.md', enabled: true },
+          { name: 'off', path: 'C:\\skills\\off\\SKILL.md', enabled: false },
+        ]
+        server.push({ id: message.id, result: { data: [{ skills }] } })
+      }
+    })
+    const adapter = createCodexAdapter({ spawn })
+    await adapter.startSession({ cwd })
+    for (const prompt of ['/tdd the parser', '/off now']) {
+      await adapter.startTurn(prompt)
+      await untilTurnEnds(adapter)
+    }
+
+    const inputs = spawned[0]!.sent.flatMap((m) => ('method' in m && m.method === 'turn/start' ? [(m.params as { input: unknown }).input] : []))
+    expect(inputs).toEqual([
+      [
+        { type: 'text', text: '$tdd the parser', text_elements: [] },
+        { type: 'skill', name: 'tdd', path: 'C:\\skills\\tdd\\SKILL.md' },
+      ],
+      [{ type: 'text', text: '/off now', text_elements: [] }],
+    ])
+    expect((await adapter.listCommands()).map((c) => c.name)).not.toContain('off')
+    adapter.close()
+  })
+
   it('shows a shell command by what it runs, not the PowerShell wrapper, and asks in Codex’s words', async () => {
     const adapter = adapterFor(writeApproved)
     await adapter.startSession({ cwd })

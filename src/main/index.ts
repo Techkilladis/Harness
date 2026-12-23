@@ -6,6 +6,7 @@ import { cpSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import type { AgentId, AgentSettings } from '../shared/agent'
 import type { Annotation, FrozenTree, OverlayAnnotationPayload, OverlayPin, RawReactSource } from '../shared/annotations'
+import type { SavedDrafts } from '../shared/drafts'
 import { CANVAS_PROTOCOL, injectFrameBridge, type FramePosition, type StageMode } from '../shared/canvas'
 import { browserConsoleLevel, isUncaughtPageError } from '../shared/console'
 import type { DockLayout } from '../shared/dock-layout'
@@ -76,6 +77,11 @@ const { autoUpdater } = updaterPkg
 // HARNESS_USER_DATA keeps end-to-end tests out of the real app data.
 if (process.env.HARNESS_USER_DATA) app.setPath('userData', process.env.HARNESS_USER_DATA)
 
+// HARNESS_TEST_BACKGROUND keeps end-to-end tests out of the way: the window opens off-screen and never takes focus.
+const testBackground = process.env.HARNESS_TEST_BACKGROUND === '1'
+// Without this, Chromium treats an off-screen window as covered and stops painting it.
+if (testBackground) app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion')
+
 // Must run before app.whenReady() so sandboxed Canvas iframes load local assets over harness-canvas://.
 protocol.registerSchemesAsPrivileged([
   {
@@ -141,7 +147,9 @@ function createWindow(agentHost: Electron.UtilityProcess): {
     title: 'Harness',
     backgroundColor: '#000000',
     webPreferences: { preload: join(import.meta.dirname, '../preload/index.cjs') },
+    ...(testBackground ? { x: -10_000, y: 0, show: false, focusable: false, skipTaskbar: true } : {}),
   })
+  if (testBackground) window.showInactive()
 
   // The Stage view stays hidden until it has loaded a Target App, so the renderer's empty state shows.
   const stage = new WebContentsView()
@@ -422,6 +430,8 @@ void app.whenReady().then(() => {
   ipcMain.handle(IPC.saveAnnotations, (_event, folder: string, annotations: Annotation[]) =>
     projects.saveAnnotations(folder, annotations),
   )
+  ipcMain.handle(IPC.loadDrafts, (_event, folder: string) => projects.loadDrafts(folder))
+  ipcMain.handle(IPC.saveDrafts, (_event, folder: string, drafts: SavedDrafts) => projects.saveDrafts(folder, drafts))
   ipcMain.handle(IPC.loadRunCommands, (_event, folder: string) => projects.loadRunCommands(folder))
   ipcMain.handle(IPC.saveRunCommands, (_event, folder: string, runCommands: SavedRunCommands) =>
     projects.saveRunCommands(folder, runCommands),
@@ -733,9 +743,11 @@ void app.whenReady().then(() => {
   ipcMain.handle(IPC.storageClearRawVideo, () =>
     clearRawVideoNow(userData, activeCaptureId ? new Set([activeCaptureId]) : undefined),
   )
+  /** Harness is quitting and stops the Run Commands itself; the window must not save that as the user stopping them. */
+  let quitting = false
   const runCommands = createRunCommandManager({
     onEvent: (event) => {
-      if (!window.isDestroyed()) window.webContents.send(IPC.runCommandsEvent, event)
+      if (!quitting && !window.isDestroyed()) window.webContents.send(IPC.runCommandsEvent, event)
     },
   })
   ipcMain.handle(IPC.runCommandsSuggest, (_event, folder: string) => runCommands.suggest(folder))
@@ -880,8 +892,9 @@ void app.whenReady().then(() => {
   // Stops everything Harness runs, once, before a normal quit or an update's installer.
   let stopping: Promise<void> | null = null
   let stopped = false
-  const stopEverything = () =>
-    (stopping ??= runCommands
+  const stopEverything = () => {
+    quitting = true
+    return (stopping ??= runCommands
       .stopAll()
       .catch((error: unknown) => console.error('Could not stop every Run Command:', error))
       .then(() => {
@@ -893,6 +906,7 @@ void app.whenReady().then(() => {
         agentHost.kill()
         stopped = true
       }))
+  }
 
   const updateCard = createUpdateCard(window)
   const testVersion = process.env.HARNESS_TEST_UPDATE_VERSION
