@@ -562,15 +562,16 @@ test('persists sent and unsent pins, marks missing anchors Detached on reload, l
       .poll(() => {
         try {
           const dbFiles = readdirSync(eventDir).filter((f) => f.endsWith('.sqlite'))
-          if (dbFiles.length === 0) return 0
-          const db = new DatabaseSync(join(eventDir, dbFiles[0]!))
-          try {
-            const row = db.prepare("SELECT count(*) AS cnt FROM events WHERE type = 'annotation-batch'").get() as { cnt: number }
-            return row.cnt
-          } finally {
-            // An open handle, even after a failed query, would stop the temp folder being deleted.
-            db.close()
-          }
+          return dbFiles.reduce((total, file) => {
+            const db = new DatabaseSync(join(eventDir, file))
+            try {
+              const row = db.prepare("SELECT count(*) AS cnt FROM events WHERE type = 'annotation-batch'").get() as { cnt: number }
+              return total + row.cnt
+            } finally {
+              // An open handle, even after a failed query, would stop the temp folder being deleted.
+              db.close()
+            }
+          }, 0)
         } catch {
           return 0
         }

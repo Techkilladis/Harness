@@ -602,7 +602,7 @@ export function Canvas({ folder }: CanvasProps) {
   }, [canvasMode, zoomAt])
 
   function frameLocalPoint(event: { clientX: number; clientY: number }, frame: CanvasFrame, height: number): Point {
-    const el = overlayRefs.current.get(frame.name)
+    const el = iframeRefs.current.get(frame.name)
     if (!el) return { x: 0, y: 0 }
     const rect = el.getBoundingClientRect()
     const rawX = (event.clientX - rect.left) / view.zoom

@@ -1,7 +1,8 @@
 import { expect, test } from '@playwright/test'
-import { writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { launchHarness, openProject, tempDir } from './harness'
+import { projectDir } from '../src/shared/project-paths'
 
 test('lists Sessions newest first, persists rename across relaunch, and shows recent projects on launch', async () => {
   const userData = tempDir()
@@ -35,6 +36,15 @@ test('lists Sessions newest first, persists rename across relaunch, and shows re
   await first.panel.getByRole('textbox', { name: 'Session name' }).fill('Auth refactor')
   await first.panel.getByRole('button', { name: 'Save' }).click()
   await expect(first.panel.locator('.session-row .session-name')).toHaveText(['Auth refactor', 'Earlier work'])
+  await expect
+    .poll(() => {
+      try {
+        return JSON.parse(readFileSync(join(projectDir(userData, folder), 'session-names.json'), 'utf8')).names
+      } catch {
+        return {}
+      }
+    })
+    .toEqual({ 'new-2': 'Auth refactor' })
 
   // Resuming a Session shows its display name in the header and keeps it focused.
   await first.panel.locator('.session-row', { hasText: 'Auth refactor' }).click()
