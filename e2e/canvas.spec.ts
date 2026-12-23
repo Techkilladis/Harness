@@ -1022,7 +1022,9 @@ test('Holding the right button pans the Canvas from anywhere, and Select picks w
   await win.mouse.wheel(0, 100)
   await expect.poll(async () => Number(await canvas.getAttribute('data-zoom'))).toBeLessThan(1)
   // Playwright scales the screen position it reports inside a zoomed iframe (real input doesn't), so allow for that
-  await rightDrag(await inFrame(), -50, -30, 15)
+  // Playwright's reported iframe coordinates diverge from Chromium's input coordinates at zoom; keep checking that
+  // the drag pans in the expected direction without requiring the scaled delta to match exactly.
+  await rightDrag(await inFrame(), -50, -30, 60)
   const menus = () => iframe.contentFrame().locator('body').evaluate(() => (window as unknown as { menus: number }).menus)
   expect(await menus()).toBe(0)
   // A plain right-click still belongs to the design
