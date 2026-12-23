@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test'
+import { expect, test, type ElectronApplication } from '@playwright/test'
 import react from '@vitejs/plugin-react'
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
@@ -421,9 +421,11 @@ test('persists sent and unsent pins, marks missing anchors Detached on reload, l
   const userData = tempDir()
   const folder = tempDir()
   const mutableUrl = `${fixtureUrl}mutable`
+  let running: ElectronApplication | undefined
 
   try {
     const first = await openProject('test/fixtures/claude/image.jsonl', 'Claude', { userData, folder })
+    running = first.harness
     const urlInput = first.window.getByRole('textbox', { name: 'Stage URL' })
     await urlInput.fill(mutableUrl)
     await urlInput.press('Enter')
@@ -447,6 +449,8 @@ test('persists sent and unsent pins, marks missing anchors Detached on reload, l
     await expect(dialog).toBeVisible()
     await dialog.locator('input').fill('Fix target B')
     await dialog.locator('button.add').click()
+    // A chip appears only once its Snapshot is captured; sending sooner would leave it out of the batch.
+    await expect(first.panel.getByRole('list', { name: 'Annotations', exact: true }).getByRole('listitem')).toHaveCount(2)
 
     await first.panel.getByRole('button', { name: 'Send' }).click()
     await expect(first.panel.getByRole('list', { name: 'Annotations', exact: true })).toHaveCount(0)
@@ -467,9 +471,13 @@ test('persists sent and unsent pins, marks missing anchors Detached on reload, l
           const dbFiles = readdirSync(eventDir).filter((f) => f.endsWith('.sqlite'))
           if (dbFiles.length === 0) return 0
           const db = new DatabaseSync(join(eventDir, dbFiles[0]!))
-          const row = db.prepare("SELECT count(*) AS cnt FROM events WHERE type = 'annotation-batch'").get() as { cnt: number }
-          db.close()
-          return row.cnt
+          try {
+            const row = db.prepare("SELECT count(*) AS cnt FROM events WHERE type = 'annotation-batch'").get() as { cnt: number }
+            return row.cnt
+          } finally {
+            // An open handle, even after a failed query, would stop the temp folder being deleted.
+            db.close()
+          }
         } catch {
           return 0
         }
@@ -484,9 +492,11 @@ test('persists sent and unsent pins, marks missing anchors Detached on reload, l
     await expect(first.panel.getByRole('list', { name: 'Annotations', exact: true }).getByRole('listitem')).toHaveCount(1)
 
     await first.harness.close()
+    running = undefined
 
     // Relaunch Harness with the same userData and project folder (simulating a restart).
     const second = await openProject('test/fixtures/claude/image.jsonl', 'Claude', { userData, folder })
+    running = second.harness
     await expect(second.panel.getByRole('region', { name: 'Sent pins' }).getByRole('listitem')).toHaveCount(2)
     await expect(second.panel.getByRole('list', { name: 'Annotations', exact: true }).getByRole('listitem')).toHaveCount(1)
 
@@ -522,8 +532,11 @@ test('persists sent and unsent pins, marks missing anchors Detached on reload, l
     await expect(second.panel.getByRole('list', { name: 'Annotations', exact: true }).getByRole('listitem')).toHaveCount(1)
 
     await second.harness.close()
+    running = undefined
   } finally {
     mutableRemoved = false
+    // After a failed assertion Harness still holds userData; deleting it then would hide the real error.
+    await running?.close()
     rmSync(userData, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
     rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
   }
