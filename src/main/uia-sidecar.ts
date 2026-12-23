@@ -186,6 +186,9 @@ export function resolveUiaSidecarPath(options: { resourcesPath?: string; cwd?: s
   return null
 }
 
+/** A newly installed sidecar can take over 3 s to start the first time (3.1 s on a CI runner; 70 ms after that). */
+const FIRST_REPLY_TIMEOUT_MS = 10_000
+
 /** Creates a persistent JSON-lines stdio client for `harness-uia.exe`. */
 export function createUiaSidecar(
   options: { exePath?: string | null; args?: string[]; timeoutMs?: number } = {},
@@ -193,6 +196,8 @@ export function createUiaSidecar(
   const timeoutMs = options.timeoutMs ?? 3000
   let proc: ChildProcessByStdio<Writable, Readable, null> | null = null
   let nextId = 1
+  /** The running sidecar has replied at least once. */
+  let started = false
   const pending = new Map<number, (value: Record<string, unknown>) => void>()
   const inputListeners = new Set<(event: UiaHookInputEvent) => void>()
 
@@ -213,6 +218,7 @@ export function createUiaSidecar(
       windowsHide: true,
     })
     proc = child
+    started = false
     // Ignore async EPIPE/EOF errors when the sidecar exits during a write; exit/error handlers fail pending calls.
     child.stdin.on('error', () => {})
     const rl = createInterface({ input: child.stdout })
@@ -231,6 +237,7 @@ export function createUiaSidecar(
         const resolver = pending.get(id)
         if (resolver) {
           pending.delete(id)
+          started = true
           resolver(msg)
         }
       } catch {
@@ -253,7 +260,7 @@ export function createUiaSidecar(
     return new Promise((resolve) => {
       const timer = setTimeout(() => {
         if (pending.delete(id)) resolve({ ok: false, error: 'uia sidecar timeout' })
-      }, timeoutMs)
+      }, started ? timeoutMs : (options.timeoutMs ?? FIRST_REPLY_TIMEOUT_MS))
       pending.set(id, (msg) => {
         clearTimeout(timer)
         resolve(msg)

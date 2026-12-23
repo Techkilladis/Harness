@@ -20,7 +20,6 @@ jobs:
       - run: npm run typecheck
       # The input-hook tests and Windows Recordings need the real sidecar.
       - run: node scripts/build-uia-sidecar.mjs
-      - run: node scripts/record-sidecar-ping.mjs
       - run: npm test
       # Replays a recorded Claude transcript; no Agent CLI or sign-in needed.
       - run: npm run test:e2e
