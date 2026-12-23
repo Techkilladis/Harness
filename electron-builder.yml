@@ -1,0 +1,28 @@
+appId: com.harness.app
+productName: Harness
+directories:
+  output: release
+files:
+  - out/**/*
+  - package.json
+# Filled by `npm run build:sidecars`; whisper-cli.exe needs its DLLs beside it.
+extraResources:
+  - from: resources/bin
+    to: bin
+    filter:
+      - '**/*'
+      - '!.fetched.json'
+win:
+  target: nsis
+  signAndEditExecutable: false
+nsis:
+  oneClick: true
+  perMachine: false
+  allowToChangeInstallationDirectory: false
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+publish:
+  provider: github
+  owner: Techkilladis
+  repo: Harness
+  releaseType: draft

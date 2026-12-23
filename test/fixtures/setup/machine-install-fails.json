@@ -1,0 +1,8 @@
+{
+  "outputs": "cli-outputs.json",
+  "agents": {
+    "claude": { "installed": true, "signedIn": true },
+    "codex": { "installed": false, "installFails": true },
+    "antigravity": { "installed": true, "signedIn": true }
+  }
+}

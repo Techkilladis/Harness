@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Pricing</title>
+    <link rel="stylesheet" href="tokens.css" />
+    <style>
+      .plans {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 24px;
+        padding: 48px 64px;
+      }
+      .plan {
+        padding: 24px;
+        border: 1px solid var(--canvas-border);
+        border-radius: 12px;
+        background: var(--canvas-surface);
+      }
+    </style>
+  </head>
+  <body>
+    <main class="plans">
+      <article class="plan"><h2>Starter</h2><p>$0/mo</p></article>
+      <article class="plan"><h2>Pro</h2><p>$29/mo</p></article>
+      <article class="plan"><h2>Team</h2><p>$79/mo</p></article>
+    </main>
+  </body>
+</html>

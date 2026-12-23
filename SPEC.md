@@ -82,7 +82,7 @@ From [What can each Agent CLI expose when driven headlessly on Windows?](https:/
 | Images | inline base64 `image` blocks | `-i` / `localImage` | inline ACP `image` blocks or `@paths` |
 
 - Switching account is logout then login. Harness never sees or stores tokens. `ANTHROPIC_API_KEY` / `CLAUDE_CODE_OAUTH_TOKEN` override subscription login; Harness doesn't set them.
-- The shell login commands' completion behaviour is undocumented: the Setup slice must verify "wait for exit, then re-check status".
+- The shell login commands' completion behaviour is undocumented, so Harness doesn't rely on it: it waits for `claude auth login` / `agy login` to exit **or** for status to report signed in (re-checked every 2 s), whichever comes first, then stops the command and re-checks; a sign-in that hasn't finished after 5 minutes is given up on. Recorded for P1.16: `claude auth status --json` exits 1 when signed out; `codex login status` prints to stderr and exits 1 when signed out; `agy login --status` exits 0/1. A signed-out Claude turn ends with an `authentication_failed` assistant message; a signed-out Codex turn fails with an HTTP 401 in `codexErrorInfo` (`httpConnectionFailed`), not `unauthorized`. Whether the two shell logins exit on their own after a browser sign-in still needs a live check by hand.
 - Antigravity samples video at about 1 FPS, and ACP doesn't advertise video, so Harness sends keyframes, never raw video.
 - Each image costs about 1.2K tokens on Claude and Codex and is re-sent on every later turn, so image counts are capped (6 per Annotation batch, 20 per Context Pack).
 
@@ -110,14 +110,15 @@ From [What should the Agent Panel and Stage look and feel like?](https://github.
 - **Permission modes:** one common set mapped onto every Agent: **Ask / Auto-edit / Plan / Full auto**. Full auto needs a confirm.
 - **Model and effort:** one quiet text button in the composer (`Opus 5.5 · High`), filled from the Agent's own list. A change applies from the next turn; the last choice becomes that Agent's default in this project. The permission mode is a shield icon beside Send.
 - **Header:** the Session name only (click to switch Sessions), plus `⋯` and minimize.
-- **Diffs:** a collapsible "Changed files (n)" block per turn with inline, read-only unified diffs (from the git-ref snapshots; edit tool calls outside git). No revert.
+- **Diffs:** a turn-summary pill per turn ("2 files changed +7 −4 Review diff") opening inline, read-only unified diffs (from the git-ref snapshots; edit tool calls outside git). No revert.
 - **`@file`:** one shared fuzzy picker that respects `.gitignore`. Each adapter passes the path in its Agent's own way.
 - **`/` commands** are typed, not buttoned, and pass through to whatever the CLI supports. Terminal-only built-ins are mapped to Harness UI where it matters (model, effort, permissions, Sessions); the rest are hidden from the menu or get a "run this in your terminal" hint with copy. A per-Agent table records what is mapped and what is hidden. No PTY.
 - **Attachments:** images only in Phase 1, by paste or drag. Later phases add Annotation, Recording, log, Frame and manual-edit chips.
 - **Interrupt and queue:** Stop or `Esc` interrupts the turn natively. Prompts sent during a turn wait in a pending queue you can edit or cancel.
 - **Subagents:** a nested, collapsible block inside the parent's tool call, collapsed by default, with a live status line.
-- **Concurrent edits:** no locks or worktrees. When a turn's changed files overlap another panel's unreviewed changes, both panels get an **overlap badge**.
-- **Usage limits:** an inline notice plus a Tray card when an Agent nears or hits its limit, with the reset time if known.
+- **Concurrent edits:** no locks or worktrees. When a turn's changed files overlap another panel's unreviewed changes, both panels get an **overlap badge** (in the header, and on a Tray card); its tooltip names the other panel and the files. A turn's changes count as unreviewed until you open its turn summary (Review diff). A resumed Session's earlier diffs count as reviewed.
+- **Usage limits:** an inline notice plus a Tray card when an Agent nears or hits its limit, with the reset time if known. The card shows even while the panel is docked, until dismissed or the level changes. Claude reports it in `rate_limit_event` (`allowed_warning` is near, `rejected` is hit). Codex reports it in `account/rateLimits/updated`: a window 90% used is near, 100% or `rateLimitReachedType` is hit. Antigravity's ACP reports no usage, so its adapter runs `agy usage --json` as the Session starts and after each turn: a bucket with 10% or less left is near, none left is hit. Each Agent's most limited window counts. A turn the CLI refuses at the limit (Claude's `rate_limit` assistant error, Codex's `usageLimitExceeded`) ends as hitting it, with the notice in place of an error line; agy's refusal is unrecorded. Once the reset time passes, the adapter reports the Agent back to ok without waiting for the CLI. No recording has reached a limit yet, so the contract tests edit the usage lines of real recordings, and the refused-turn tests edit the signed-out recordings' failure.
+- **Untested version:** each adapter reports the CLI's version once per Session, as it starts and before any prompt (Claude from the SDK's initialize answer, else `system/init`; Codex from the `initialize` user agent; Antigravity from ACP `agentInfo`). A version missing from `TESTED_VERSIONS` (`src/shared/edge-signals.ts`), the versions the recordings were made with, shows an "Untested version" badge in the panel header.
 
 ### Set up your Agents
 
@@ -125,8 +126,8 @@ From [What should the Agent Panel and Stage look and feel like?](https://github.
 - **Install:** if a CLI is missing, Harness offers the vendor's official installer: it shows the exact command, asks you to confirm, streams the output and re-checks. Missing prerequisites are installed the same way. If an install fails, Harness shows the command to run yourself. Harness doesn't manage updates.
 - **Binary:** the first one on `PATH`; Settings → Agents shows the path and version and lets you override it.
 - **Connect:** check status; if signed in, connect at once; otherwise run the CLI's own browser sign-in and re-check.
-- **Settings → Agents** reuses the cards, with Reconnect / Switch account / Log out. A turn that fails on auth shows an inline **Reconnect**.
-- Until the Setup slice lands, earlier slices assume the CLIs are installed and signed in, and show a plain "not signed in, run X" error.
+- **Settings → Agents** (from the launch screen, or ⚙ in the Dock) reuses the cards, with Reconnect / Switch account / Log out. A turn that fails on auth shows an inline **Reconnect**: it checks status, signs in only if needed, then says to send the prompt again.
+- The Agent host runs every step; installers run as `powershell.exe -NoProfile -ExecutionPolicy Bypass -Command <the vendor's command>`. A new binary (install or override) applies to Agent Panels opened afterwards.
 
 ## Stage
 
@@ -224,6 +225,7 @@ Project state lives in app data, never in the repo, except the Canvas files.
 
 - `%APPDATA%\Harness\`
   - recent projects; app settings (theme, Agent binary overrides, mic device)
+  - `agent-setup.json` holds the Agent binary overrides and whether the first-run cards were finished
   - `models\` (whisper model)
   - `projects\<id>\`, keyed by the folder path (if the folder moves, its history is left behind; acceptable for one user):
     - Dock layout: side, width, hidden or not, tabs, stacked areas, which panels are minimized, and each panel's Session

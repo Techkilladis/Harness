@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="harness:frame" content="width=390" />
+    <title>Mobile Login</title>
+    <link rel="stylesheet" href="tokens.css" />
+    <style>
+      .card {
+        padding: 32px 24px;
+        display: grid;
+        gap: 12px;
+      }
+      input,
+      button {
+        width: 100%;
+        padding: 10px 12px;
+        border-radius: 8px;
+        border: 1px solid var(--canvas-border);
+      }
+      button {
+        background: var(--canvas-accent);
+        color: #fff;
+        border: 0;
+      }
+    </style>
+  </head>
+  <body>
+    <main class="card">
+      <h1>Sign in</h1>
+      <input type="email" placeholder="you@example.com" />
+      <input type="password" placeholder="Password" />
+      <button type="button">Continue</button>
+    </main>
+  </body>
+</html>

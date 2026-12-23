@@ -1,0 +1,30 @@
+[
+  {
+    "timeSec": 0.8,
+    "kind": "click",
+    "label": "Save changes (#save-btn)",
+    "selector": "button#save-btn",
+    "x": 120,
+    "y": 140,
+    "viewportWidth": 1280,
+    "viewportHeight": 720
+  },
+  {
+    "timeSec": 1.6,
+    "kind": "key",
+    "label": "Enter on #save-btn",
+    "selector": "button#save-btn",
+    "viewportWidth": 1280,
+    "viewportHeight": 720
+  },
+  {
+    "timeSec": 2.4,
+    "kind": "click",
+    "label": "Cancel (#cancel-btn)",
+    "selector": "button#cancel-btn",
+    "x": 240,
+    "y": 140,
+    "viewportWidth": 1280,
+    "viewportHeight": 720
+  }
+]

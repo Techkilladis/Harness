@@ -1,0 +1,9 @@
+{
+  "outputs": "cli-outputs.json",
+  "agents": {
+    "claude": { "installed": true, "signedIn": true },
+    "codex": { "installed": false },
+    "antigravity": { "installed": true, "signedIn": false }
+  },
+  "files": ["E:\\cli\\agy.exe"]
+}

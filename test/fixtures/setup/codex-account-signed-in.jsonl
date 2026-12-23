@@ -1,0 +1,6 @@
+{"direction":"out","message":{"id":1,"method":"initialize","params":{"clientInfo":{"name":"harness","title":"Harness","version":"0.1.0"},"capabilities":null}}}
+{"direction":"in","message":{"id":1,"result":{"userAgent":"harness/0.172.0 (Windows 10.0.26300; x86_64) vscode/1.107.0 (harness; 0.1.0)","codexHome":"C:\\Users\\user\\.codex","platformFamily":"windows","platformOs":"windows"}}}
+{"direction":"out","message":{"method":"initialized"}}
+{"direction":"out","message":{"id":2,"method":"account/read","params":{"refreshToken":false}}}
+{"direction":"in","message":{"method":"account/updated","params":{"authMode":"chatgpt","planType":"free","reason":"workspaceRoutingReady"},"emittedAtMs":1797857011292}}
+{"direction":"in","message":{"id":2,"result":{"account":{"type":"chatgpt","email":"user@example.com","planType":"free","workspaceName":null},"userId":"user-0","requiresOpenaiAuth":true,"workspaceRouting":{"chatgptAccountId":"account-0","backendOrigin":"https://chatgpt.com","accountRoutingOverride":"NO_CONSTRAINT"}}}}
