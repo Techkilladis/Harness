@@ -1,0 +1,135 @@
+{
+  "schemaVersion": 1,
+  "targets": {
+    "workspace": {
+      "targetKind": "existing-ui",
+      "projectId": "f400001b-981b-4149-8d05-f454dd3c54d5",
+      "activeDraftId": "e91376cb-e397-45f0-aeb9-87c45b0a2eb5",
+      "designSystemPath": ".superdesign/design-system.md",
+      "contextFiles": [
+        ".superdesign/design-system.md"
+      ],
+      "fingerprints": {
+        ".superdesign/design-system.md": "a96585a4bf287a8c3239194c06c8babc23abbf3fbccf9bf60da184bad5b3587f"
+      },
+      "drafts": {
+        "e91376cb-e397-45f0-aeb9-87c45b0a2eb5": {
+          "title": "workspace",
+          "visualDirection": "the line"
+        },
+        "9cef89d7-dfd7-4395-8c6e-9421bc634070": {
+          "title": "ledger",
+          "visualDirection": "ledger"
+        },
+        "db1f5647-2e38-4d10-ada3-b85d6e750f8f": {
+          "title": "workshop",
+          "visualDirection": "workshop"
+        },
+        "ca651314-b195-4a4e-9e9a-eb5781848cba": {
+          "title": "routes",
+          "visualDirection": "routes"
+        },
+        "f7f9d2a2-7407-4a6e-9920-7e54d589d80f": {
+          "title": "folio",
+          "visualDirection": "folio"
+        }
+      },
+      "updatedAt": "2026-12-23T12:05:24.264Z"
+    },
+    "approval": {
+      "targetKind": "existing-ui",
+      "projectId": "f400001b-981b-4149-8d05-f454dd3c54d5",
+      "activeDraftId": "a73e9eec-b554-4048-a1d6-60909e2a1e59",
+      "designSystemPath": ".superdesign/design-system.md",
+      "contextFiles": [
+        ".superdesign/design-system.md"
+      ],
+      "fingerprints": {
+        ".superdesign/design-system.md": "a96585a4bf287a8c3239194c06c8babc23abbf3fbccf9bf60da184bad5b3587f"
+      },
+      "drafts": {
+        "a73e9eec-b554-4048-a1d6-60909e2a1e59": {
+          "title": "approval",
+          "visualDirection": "the line"
+        }
+      },
+      "updatedAt": "2026-12-23T12:05:24.265Z"
+    },
+    "annotate": {
+      "targetKind": "existing-ui",
+      "projectId": "f400001b-981b-4149-8d05-f454dd3c54d5",
+      "activeDraftId": "8bc11865-4068-4674-801a-f7b87bf9d1d9",
+      "designSystemPath": ".superdesign/design-system.md",
+      "contextFiles": [
+        ".superdesign/design-system.md"
+      ],
+      "fingerprints": {
+        ".superdesign/design-system.md": "a96585a4bf287a8c3239194c06c8babc23abbf3fbccf9bf60da184bad5b3587f"
+      },
+      "drafts": {
+        "8bc11865-4068-4674-801a-f7b87bf9d1d9": {
+          "title": "annotate",
+          "visualDirection": "the line"
+        }
+      },
+      "updatedAt": "2026-12-23T12:05:24.266Z"
+    },
+    "canvas": {
+      "targetKind": "existing-ui",
+      "projectId": "f400001b-981b-4149-8d05-f454dd3c54d5",
+      "activeDraftId": "48845bd1-5811-421e-af63-963a589dc1f5",
+      "designSystemPath": ".superdesign/design-system.md",
+      "contextFiles": [
+        ".superdesign/design-system.md"
+      ],
+      "fingerprints": {
+        ".superdesign/design-system.md": "a96585a4bf287a8c3239194c06c8babc23abbf3fbccf9bf60da184bad5b3587f"
+      },
+      "drafts": {
+        "48845bd1-5811-421e-af63-963a589dc1f5": {
+          "title": "canvas",
+          "visualDirection": "the line"
+        }
+      },
+      "updatedAt": "2026-12-23T12:05:24.266Z"
+    },
+    "settings-agents": {
+      "targetKind": "existing-ui",
+      "projectId": "f400001b-981b-4149-8d05-f454dd3c54d5",
+      "activeDraftId": "4eb95bef-869a-485f-93d2-ccc418a29e20",
+      "designSystemPath": ".superdesign/design-system.md",
+      "contextFiles": [
+        ".superdesign/design-system.md"
+      ],
+      "fingerprints": {
+        ".superdesign/design-system.md": "a96585a4bf287a8c3239194c06c8babc23abbf3fbccf9bf60da184bad5b3587f"
+      },
+      "drafts": {
+        "4eb95bef-869a-485f-93d2-ccc418a29e20": {
+          "title": "settings-agents",
+          "visualDirection": "the line"
+        }
+      },
+      "updatedAt": "2026-12-23T12:05:24.266Z"
+    },
+    "setup": {
+      "targetKind": "existing-ui",
+      "projectId": "f400001b-981b-4149-8d05-f454dd3c54d5",
+      "activeDraftId": "55abf705-a2c1-4053-9826-e851ff7cdc96",
+      "designSystemPath": ".superdesign/design-system.md",
+      "contextFiles": [
+        ".superdesign/design-system.md"
+      ],
+      "fingerprints": {
+        ".superdesign/design-system.md": "a96585a4bf287a8c3239194c06c8babc23abbf3fbccf9bf60da184bad5b3587f"
+      },
+      "drafts": {
+        "55abf705-a2c1-4053-9826-e851ff7cdc96": {
+          "title": "setup",
+          "visualDirection": "the line"
+        }
+      },
+      "updatedAt": "2026-12-23T12:05:24.267Z"
+    }
+  }
+}

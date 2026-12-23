@@ -61,5 +61,13 @@ test('composer @file fuzzy picker respects .gitignore and / lists mapped, hidden
   await expect(hint).toContainText('claude doctor')
   await expect(hint.getByRole('button', { name: 'Copy' })).toBeVisible()
 
+  // The skills button lists skills only and puts the skill ahead of what is already typed.
+  await prompt.fill('the home page')
+  await app.panel.getByRole('button', { name: 'Use a skill' }).click()
+  const skillsList = app.panel.getByRole('listbox', { name: 'Skills' })
+  await expect(skillsList.getByRole('option')).toHaveCount(1)
+  await skillsList.getByRole('option', { name: /\/deploy/ }).click()
+  await expect(prompt).toHaveValue('/deploy the home page')
+
   await app.harness.close()
 })

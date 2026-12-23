@@ -5,6 +5,7 @@ import {
   filterSlashEntries,
   findComposerTrigger,
   fuzzyFilterFiles,
+  parseLeadingCommand,
   replaceTrigger,
 } from './composer'
 
@@ -45,6 +46,13 @@ describe('composer helpers', () => {
 
     const filtered = filterSlashEntries(claude, 'mod')
     expect(filtered[0]?.name).toBe('model')
+  })
+
+  it('splits a prompt that opens with a command, and nothing else', () => {
+    expect(parseLeadingCommand('/unslop the home page')).toEqual({ name: 'unslop', rest: ' the home page' })
+    expect(parseLeadingCommand('/tdd')).toEqual({ name: 'tdd', rest: '' })
+    expect(parseLeadingCommand('use /tdd')).toBeNull()
+    expect(parseLeadingCommand('/ hello')).toBeNull()
   })
 
   it('replaces active trigger text and extracts unique @file mentions', () => {

@@ -30,7 +30,7 @@ export type ClaudeSession = AsyncIterable<SDKMessage> & {
   close(): void
   interrupt?(): Promise<unknown>
   supportedModels?(): Promise<ModelInfo[]>
-  supportedCommands?(): Promise<{ name: string; description?: string }[]>
+  supportedCommands?(): Promise<{ name: string; description?: string; builtin?: boolean }[]>
   setModel?(model?: string): Promise<void>
   setPermissionMode?(mode: SDKPermissionMode): Promise<unknown>
   applyFlagSettings?(settings: { effortLevel?: EffortLevel | null }): Promise<void>
@@ -221,9 +221,14 @@ export function createClaudeAdapter({ query, claudePath, listSessions }: ClaudeA
             terminal_slash_commands?: string[]
             skills?: string[]
           }
+          // Skills are listed among the slash commands too.
+          const skills = new Set(init.skills ?? [])
+          const known = new Map(cachedCommands.map((c) => [c.name, c]))
           const merged: SlashCommand[] = []
-          for (const name of init.slash_commands ?? []) merged.push({ name, kind: 'command' })
-          for (const name of init.skills ?? []) merged.push({ name, kind: 'skill' })
+          for (const name of new Set([...(init.slash_commands ?? []), ...skills])) {
+            const { description, kind } = known.get(name) ?? {}
+            merged.push({ name, ...(description ? { description } : {}), kind: skills.has(name) ? 'skill' : (kind ?? 'command') })
+          }
           for (const name of init.terminal_slash_commands ?? []) merged.push({ name, kind: 'command', terminalOnly: true })
           if (merged.length > 0) cachedCommands = merged
         }
@@ -369,13 +374,15 @@ export function createClaudeAdapter({ query, claudePath, listSessions }: ClaudeA
         try {
           const fromSdk = await session.supportedCommands()
           const byName = new Map(cachedCommands.map((c) => [c.name, c]))
+          // Claude Code marks its own commands; what it doesn't mark is the user's skill. Older versions mark none.
+          const marksBuiltins = fromSdk.some((cmd) => cmd.builtin)
           for (const cmd of fromSdk) {
             const existing = byName.get(cmd.name)
             byName.set(cmd.name, {
               ...existing,
               name: cmd.name,
               ...(cmd.description ? { description: cmd.description } : {}),
-              kind: existing?.kind ?? 'command',
+              kind: marksBuiltins && !cmd.builtin ? 'skill' : (existing?.kind ?? 'command'),
             })
           }
           cachedCommands = [...byName.values()]

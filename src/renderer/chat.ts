@@ -63,6 +63,11 @@ export interface PanelState {
   id: string
   agent: AgentId
   sessionId: string | null
+  /**
+   * A prompt was sent, or an existing Session resumed. Codex and Antigravity name a Session as soon as it opens,
+   * but one that never had a prompt can't be resumed.
+   */
+  started: boolean
   /** From the Agent's handshake, once it reports one; the "untested version" badge reads it. */
   capabilities: AgentCapabilities | null
   /** How close the Agent is to its usage limit; near or hit shows a Tray card. */
@@ -73,6 +78,8 @@ export interface PanelState {
   models: ModelOption[]
   /** Slash commands and skills reported by the Agent for this Session. */
   commands: SlashCommand[]
+  /** The Agent has answered with its commands, even if there are none. */
+  commandsListed: boolean
   items: ChatItem[]
   /** Permission cards waiting for an answer, oldest first. */
   permissions: PermissionRequest[]
@@ -90,11 +97,13 @@ export function newPanel(id: string, agent: AgentId): PanelState {
     id,
     agent,
     sessionId: null,
+    started: false,
     capabilities: null,
     usage: { level: 'ok' },
     usageDismissed: false,
     models: [],
     commands: [],
+    commandsListed: false,
     items: [],
     permissions: [],
     working: false,

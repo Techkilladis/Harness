@@ -92,6 +92,24 @@ describe('formatAndroidSelector & formatAndroidOuterHtml', () => {
   })
 })
 
+describe('a popup over an Android screen', () => {
+  const view = (cls: string, id: string, bounds: string, order: number, inner = '', attrs = '') =>
+    `<node class="android.${cls}" resource-id="app:id/${id}" text="" bounds="${bounds}" drawing-order="${order}" ${attrs}>${inner}</node>`
+  const list = view('widget.FrameLayout', 'a', '[0,0][1000,2000]', 1,
+    view('widget.FrameLayout', 'b', '[0,0][1000,2000]', 1,
+      view('widget.FrameLayout', 'c', '[0,0][1000,2000]', 1, view('widget.TextView', 'row', '[0,900][1000,1100]', 1))))
+  const sheet = view('widget.FrameLayout', 'sheet', '[100,800][900,1300]', 2, view('widget.Button', 'confirm', '[200,950][500,1050]', 1))
+  // The sheet comes first in the XML but is drawn last.
+  const tree = parseUiAutomatorXml(`<hierarchy>${view('widget.FrameLayout', 'root', '[0,0][1000,2000]', 1, sheet + list)}</hierarchy>`)
+  const at = (x: number, y: number) => hitTestAndroidUiTree(tree, x / 1000, y / 2000)?.element.resourceId
+
+  it('picks what is in the popup, not the deeper view behind it', () => {
+    expect(at(300, 1000)).toBe('app:id/confirm')
+    expect(at(700, 1000)).toBe('app:id/sheet')
+    expect(at(50, 1000)).toBe('app:id/row')
+  })
+})
+
 describe('resolveAndroidGesture & hitTestAndroidUiTree', () => {
   const tree = parseUiAutomatorXml(FIXTURE_XML, 'emulator-5554')
 

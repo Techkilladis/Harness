@@ -28,7 +28,7 @@ import {
   type WindowsWindowInfo,
 } from '../../shared/windows-stage'
 import { AGENT_NAMES } from '../agents'
-import { panelOptionLabel, useHarness } from '../store'
+import { panelOptionLabel, useHarness, useStageAnnotations } from '../store'
 import { AndroidStageViewport } from './AndroidStageViewport'
 import { Canvas } from './Canvas'
 import { RecordingChip } from './RecordingChip'
@@ -134,7 +134,7 @@ export function Stage() {
   const [androidList, setAndroidList] = useState<AndroidDeviceInfo[]>([])
   const [androidFrozenFrame, setAndroidFrozenFrame] = useState<string | null>(null)
   const androidCanvasRef = useRef<HTMLCanvasElement>(null)
-  const annotations = useHarness((s) => s.annotations)
+  const annotations = useStageAnnotations()
   const annotationTargetPanelId = useHarness((s) => s.annotationTargetPanelId)
   const addAnnotation = useHarness((s) => s.addAnnotation)
   const setDetachedPins = useHarness((s) => s.setDetachedPins)

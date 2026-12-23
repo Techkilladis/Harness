@@ -1,0 +1,162 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "gradient-text",
+        "value": "*",
+        "files": [
+          "prototypes/design-system.prototype.html"
+        ],
+        "createdAt": "2026-12-20T10:07:55.456Z",
+        "reason": "Claude: the gradient is the 1.8s monochrome 'Working' shimmer animation (.work) that DESIGN.md specifies (Motion: 'Working: a monochrome text shimmer, 1.8s'), not decorative heading text; throwaway prototype"
+      },
+      {
+        "rule": "gradient-text",
+        "value": "*",
+        "files": [
+          "src/renderer/styles.css"
+        ],
+        "createdAt": "2026-12-21T14:07:51.814Z",
+        "reason": "DESIGN.md: Working state uses a monochrome text shimmer (1.8s)"
+      },
+      {
+        "rule": "cramped-padding",
+        "value": "*",
+        "files": [
+          "design/2-workspace.html"
+        ],
+        "createdAt": "2026-12-23T12:44:28.239Z",
+        "reason": "Agent triage: flagged element is the Stage or a Frame preview, which shows the user's app edge to edge; the app inside has its own 20-32px padding"
+      },
+      {
+        "rule": "cramped-padding",
+        "value": "*",
+        "files": [
+          "design/3-sessions.html"
+        ],
+        "createdAt": "2026-12-23T12:44:28.367Z",
+        "reason": "Agent triage: flagged element is the Stage or a Frame preview, which shows the user's app edge to edge; the app inside has its own 20-32px padding"
+      },
+      {
+        "rule": "cramped-padding",
+        "value": "*",
+        "files": [
+          "design/5-approval.html"
+        ],
+        "createdAt": "2026-12-23T12:44:28.494Z",
+        "reason": "Agent triage: flagged element is the Stage or a Frame preview, which shows the user's app edge to edge; the app inside has its own 20-32px padding"
+      },
+      {
+        "rule": "cramped-padding",
+        "value": "*",
+        "files": [
+          "design/6-canvas.html"
+        ],
+        "createdAt": "2026-12-23T12:44:28.619Z",
+        "reason": "Agent triage: flagged element is the Stage or a Frame preview, which shows the user's app edge to edge; the app inside has its own 20-32px padding"
+      },
+      {
+        "rule": "cramped-padding",
+        "value": "*",
+        "files": [
+          "design/7-settings.html"
+        ],
+        "createdAt": "2026-12-23T12:44:28.743Z",
+        "reason": "Agent triage: flagged element is the Stage or a Frame preview, which shows the user's app edge to edge; the app inside has its own 20-32px padding"
+      },
+      {
+        "rule": "cramped-padding",
+        "value": "*",
+        "files": [
+          "design/10-attachments.html"
+        ],
+        "createdAt": "2026-12-23T12:59:23.477Z",
+        "reason": "Agent triage: flagged element is the Stage, which shows the user's app edge to edge; the app inside has its own padding"
+      },
+      {
+        "rule": "cramped-padding",
+        "value": "*",
+        "files": [
+          "design/1-launch.html",
+          "design/11-choose-app.html",
+          "design/12-start-app.html",
+          "design/13-recording.html",
+          "design/14-recording-preview.html",
+          "design/15-canvas-edit.html",
+          "design/16-frame-menu.html",
+          "design/17-files.html",
+          "design/18-model.html",
+          "design/19-permissions.html",
+          "design/20-long-task.html",
+          "design/21-limit.html",
+          "design/22-signed-out.html",
+          "design/23-crash.html",
+          "design/24-install.html",
+          "design/25-update.html",
+          "design/4-annotate.html",
+          "design/8-android-small.html",
+          "design/9-first-run.html",
+          "design/clickable.html"
+        ],
+        "createdAt": "2026-12-23T14:00:00.000Z",
+        "reason": "Agent triage: flagged elements are the Stage or Frame previews, which show the user's app edge to edge, and Settings lists whose rows carry their own padding"
+      },
+      {
+        "rule": "cramped-padding",
+        "value": "*",
+        "files": [
+          "design/antigravity-1-home.html"
+        ],
+        "createdAt": "2026-12-23T13:42:06.308Z",
+        "reason": "agent decided: 900px column centred in a full-width sheet; rows are 54px tall with centred text"
+      },
+      {
+        "rule": "cramped-padding",
+        "value": "*",
+        "files": [
+          "design/antigravity-4-settings.html"
+        ],
+        "createdAt": "2026-12-23T13:42:06.481Z",
+        "reason": "agent decided: 820px column centred in a full-width sheet"
+      },
+      {
+        "rule": "cramped-padding",
+        "value": "*",
+        "files": [
+          "design/claude-2-work.html"
+        ],
+        "createdAt": "2026-12-23T13:42:06.639Z",
+        "reason": "agent decided: segmented control: 2px track around buttons with their own padding"
+      },
+      {
+        "rule": "cramped-padding",
+        "value": "*",
+        "files": [
+          "design/claude-3-switch.html"
+        ],
+        "createdAt": "2026-12-23T13:42:06.781Z",
+        "reason": "agent decided: segmented control: 2px track around buttons with their own padding"
+      },
+      {
+        "rule": "cramped-padding",
+        "value": "*",
+        "files": [
+          "design/claude-4-settings.html"
+        ],
+        "createdAt": "2026-12-23T13:42:06.918Z",
+        "reason": "agent decided: segmented control: 2px track around buttons with their own padding"
+      },
+      {
+        "rule": "cramped-padding",
+        "value": "*",
+        "files": [
+          "design/codex-3-switch.html"
+        ],
+        "createdAt": "2026-12-23T13:42:07.070Z",
+        "reason": "agent decided: 40px row with vertically centred 20px text"
+      }
+    ]
+  }
+}

@@ -178,6 +178,8 @@ function serve(port: MessagePortMain): void {
         panel.diffTracker.completeToolEdit(event.toolCallId, event.isError)
       }
       record(panel, event)
+      // A reopened chat reuses its panel id: what is left of the closed one must not reach it.
+      if (panels.get(panelId) !== panel) continue
       send({ type: 'agent-event', panelId, event })
       if (event.type === 'turn-ended') {
         const turnId = `turn-${panel.nextTurn++}`

@@ -168,7 +168,7 @@ From [How can the Stage show and inspect Android and native Windows Target Apps?
 From [What is an Annotation and how does it reach an Agent?](https://github.com/Techkilladis/Harness/issues/9) and [What are the Phase 2 vertical slices?](https://github.com/Techkilladis/Harness/issues/18).
 
 - **One pattern on every platform:** live view → freeze → hit-test a tree snapshot → Annotation (crop, bounds, element identity). Region-only is the universal fallback.
-- **Targets:** element (click = deepest element; `Alt`+scroll walks up to parents), region (drag), point (bare x,y). A failed element lookup falls back to a small region. On the Canvas there is also **whole Frame**.
+- **Targets:** element (click = the element you see there, so one in a popup and not what the popup covers; `Alt`+scroll walks up to parents), region (drag), point (bare x,y). A failed element lookup falls back to a small region. On the Canvas there is also **whole Frame**.
 - **One comment per Annotation.** No threads, no multi-target comments.
 - **Captured context:**
   - Web element: selector, React component path, source `file:line` when available, trimmed outerHTML, a small fixed set of computed styles (box, colour, font, spacing).
@@ -184,7 +184,7 @@ From [What is an Annotation and how does it reach an Agent?](https://github.com/
   - **Send to new Session:** pick an Agent, a new Agent Panel opens with the chips prefilled; never auto-sends.
   - Prompt text: a Markdown `## Annotations (n)` block, one line per Annotation: `#id [kind] target — source — "comment"`, with ids matching the Stage pins.
   - Images: one marked-up **Snapshot** per distinct screen (frozen when you start annotating it), plus crops for small regions (under about 25% of the Stage); **at most 6 images per batch**, sent through each Agent's image route.
-- **Lifecycle:** after sending, pins stay as numbered "sent" pins until you resolve them (one at a time or Resolve all). Harness never infers resolution from the Agent's reply. Pins re-attach to their element after a reload; if it's gone, the pin is **Detached** and stays at its last position. Unsent and unresolved Annotations persist per project. Each sent batch is written to the Event Log.
+- **Lifecycle:** after sending, pins stay as numbered "sent" pins until you resolve them (one at a time or Resolve all). Harness never infers resolution from the Agent's reply. Pins re-attach to their element after a reload; if it's gone, the pin is **Detached** and stays at its last position. Unsent and unresolved Annotations persist per project. An Annotation belongs to one chat: it shows in that chat's Agent Panel only, and its pin leaves the Stage while that chat isn't open. Each sent batch is written to the Event Log.
 
 ## Recording (Phase 3)
 
@@ -211,7 +211,7 @@ From [What can produce the frames for a Figma-like design canvas that Agents edi
 - **Board:** positions in `design/board.json`, committed with the Frames so Agents can place Frames too. Unpositioned Frames are auto-placed in a grid to the right. One board per project.
 - **Convention:** Harness writes `design/README.md` the first time you open the Canvas, then offers (with your OK) to add one pointer line to whichever of `AGENTS.md`, `CLAUDE.md` and `GEMINI.md` exist. No skill is installed. Pencil and Paper stay optional Agent-side inputs that an Agent can turn into HTML Frames.
 - **Rendering:** each Frame is a sandboxed iframe on its own origin, scripts on, on a hand-rolled (or React Flow) pan/zoom board. Not tldraw. A file watcher reloads a Frame when it changes.
-- **Interactions:** pan, zoom and drag Frames. **Interact | Select**: Interact clicks through the Frame; Select freezes it and hit-tests through the web Stage's `elementFromPoint` pipeline. Clicking an element opens a popover: **Comment** (an Annotation), **text**, **text and background colour**, **delete element**. Double-clicking text edits it in place.
+- **Interactions:** pan, zoom and drag Frames. Holding the right button and moving pans from anywhere, inside a Frame too; a right-click that doesn't move still opens its menu. Dragging the empty background also pans. The wheel zooms over a Frame too; in Interact, a scrollable area inside the Frame keeps the plain wheel and Ctrl+wheel still zooms. **Interact | Select**: Interact clicks through the Frame; Select freezes it and hit-tests through the web Stage's `elementFromPoint` pipeline. Clicking an element opens a popover: **Comment** (an Annotation), **text**, **text and background colour**, **delete element**. Double-clicking text edits it in place.
 - **Colours** come from the custom properties in `design/tokens.css` and are written as `var(--token)`; without that file, a free hex picker.
 - **Frame context menu:** duplicate, rename (renames the file), delete (to the Recycle Bin), set width, **Send to Agent…** (a Frame chip on a chosen Agent Panel). New blank Frames come from Agents.
 - **Undo:** `Ctrl+Z` / `Ctrl+Shift+Z` for your own edits and board moves only; not kept across restarts.

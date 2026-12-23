@@ -15,7 +15,7 @@ import type {
   UsageLevel,
 } from '../../shared/agent'
 import { imageExtension } from '../../shared/attachments'
-import { CODEX_BUILTIN_COMMANDS, extractFileMentions } from '../../shared/composer'
+import { CODEX_BUILTIN_COMMANDS, extractFileMentions, parseLeadingCommand } from '../../shared/composer'
 import { EventQueue } from '../event-queue'
 import { usageReporter } from '../usage-limit'
 import {
@@ -117,6 +117,8 @@ export function createCodexAdapter({ spawn, imageDir = join(tmpdir(), 'harness-i
   let modeDirty = false
   let cachedModels: ModelOption[] = []
   let cachedCommands: SlashCommand[] = []
+  /** Each listed skill's SKILL.md, which a prompt that uses the skill must name. */
+  const skillPaths = new Map<string, string>()
   let nextId = 1
   const responses = new Map<RequestId, { resolve(result: unknown): void; reject(error: Error): void }>()
   let turnOpen = false
@@ -453,15 +455,17 @@ export function createCodexAdapter({ spawn, imageDir = join(tmpdir(), 'harness-i
   }
 
   async function listCodexCommands(): Promise<SlashCommand[]> {
-    if (cachedCommands.length > 0) return cachedCommands
     const parse = (raw: unknown): SlashCommand[] => {
       const result = raw as {
-        data?: { skills?: { name?: string; description?: string }[] }[]
+        data?: { skills?: { name?: string; description?: string; path?: string; enabled?: boolean }[] }[]
       }
       const skills: SlashCommand[] = []
+      skillPaths.clear()
       for (const entry of result.data ?? []) {
         for (const skill of entry.skills ?? []) {
-          if (skill.name) {
+          if (skill.name && skill.enabled !== false) {
+            // The menu shows the first of two skills with one name, so that is the one to run.
+            if (skill.path && !skillPaths.has(skill.name)) skillPaths.set(skill.name, skill.path)
             skills.push({
               name: skill.name,
               ...(skill.description ? { description: skill.description } : {}),
@@ -473,6 +477,8 @@ export function createCodexAdapter({ spawn, imageDir = join(tmpdir(), 'harness-i
       return [...skills, ...CODEX_BUILTIN_COMMANDS]
     }
     if (ready) await ready.catch(() => {})
+    // Codex keeps its own skills cache, so a live connection is asked every time and new skills show up.
+    if (!connection && cachedCommands.length > 0) return cachedCommands
     try {
       const commands = connection
         ? parse(await request(connection, 'skills/list', { cwds: [cwd] }))
@@ -480,8 +486,18 @@ export function createCodexAdapter({ spawn, imageDir = join(tmpdir(), 'harness-i
       cachedCommands = commands
       return commands
     } catch {
-      return [...CODEX_BUILTIN_COMMANDS]
+      return cachedCommands.length > 0 ? cachedCommands : [...CODEX_BUILTIN_COMMANDS]
     }
+  }
+
+  /** Codex reads `/name` as plain text: a skill runs from a `$name` mention plus a skill input naming its file. */
+  async function skillInput(prompt: string): Promise<{ text: string; skill: { type: 'skill'; name: string; path: string }[] }> {
+    const command = parseLeadingCommand(prompt)
+    if (!command) return { text: prompt, skill: [] }
+    if (cachedCommands.length === 0) await listCodexCommands()
+    const path = skillPaths.get(command.name)
+    if (!path) return { text: prompt, skill: [] }
+    return { text: `$${command.name}${command.rest}`, skill: [{ type: 'skill', name: command.name, path }] }
   }
 
   function codexTextElements(prompt: string): { byteRange: { start: number; end: number }; placeholder: string }[] {
@@ -538,10 +554,12 @@ export function createCodexAdapter({ spawn, imageDir = join(tmpdir(), 'harness-i
         ready ??= connect()
         await ready
         const mode = CODEX_PERMISSION_MODES[permissionMode]
+        const { text, skill } = await skillInput(prompt)
         const params: Record<string, unknown> = {
           threadId,
           input: [
-            { type: 'text', text: prompt, text_elements: codexTextElements(prompt) },
+            { type: 'text', text, text_elements: codexTextElements(text) },
+            ...skill,
             ...images.map((image) => ({ type: 'localImage', path: saveImage(imageDir, image) })),
           ],
           ...(model ? { model } : {}),

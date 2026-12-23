@@ -5,6 +5,7 @@ import type {
   Rect,
   ResolvedTarget,
   TreeNode,
+  TreeSurface,
   ViewportSize,
 } from './annotations'
 import { resolveGesture, resolveTarget } from './annotations'
@@ -25,6 +26,10 @@ export interface AndroidUiNode extends AndroidElementAncestor {
   parentId?: number | null
   depth: number
   order: number
+  /** Where its parent draws it among its siblings; missing on Android versions that don't report it. */
+  drawingOrder?: number
+  /** It shows or does something itself, rather than only laying out others. */
+  content?: boolean
 }
 
 export interface AndroidUiTree {
@@ -103,6 +108,43 @@ function formatBoundsAttr(rect: Rect): string {
   return `[${Math.round(rect.x)},${Math.round(rect.y)}][${Math.round(rect.x + rect.width)},${Math.round(rect.y + rect.height)}]`
 }
 
+/** A view with something to see or press; the rest is layout, which Android doesn't tell us is see-through or not. */
+function isAndroidContent(attrs: Record<string, string>): boolean {
+  return (
+    Boolean(attrs.text?.trim() || attrs['content-desc']?.trim()) ||
+    ['clickable', 'long-clickable', 'checkable'].some((name) => attrs[name] === 'true') ||
+    /(Text|Image|Button|Video|Surface|WebView|Switch|Progress|SeekBar)/.test(shortClassName(attrs.class ?? ''))
+  )
+}
+
+/** A layout this much of the screen or more is a wrapper, not a card or sheet that hides what is behind it. */
+const WRAPPER_AREA_RATIO = 0.8
+
+/** Paint order and surface of each node: views are drawn parent first, then children by `drawing-order`. */
+function androidLayers(tree: AndroidUiTree): Map<number, { paint: number; surface: TreeSurface }> {
+  const children = new Map<number | null, AndroidUiNode[]>()
+  for (const node of tree.nodes) {
+    const parentId = node.parentId ?? null
+    const siblings = children.get(parentId)
+    if (siblings) siblings.push(node)
+    else children.set(parentId, [node])
+  }
+  const layers = new Map<number, { paint: number; surface: TreeSurface }>()
+  const screen = tree.viewport.width * tree.viewport.height
+  /** Returns whether there is content in `node` or below it. */
+  const visit = (node: AndroidUiNode): boolean => {
+    const layer = { paint: layers.size, surface: 'clear' as TreeSurface }
+    layers.set(node.id, layer)
+    const below = [...(children.get(node.id) ?? [])].sort((a, b) => (a.drawingOrder ?? 0) - (b.drawingOrder ?? 0))
+    const holdsContent = below.map(visit).some(Boolean)
+    const isCard = holdsContent && node.rect.width * node.rect.height < screen * WRAPPER_AREA_RATIO
+    if (node.content || isCard) layer.surface = 'solid'
+    return Boolean(node.content) || holdsContent
+  }
+  for (const root of children.get(null) ?? []) visit(root)
+  return layers
+}
+
 /** Parses `uiautomator dump` XML output into an ordered AndroidUiTree. */
 export function parseUiAutomatorXml(
   xml: string,
@@ -159,6 +201,8 @@ export function parseUiAutomatorXml(
       rect,
       depth,
       order,
+      ...(attrs['drawing-order'] ? { drawingOrder: Number(attrs['drawing-order']) || 0 } : {}),
+      ...(isAndroidContent(attrs) ? { content: true } : {}),
     })
 
     if (!selfClosing) stack.push(id)
@@ -238,6 +282,7 @@ export function getAndroidNodeAncestors(tree: AndroidUiTree, node: AndroidUiNode
 /** Converts an AndroidUiTree into the shared FrozenTree used by resolveGesture. */
 export function androidUiTreeToFrozenTree(tree: AndroidUiTree): FrozenTree {
   const url = `android://${encodeURIComponent(tree.deviceId?.trim() || 'android')}`
+  const layers = androidLayers(tree)
   const nodes: TreeNode[] = tree.nodes.map((n) => ({
     id: n.id,
     parentId: n.parentId ?? null,
@@ -248,6 +293,7 @@ export function androidUiTreeToFrozenTree(tree: AndroidUiTree): FrozenTree {
     rect: n.rect,
     depth: n.depth,
     order: n.order,
+    ...layers.get(n.id),
   }))
   return { url, viewport: tree.viewport, nodes }
 }

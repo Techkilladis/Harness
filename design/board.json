@@ -1,0 +1,72 @@
+{
+  "positions": {
+    "00-try-it.html": {
+      "x": 0,
+      "y": 0
+    },
+    "01-home.html": {
+      "x": 0,
+      "y": 1000
+    },
+    "02-working.html": {
+      "x": 1504,
+      "y": 1000
+    },
+    "03-annotate.html": {
+      "x": 3008,
+      "y": 1000
+    },
+    "04-work.html": {
+      "x": 4512,
+      "y": 1000
+    },
+    "05-approve.html": {
+      "x": 6016,
+      "y": 1000
+    },
+    "06-search.html": {
+      "x": 7520,
+      "y": 1000
+    },
+    "07-settings.html": {
+      "x": 9024,
+      "y": 1000
+    },
+    "08-new-tab.html": {
+      "x": 0,
+      "y": 2000
+    },
+    "09-many-tabs.html": {
+      "x": 1504,
+      "y": 2000
+    },
+    "10-canvas.html": {
+      "x": 3008,
+      "y": 2000
+    },
+    "11-changes.html": {
+      "x": 4512,
+      "y": 2000
+    },
+    "12-record.html": {
+      "x": 6016,
+      "y": 2000
+    },
+    "13-console.html": {
+      "x": 0,
+      "y": 3000
+    },
+    "14-choose-app.html": {
+      "x": 1504,
+      "y": 3000
+    },
+    "15-start-app.html": {
+      "x": 3008,
+      "y": 3000
+    },
+    "16-connect.html": {
+      "x": 4512,
+      "y": 3000
+    }
+  }
+}

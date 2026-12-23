@@ -1,0 +1,166 @@
+# Dependency trees
+
+## App.tsx
+- src/renderer/App.tsx
+  - src/shared/agent.ts
+  - src/renderer/agents.ts
+  - src/renderer/components/AgentSetup.tsx
+    - src/shared/protocol.ts
+      - src/shared/update.ts
+      - src/shared/agent-setup.ts
+      - src/shared/android-stage.ts
+        - src/shared/console.ts
+        - src/shared/run-commands.ts
+          - src/shared/windows-stage.ts
+      - src/shared/annotations.ts
+      - src/shared/canvas.ts
+      - src/shared/dock-layout.ts
+      - src/shared/event-log.ts
+        - src/shared/recording.ts
+          - src/shared/android-uia.ts
+          - src/shared/uia.ts
+      - src/shared/stage-urls.ts
+    - src/renderer/setup.ts
+      - src/renderer/agent-port.ts
+    - src/renderer/components/AgentCard.tsx
+  - src/renderer/components/Dock.tsx
+    - src/renderer/chat.ts
+      - src/shared/prompt-queue.ts
+    - src/renderer/store.ts
+      - src/shared/edge-signals.ts
+    - src/renderer/components/AgentPanel.tsx
+      - src/shared/attachments.ts
+      - src/shared/composer.ts
+      - src/renderer/components/RecordingChip.tsx
+      - src/renderer/snapshot-markup.ts
+      - src/renderer/components/AttachmentChips.tsx
+      - src/renderer/components/DiffBlock.tsx
+      - src/renderer/components/PermissionCard.tsx
+      - src/renderer/components/QueuedPrompts.tsx
+      - src/renderer/components/ToolGroup.tsx
+        - src/renderer/tool-labels.ts
+    - src/renderer/components/ThemeToggle.tsx
+      - src/renderer/theme-store.ts
+        - src/renderer/theme.ts
+  - src/renderer/components/Stage.tsx
+    - src/renderer/components/AndroidStageViewport.tsx
+    - src/renderer/components/Canvas.tsx
+    - src/renderer/components/Tray.tsx
+      - src/shared/tray.ts
+    - src/renderer/components/WindowsMirrorAnnotate.tsx
+
+## components/AgentSetup.tsx
+- src/renderer/components/AgentSetup.tsx
+  - src/shared/agent.ts
+  - src/shared/protocol.ts
+    - src/shared/update.ts
+    - src/shared/agent-setup.ts
+    - src/shared/android-stage.ts
+      - src/shared/console.ts
+      - src/shared/run-commands.ts
+        - src/shared/windows-stage.ts
+    - src/shared/annotations.ts
+    - src/shared/canvas.ts
+    - src/shared/dock-layout.ts
+    - src/shared/event-log.ts
+      - src/shared/recording.ts
+        - src/shared/android-uia.ts
+        - src/shared/uia.ts
+    - src/shared/stage-urls.ts
+  - src/renderer/agents.ts
+  - src/renderer/setup.ts
+    - src/renderer/agent-port.ts
+  - src/renderer/components/AgentCard.tsx
+
+## components/Stage.tsx
+- src/renderer/components/Stage.tsx
+  - src/shared/android-stage.ts
+    - src/shared/console.ts
+    - src/shared/run-commands.ts
+      - src/shared/windows-stage.ts
+        - src/shared/protocol.ts
+          - src/shared/update.ts
+          - src/shared/agent.ts
+          - src/shared/agent-setup.ts
+          - src/shared/annotations.ts
+          - src/shared/canvas.ts
+          - src/shared/dock-layout.ts
+          - src/shared/event-log.ts
+            - src/shared/recording.ts
+              - src/shared/android-uia.ts
+              - src/shared/uia.ts
+          - src/shared/stage-urls.ts
+  - src/renderer/agents.ts
+  - src/renderer/store.ts
+    - src/shared/prompt-queue.ts
+    - src/renderer/agent-port.ts
+    - src/shared/edge-signals.ts
+    - src/renderer/chat.ts
+  - src/renderer/components/AndroidStageViewport.tsx
+  - src/renderer/components/Canvas.tsx
+  - src/renderer/components/RecordingChip.tsx
+  - src/renderer/components/Tray.tsx
+    - src/shared/tray.ts
+  - src/renderer/components/WindowsMirrorAnnotate.tsx
+
+## components/Canvas.tsx
+- src/renderer/components/Canvas.tsx
+  - src/shared/annotations.ts
+  - src/shared/canvas.ts
+  - src/renderer/store.ts
+    - src/shared/agent.ts
+    - src/shared/dock-layout.ts
+    - src/shared/prompt-queue.ts
+      - src/shared/recording.ts
+        - src/shared/android-uia.ts
+        - src/shared/uia.ts
+    - src/shared/android-stage.ts
+      - src/shared/console.ts
+      - src/shared/run-commands.ts
+        - src/shared/windows-stage.ts
+          - src/shared/protocol.ts
+            - src/shared/update.ts
+            - src/shared/agent-setup.ts
+            - src/shared/event-log.ts
+            - src/shared/stage-urls.ts
+    - src/renderer/agent-port.ts
+    - src/renderer/agents.ts
+    - src/shared/edge-signals.ts
+    - src/renderer/chat.ts
+
+## components/AgentPanel.tsx
+- src/renderer/components/AgentPanel.tsx
+  - src/shared/agent.ts
+  - src/shared/annotations.ts
+  - src/shared/attachments.ts
+  - src/shared/composer.ts
+  - src/shared/canvas.ts
+  - src/shared/console.ts
+  - src/shared/recording.ts
+    - src/shared/android-uia.ts
+    - src/shared/uia.ts
+  - src/renderer/components/RecordingChip.tsx
+  - src/shared/edge-signals.ts
+  - src/renderer/agents.ts
+  - src/renderer/chat.ts
+    - src/shared/event-log.ts
+    - src/shared/prompt-queue.ts
+  - src/renderer/store.ts
+    - src/shared/dock-layout.ts
+    - src/shared/android-stage.ts
+      - src/shared/run-commands.ts
+        - src/shared/windows-stage.ts
+          - src/shared/protocol.ts
+            - src/shared/update.ts
+            - src/shared/agent-setup.ts
+            - src/shared/stage-urls.ts
+    - src/renderer/agent-port.ts
+  - src/renderer/snapshot-markup.ts
+  - src/renderer/components/AgentCard.tsx
+    - src/renderer/setup.ts
+  - src/renderer/components/AttachmentChips.tsx
+  - src/renderer/components/DiffBlock.tsx
+  - src/renderer/components/PermissionCard.tsx
+  - src/renderer/components/QueuedPrompts.tsx
+  - src/renderer/components/ToolGroup.tsx
+    - src/renderer/tool-labels.ts

@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test'
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { openProject, tempDir } from './harness'
+import { openBackgroundWindow, openProject, tempDir } from './harness'
 
 function findCaptureDirs(userData: string): string[] {
   const projectsDir = join(userData, 'projects')
@@ -310,19 +310,14 @@ test('Windows Recording: captures Target App window, enriches clicks with UIA el
   })
   try {
     // Open a real native window so desktopCapturer finds its HWND source and IsWindow stays true.
-    await harness.evaluate(async ({ BrowserWindow, ipcMain }) => {
-      const targetWin = new BrowserWindow({
-        width: 480,
-        height: 360,
-        title: 'Harness WPF Fixture',
-        show: true,
-        backgroundColor: '#2563eb',
-      })
-      await targetWin.loadURL('data:text/html,<body style="margin:0;background:#2563eb;color:white;font:24px sans-serif"><button id="inc">Increment</button></body>')
-      const buf = targetWin.getNativeWindowHandle()
-      const hwndVal = buf.length >= 8 ? buf.readBigUInt64LE(0) : BigInt(buf.readUInt32LE(0))
+    const hwnd = await openBackgroundWindow(harness, {
+      title: 'Harness WPF Fixture',
+      backgroundColor: '#2563eb',
+      html: '<body style="margin:0;background:#2563eb;color:white;font:24px sans-serif"><button id="inc">Increment</button></body>',
+    })
+    await harness.evaluate(({ ipcMain }, hwnd) => {
       const winInfo = {
-        hwnd: `0x${hwndVal.toString(16)}`,
+        hwnd,
         pid: process.pid,
         processName: 'HarnessFixture',
         title: 'Harness WPF Fixture',
@@ -330,10 +325,9 @@ test('Windows Recording: captures Target App window, enriches clicks with UIA el
         minSize: { width: 200, height: 150 },
         minimized: false,
       }
-      ;(globalThis as Record<string, unknown>).__testTargetWin = targetWin
       ipcMain.removeHandler('windows-stage:list')
       ipcMain.handle('windows-stage:list', () => [winInfo])
-    })
+    }, hwnd)
 
     await window.getByRole('button', { name: 'Windows window picker' }).click()
     await window.getByRole('menuitem', { name: /Harness WPF Fixture/ }).click()
@@ -443,19 +437,14 @@ test('Windows Recording: hook failure fallback yields scene-only keyframes and n
   })
   try {
     // Use a real BrowserWindow HWND for capture, but pid: -1 so harness-uia.exe rejects start-hooks.
-    await harness.evaluate(async ({ BrowserWindow, ipcMain }) => {
-      const targetWin = new BrowserWindow({
-        width: 480,
-        height: 360,
-        title: 'Harness WPF Fallback',
-        show: true,
-        backgroundColor: '#16a34a',
-      })
-      await targetWin.loadURL('data:text/html,<body style="margin:0;background:#16a34a;color:white">Fallback</body>')
-      const buf = targetWin.getNativeWindowHandle()
-      const hwndVal = buf.length >= 8 ? buf.readBigUInt64LE(0) : BigInt(buf.readUInt32LE(0))
+    const hwnd = await openBackgroundWindow(harness, {
+      title: 'Harness WPF Fallback',
+      backgroundColor: '#16a34a',
+      html: '<body style="margin:0;background:#16a34a;color:white">Fallback</body>',
+    })
+    await harness.evaluate(({ ipcMain }, hwnd) => {
       const winInfo = {
-        hwnd: `0x${hwndVal.toString(16)}`,
+        hwnd,
         pid: -1,
         processName: 'HarnessFallback',
         title: 'Harness WPF Fallback',
@@ -463,10 +452,9 @@ test('Windows Recording: hook failure fallback yields scene-only keyframes and n
         minSize: { width: 200, height: 150 },
         minimized: false,
       }
-      ;(globalThis as Record<string, unknown>).__testTargetWin = targetWin
       ipcMain.removeHandler('windows-stage:list')
       ipcMain.handle('windows-stage:list', () => [winInfo])
-    })
+    }, hwnd)
 
     await window.getByRole('button', { name: 'Windows window picker' }).click()
     await window.getByRole('menuitem', { name: /Harness WPF Fallback/ }).click()

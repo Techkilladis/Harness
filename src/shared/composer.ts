@@ -77,6 +77,19 @@ export const CODEX_BUILTIN_COMMANDS: SlashCommand[] = [
   { name: 'init', description: 'Create AGENTS.md in this project', kind: 'command' },
 ]
 
+/**
+ * agy lists its built-in commands and the user's skills together, unmarked; anything not named here is a skill.
+ */
+export const AGY_BUILTIN_COMMANDS: ReadonlySet<string> = new Set([
+  'afk', 'boost', 'browser', 'compact', 'goal', 'grill-me', 'learn', 'plan', 'schedule', 'teamwork', 'usage',
+])
+
+/** Splits a prompt that opens with `/name` into the name and the rest, or null. */
+export function parseLeadingCommand(prompt: string): { name: string; rest: string } | null {
+  const match = /^\s*\/(\S+)([\s\S]*)$/.exec(prompt)
+  return match ? { name: match[1]!, rest: match[2]! } : null
+}
+
 /** Normalizes a slash command name by stripping any leading `/` and trimming whitespace. */
 export function normalizeCommandName(name: string): string {
   return name.trim().replace(/^\/+/, '')

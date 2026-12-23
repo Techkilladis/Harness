@@ -1,3 +1,4 @@
+import { useMemo } from 'react'
 import { create } from 'zustand'
 import type {
   AgentEvent,
@@ -25,6 +26,14 @@ import {
   type DockLayout,
   type DockSide,
 } from '../shared/dock-layout'
+import {
+  parkChat,
+  stageAnnotations,
+  updateDraft,
+  type ComposerDraft,
+  type ParkedChat,
+  type SavedDrafts,
+} from '../shared/drafts'
 import { cancelQueued, editQueued, enqueue, takeNext } from '../shared/prompt-queue'
 import type { ManualCanvasEdit, StageMode } from '../shared/canvas'
 import {
@@ -108,6 +117,10 @@ interface HarnessState {
   serving: Record<string, boolean>
   /** Unsent and unresolved sent Annotations, persisted per project. */
   annotations: Annotation[]
+  /** Unsent composer text and images per panel id, persisted per project. */
+  drafts: Record<string, ComposerDraft>
+  /** Chats no panel shows right now, each keeping its panel id for when it is opened again. */
+  parkedChats: ParkedChat[]
   /** Live Detached status per Annotation id for the current Stage URL. */
   detachedPinIds: Record<number, boolean>
   /** Explicit Stage-toolbar target override; null follows the last-focused Agent Panel. */
@@ -165,6 +178,9 @@ interface HarnessState {
   newSession(panelId: string): void
   /** Resumes a Session in `panelId`, or focuses its panel if it is already open. */
   resumeSession(panelId: string, sessionId: string): void
+  /** Opens an unsent chat the panel (or another one) left, with everything that was in its composer. */
+  openDraft(panelId: string, draftPanelId: string): void
+  updateDraft(panelId: string, update: (draft: ComposerDraft) => ComposerDraft): void
   listSessions(agent: AgentId): void
   renameSession(sessionId: string, name: string): void
   listModels(panelId: string): void
@@ -199,7 +215,8 @@ interface HarnessState {
   removeAnnotation(id: number): void
   markAnnotationsSent(ids: readonly number[]): void
   resolveAnnotation(id: number): void
-  resolveAllAnnotations(): void
+  /** Resolves every pin sent from one panel's chat. */
+  resolveAllAnnotations(panelId: string): void
   setDetachedPins(url: string, ids: readonly number[]): void
   setFrameDetachedPins(frame: string, ids: readonly number[]): void
   updateAnnotationRect(id: number, x: number, y: number): void
@@ -271,6 +288,8 @@ let restoredStageModeProject: string | null = null
 let restoredLayoutProject: string | null = null
 /** The project whose saved Annotations have been read back; nothing is saved before then. */
 let restoredAnnotationsProject: string | null = null
+/** The project whose saved drafts have been read back; nothing is saved before then. */
+let restoredDraftsProject: string | null = null
 /** The project whose saved Run Commands have been read back; nothing is saved before then. */
 let restoredRunCommandsProject: string | null = null
 
@@ -311,6 +330,7 @@ function startTurn(
   const attachedRecordings = recordings.length > 0 ? { recordings } : {}
   updatePanel(panelId, (panel) => ({
     ...panel,
+    started: true,
     working: true,
     items: [
       ...panel.items,
@@ -320,6 +340,9 @@ function startTurn(
       { kind: 'user', id: `user-local-${nextLocalPrompt++}`, text: prompt, ...attached },
     ],
   }))
+  // The first prompt makes the Session resumable, so the Dock remembers it from here.
+  const sessionId = useHarness.getState().panels.find((p) => p.id === panelId)?.sessionId
+  if (sessionId) useHarness.setState(({ dock }) => ({ dock: updatePanelSession(dock, panelId, sessionId) }))
   sendToHost({ type: 'start-turn', panelId, prompt, ...attached, ...attachedAnnotations, ...attachedRecordings })
 }
 
@@ -332,6 +355,75 @@ function sendNextQueued(panelId: string): void {
   updatePanel(panelId, (p) => ({ ...p, queue: rest }))
   startTurn(panelId, next.text, next.images, next.annotations, next.recordings)
 }
+
+/** Puts away the chat `panelId` shows, keeping whatever is in its composer. */
+function leaveChat(
+  state: HarnessState,
+  panelId: string,
+): Pick<HarnessState, 'annotations' | 'parkedChats' | 'annotationTargetPanelId'> {
+  const { annotations, annotationTargetPanelId, parkedChats } = state
+  const panel = state.panels.find((p) => p.id === panelId)
+  const target = annotationTargetPanelId === panelId ? null : annotationTargetPanelId
+  if (!panel) return { annotations, parkedChats, annotationTargetPanelId: target }
+  const hasContent =
+    panelId in state.drafts ||
+    panel.queue.length > 0 ||
+    annotations.some((a) => a.panelId === panelId && a.status !== 'sent') ||
+    [state.attachedLogs, state.attachedRecordings, state.attachedFrames, state.attachedManualEdits].some(
+      (attached) => (attached[panelId]?.length ?? 0) > 0,
+    )
+  const chat = { panelId, agent: panel.agent, sessionId: panel.started ? panel.sessionId : null, queue: panel.queue }
+  const parked = parkChat(parkedChats, chat, hasContent)
+  return {
+    // A chat that isn't kept can't be opened again, so nothing could resolve the pins it sent.
+    annotations: parked.includes(chat) ? annotations : annotations.filter((a) => a.panelId !== panelId),
+    parkedChats: parked,
+    annotationTargetPanelId: target,
+  }
+}
+
+/** A panel for a parked chat, a Session, or (with neither) a new chat. */
+function panelFor(agent: AgentId, sessionId: string | null, parked: ParkedChat | undefined): PanelState {
+  return {
+    ...newPanel(parked?.panelId ?? `panel-${nextPanel++}`, agent),
+    sessionId,
+    started: sessionId !== null,
+    queue: parked?.queue ?? [],
+    queueHeld: Boolean(parked?.queue.length),
+  }
+}
+
+/** Swaps the chat in a panel's place in the Dock for another one. */
+function switchChat(panelId: string, sessionId: string | null, parked?: ParkedChat): void {
+  const { project, panels, agentSettings } = useHarness.getState()
+  const current = panels.find((p) => p.id === panelId)
+  if (!project || !current) return
+  sendToHost({ type: 'close-panel', panelId })
+  const next = panelFor(current.agent, sessionId, parked)
+  useHarness.setState((state) => {
+    const { annotations, parkedChats, annotationTargetPanelId } = leaveChat(state, panelId)
+    return {
+      panels: state.panels.map((p) => (p.id === panelId ? next : p)),
+      dock: replacePanelInLayout(state.dock, panelId, { id: next.id, agent: next.agent, sessionId }),
+      focusedPanelId: next.id,
+      lastFocusedPanelId: next.id,
+      annotations,
+      parkedChats: parkedChats.filter((chat) => chat.panelId !== next.id),
+      annotationTargetPanelId,
+    }
+  })
+  sendToHost({
+    type: 'open-panel',
+    panelId: next.id,
+    agent: next.agent,
+    cwd: project,
+    ...(sessionId ? { sessionId } : {}),
+    ...agentSettings[next.agent],
+  })
+}
+
+const findParked = (agent: AgentId, sessionId: string) =>
+  useHarness.getState().parkedChats.find((chat) => chat.agent === agent && chat.sessionId === sessionId)
 
 function syncNextPanelId(panelIds: string[]): void {
   for (const id of panelIds) {
@@ -359,6 +451,8 @@ export const useHarness = create<HarnessState>((set, get) => ({
   stageMode: 'app',
   serving: {},
   annotations: [],
+  drafts: {},
+  parkedChats: [],
   detachedPinIds: {},
   annotationTargetPanelId: null,
   runCommands: emptySavedRunCommands(),
@@ -397,11 +491,13 @@ export const useHarness = create<HarnessState>((set, get) => ({
     if (previousProject && previousProject !== folder) {
       void window.harness.runCommands.stopAll(previousProject)
     }
+    flushDrafts()
     for (const panel of get().panels) sendToHost({ type: 'close-panel', panelId: panel.id })
     restoredProject = null
     restoredStageModeProject = null
     restoredLayoutProject = null
     restoredAnnotationsProject = null
+    restoredDraftsProject = null
     restoredRunCommandsProject = null
     nextAnnotationId = 1
     set({
@@ -420,6 +516,8 @@ export const useHarness = create<HarnessState>((set, get) => ({
       stageMode: 'app',
       serving: {},
       annotations: [],
+      drafts: {},
+      parkedChats: [],
       detachedPinIds: {},
       annotationTargetPanelId: null,
       runCommands: emptySavedRunCommands(),
@@ -448,24 +546,54 @@ export const useHarness = create<HarnessState>((set, get) => ({
     void window.harness.project.listFiles(folder).then((projectFiles) => {
       if (get().project === folder) set({ projectFiles })
     })
+    const annotationsLoaded = window.harness.project.loadAnnotations(folder)
     void Promise.all([
       window.harness.project.loadAgentSettings(folder),
       window.harness.project.loadDockLayout(folder),
-    ]).then(([loaded, savedLayout]) => {
+      window.harness.project.loadDrafts(folder),
+      annotationsLoaded,
+    ]).then(([loaded, savedLayout, savedDrafts, savedAnnotations]) => {
       if (get().project !== folder) return
       const merged: Record<AgentId, AgentSettings> = {
         claude: { ...DEFAULT_AGENT_SETTINGS.claude, ...loaded.claude },
         codex: { ...DEFAULT_AGENT_SETTINGS.codex, ...loaded.codex },
         antigravity: { ...DEFAULT_AGENT_SETTINGS.antigravity, ...loaded.antigravity },
       }
+      // Unsent logs, Frames and Recordings don't outlive Harness, so a chat that had only those is gone.
+      const parkedChats = savedDrafts.parked.filter(
+        ({ panelId, sessionId, queue }) =>
+          sessionId !== null ||
+          queue.length > 0 ||
+          panelId in savedDrafts.drafts ||
+          savedAnnotations.some((a) => a.panelId === panelId && a.status !== 'sent'),
+      )
+      // A new panel must never take an id that a saved chat still uses, or it would show that chat's Annotations.
+      syncNextPanelId([
+        ...savedAnnotations.map((a) => a.panelId),
+        ...savedDrafts.parked.map((chat) => chat.panelId),
+        ...Object.keys(savedDrafts.drafts),
+      ])
       const dock =
         savedLayout ??
         createDefaultDockLayout({ id: `panel-${nextPanel++}`, agent, sessionId: null })
       syncNextPanelId(dock.panels.map((p) => p.id))
-      const panels = dock.panels.map((ref) => ({ ...newPanel(ref.id, ref.agent), sessionId: ref.sessionId }))
+      const panels = dock.panels.map((ref) => ({
+        ...newPanel(ref.id, ref.agent),
+        sessionId: ref.sessionId,
+        started: ref.sessionId !== null,
+      }))
       const focusedPanelId = dock.areas[0]?.activePanelId ?? panels[0]?.id ?? null
       restoredLayoutProject = folder
-      set({ agentSettings: merged, dock, panels, focusedPanelId, lastFocusedPanelId: focusedPanelId })
+      restoredDraftsProject = folder
+      set({
+        agentSettings: merged,
+        dock,
+        panels,
+        focusedPanelId,
+        lastFocusedPanelId: focusedPanelId,
+        drafts: savedDrafts.drafts,
+        parkedChats,
+      })
       for (const panel of panels) {
         sendToHost({
           type: 'open-panel',
@@ -492,7 +620,7 @@ export const useHarness = create<HarnessState>((set, get) => ({
       restoredStageModeProject = folder
       set({ stageMode })
     })
-    void window.harness.project.loadAnnotations(folder).then((saved) => {
+    void annotationsLoaded.then((saved) => {
       if (get().project !== folder) return
       const existing = get().annotations
       let nextId = nextAnnotationIdFor(saved)
@@ -596,7 +724,8 @@ export const useHarness = create<HarnessState>((set, get) => ({
     const target = get().panels.find((p) => p.id === panelId)
     if (!target) return
     sendToHost({ type: 'close-panel', panelId })
-    set(({ panels, dock, closedSession, focusedPanelId, lastFocusedPanelId, annotations, annotationTargetPanelId }) => {
+    set((state) => {
+      const { panels, dock, closedSession, focusedPanelId, lastFocusedPanelId } = state
       const remaining = panels.filter((p) => p.id !== panelId)
       const nextDock = removePanelFromLayout(dock, panelId)
       const nextFocused =
@@ -607,9 +736,8 @@ export const useHarness = create<HarnessState>((set, get) => ({
         dock: nextDock,
         focusedPanelId: nextFocused,
         lastFocusedPanelId: nextLastFocused,
-        annotations: annotations.filter((a) => a.status === 'sent' || a.panelId !== panelId),
-        annotationTargetPanelId: annotationTargetPanelId === panelId ? null : annotationTargetPanelId,
-        closedSession: target.sessionId ? { agent: target.agent, sessionId: target.sessionId } : closedSession,
+        ...leaveChat(state, panelId),
+        closedSession: target.started && target.sessionId ? { agent: target.agent, sessionId: target.sessionId } : closedSession,
       }
     })
   },
@@ -663,15 +791,17 @@ export const useHarness = create<HarnessState>((set, get) => ({
   reopenSession() {
     const { project, closedSession, agentSettings } = get()
     if (!project || !closedSession) return
-    const panel = { ...newPanel(`panel-${nextPanel++}`, closedSession.agent), sessionId: closedSession.sessionId }
+    const { agent, sessionId } = closedSession
+    const panel = panelFor(agent, sessionId, findParked(agent, sessionId))
     const settings = agentSettings[panel.agent]
     const ref = { id: panel.id, agent: panel.agent, sessionId: panel.sessionId }
-    set(({ panels, dock }) => ({
+    set(({ panels, dock, parkedChats }) => ({
       panels: [...panels, panel],
       dock: { ...addPanelToLayout(dock, ref), hidden: false },
       focusedPanelId: panel.id,
       lastFocusedPanelId: panel.id,
       closedSession: null,
+      parkedChats: parkedChats.filter((chat) => chat.panelId !== panel.id),
     }))
     sendToHost({
       type: 'open-panel',
@@ -684,23 +814,11 @@ export const useHarness = create<HarnessState>((set, get) => ({
   },
 
   newSession(panelId) {
-    const { project, panels, agentSettings } = get()
-    const current = panels.find((p) => p.id === panelId)
-    if (!project || !current) return
-    sendToHost({ type: 'close-panel', panelId })
-    const replacement = newPanel(`panel-${nextPanel++}`, current.agent)
-    const settings = agentSettings[replacement.agent]
-    set(({ panels: prev, dock }) => ({
-      panels: prev.map((p) => (p.id === panelId ? replacement : p)),
-      dock: replacePanelInLayout(dock, panelId, { id: replacement.id, agent: replacement.agent, sessionId: null }),
-      focusedPanelId: replacement.id,
-      lastFocusedPanelId: replacement.id,
-    }))
-    sendToHost({ type: 'open-panel', panelId: replacement.id, agent: replacement.agent, cwd: project, ...settings })
+    switchChat(panelId, null)
   },
 
   resumeSession(panelId, sessionId) {
-    const { project, panels, agentSettings } = get()
+    const { project, panels } = get()
     const current = panels.find((p) => p.id === panelId)
     if (!project || !current) return
     const existing = panels.find((p) => p.agent === current.agent && p.sessionId === sessionId)
@@ -712,16 +830,16 @@ export const useHarness = create<HarnessState>((set, get) => ({
       }))
       return
     }
-    sendToHost({ type: 'close-panel', panelId })
-    const replacement = { ...newPanel(`panel-${nextPanel++}`, current.agent), sessionId }
-    const settings = agentSettings[replacement.agent]
-    set(({ panels: prev, dock }) => ({
-      panels: prev.map((p) => (p.id === panelId ? replacement : p)),
-      dock: replacePanelInLayout(dock, panelId, { id: replacement.id, agent: replacement.agent, sessionId }),
-      focusedPanelId: replacement.id,
-      lastFocusedPanelId: replacement.id,
-    }))
-    sendToHost({ type: 'open-panel', panelId: replacement.id, agent: replacement.agent, cwd: project, sessionId, ...settings })
+    switchChat(panelId, sessionId, findParked(current.agent, sessionId))
+  },
+
+  openDraft(panelId, draftPanelId) {
+    const parked = get().parkedChats.find((chat) => chat.panelId === draftPanelId)
+    if (parked) switchChat(panelId, parked.sessionId, parked)
+  },
+
+  updateDraft(panelId, update) {
+    set(({ drafts }) => ({ drafts: updateDraft(drafts, panelId, update) }))
   },
 
   listSessions(agent) {
@@ -898,9 +1016,9 @@ export const useHarness = create<HarnessState>((set, get) => ({
     })
   },
 
-  resolveAllAnnotations() {
+  resolveAllAnnotations(panelId) {
     set(({ annotations, detachedPinIds }) => {
-      const remaining = filterResolveAllAnnotations(annotations)
+      const remaining = filterResolveAllAnnotations(annotations, panelId)
       const remainingIds = new Set(remaining.map((a) => a.id))
       const nextDetached = Object.fromEntries(
         Object.entries(detachedPinIds).filter(([id]) => remainingIds.has(Number(id))),
@@ -1546,6 +1664,13 @@ export const useHarness = create<HarnessState>((set, get) => ({
   },
 }))
 
+/** The Annotations whose pins the Stage shows: those of chats that are open, not parked. */
+export function useStageAnnotations(): Annotation[] {
+  const annotations = useHarness((s) => s.annotations)
+  const parkedChats = useHarness((s) => s.parkedChats)
+  return useMemo(() => stageAnnotations(annotations, parkedChats), [annotations, parkedChats])
+}
+
 /** A panel's display name: its Session's custom or auto name, or "New session". */
 export function panelLabel(state: Pick<HarnessState, 'sessionNames' | 'sessions'>, panel: PanelState): string {
   if (!panel.sessionId) return 'New session'
@@ -1646,7 +1771,7 @@ onHostMessage((message) => {
 
   if (message.type === 'commands-listed') {
     useHarness.setState(({ panels }) => ({
-      panels: panels.map((panel) => (panel.id === message.panelId ? { ...panel, commands: message.commands } : panel)),
+      panels: panels.map((panel) => (panel.id === message.panelId ? { ...panel, commands: message.commands, commandsListed: true } : panel)),
     }))
     return
   }
@@ -1708,8 +1833,9 @@ onHostMessage((message) => {
 
   useHarness.setState(({ panels, dock }) => {
     const nextPanels = panels.map((panel) => (panel.id === message.panelId ? applyAgentEvent(panel, message.event) : panel))
+    const started = panels.find((panel) => panel.id === message.panelId)?.started
     const nextDock =
-      message.event.type === 'session-started' ? updatePanelSession(dock, message.panelId, message.event.sessionId) : dock
+      message.event.type === 'session-started' && started ? updatePanelSession(dock, message.panelId, message.event.sessionId) : dock
     return nextDock === dock ? { panels: nextPanels } : { panels: nextPanels, dock: nextDock }
   })
 
@@ -1731,6 +1857,28 @@ onHostMessage((message) => {
       })
     }
   }
+})
+
+// Drafts change on every keystroke and can hold images, so they are saved in batches.
+const DRAFT_SAVE_DELAY_MS = 250
+let unsavedDrafts: { project: string; data: SavedDrafts } | null = null
+let draftSaveTimer: ReturnType<typeof setTimeout> | undefined
+
+function flushDrafts(): void {
+  clearTimeout(draftSaveTimer)
+  if (!unsavedDrafts) return
+  const { project, data } = unsavedDrafts
+  unsavedDrafts = null
+  void window.harness.project.saveDrafts(project, data)
+}
+window.addEventListener('pagehide', flushDrafts)
+
+useHarness.subscribe((state, previous) => {
+  if (!state.project || state.project !== restoredDraftsProject) return
+  if (state.drafts === previous.drafts && state.parkedChats === previous.parkedChats) return
+  unsavedDrafts = { project: state.project, data: { drafts: state.drafts, parked: state.parkedChats } }
+  clearTimeout(draftSaveTimer)
+  draftSaveTimer = setTimeout(flushDrafts, DRAFT_SAVE_DELAY_MS)
 })
 
 // Each project remembers its detected URLs, Dock layout, and unsent/unresolved Annotations.
