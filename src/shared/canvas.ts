@@ -77,6 +77,15 @@ export type CanvasBridgeMessage =
       x: number
       y: number
     }
+  | {
+      type: 'harness:frame-select'
+      frame: string
+      startX: number
+      startY: number
+      x: number
+      y: number
+      shiftKey: boolean
+    }
 
 /** How far the right button must move before it pans the board instead of opening a menu. */
 export const PAN_THRESHOLD = 4
@@ -385,8 +394,10 @@ export function injectFrameBridge(html: string, frameName: string, snapshotScrip
   const wheelHandler = `function scrolls(t){for(var el=t;el&&el.nodeType===1&&el!==document.body&&el!==document.documentElement;el=el.parentElement){var o=getComputedStyle(el).overflowY;if((o==='auto'||o==='scroll')&&el.scrollHeight>el.clientHeight)return true;}return false;}window.addEventListener('wheel',function(e){if(!e.deltaY)return;if(!e.ctrlKey&&!e.metaKey&&(e.defaultPrevented||scrolls(e.target)))return;e.preventDefault();parent.postMessage({type:'harness:frame-wheel',frame:n,deltaY:e.deltaY,clientX:e.clientX,clientY:e.clientY},'*');},{passive:false});`
   // It swallows the right button too. A right-click that doesn't move stays with the design.
   const panHandler = `var pan=null,panned=false;function sendPan(phase,x,y){parent.postMessage({type:'harness:frame-pan',frame:n,phase:phase,x:x,y:y},'*');}function endPan(e){if(!pan)return;if(panned){sendPan('end',pan.x,pan.y);if(e&&e.stopPropagation)e.stopPropagation();}pan=null;}window.addEventListener('pointerdown',function(e){panned=false;pan=e.button===2?{x:e.screenX,y:e.screenY}:null;if(pan)try{document.documentElement.setPointerCapture(e.pointerId);}catch(_){}},true);window.addEventListener('pointermove',function(e){if(!pan)return;if(!(e.buttons&2)){endPan(e);return;}if(!panned){if(Math.hypot(e.screenX-pan.x,e.screenY-pan.y)<${PAN_THRESHOLD})return;panned=true;sendPan('start',pan.x,pan.y);}pan={x:e.screenX,y:e.screenY};sendPan('move',pan.x,pan.y);e.stopPropagation();},true);window.addEventListener('pointerup',endPan,true);window.addEventListener('pointercancel',endPan,true);window.addEventListener('contextmenu',function(e){if(!panned)return;e.preventDefault();e.stopPropagation();},true);`
+  // A document top-layer popup can paint above the board's sibling overlay. Forward its pointer gesture back to Select.
+  const selectHandler = `var selecting=false,selectStart=null;window.addEventListener('message',function(e){if(e.source!==parent)return;var d=e.data;if(d&&d.type==='harness:select-mode'&&d.frame===n)selecting=d.enabled===true;});document.addEventListener('pointerdown',function(e){if(!selecting||e.button!==0)return;selectStart={x:e.clientX,y:e.clientY};e.preventDefault();e.stopPropagation();},true);document.addEventListener('pointerup',function(e){if(!selecting||!selectStart||e.button!==0)return;var s=selectStart;selectStart=null;parent.postMessage({type:'harness:frame-select',frame:n,startX:s.x,startY:s.y,x:e.clientX,y:e.clientY,shiftKey:e.shiftKey},'*');e.preventDefault();e.stopPropagation();},true);document.addEventListener('click',function(e){if(!selecting)return;e.preventDefault();e.stopPropagation();},true);`
   // Measure body (not documentElement, which clamps to the iframe viewport height).
-  const script = `<script>(function(){var n=${escaped},last=0;function report(){var b=document.body;if(!b)return;var h=Math.ceil(Math.max(b.scrollHeight,b.offsetHeight,b.getBoundingClientRect().height));if(h>0&&h!==last){last=h;parent.postMessage({type:'harness:frame-size',frame:n,height:h},'*');}}if(typeof ResizeObserver==='function'){var ro=new ResizeObserver(report);if(document.body)ro.observe(document.body);}window.addEventListener('load',report);report();${wheelHandler}${panHandler}${freezeHandler}})();</script>`
+  const script = `<script>(function(){var n=${escaped},last=0;function report(){var b=document.body;if(!b)return;var h=Math.ceil(Math.max(b.scrollHeight,b.offsetHeight,b.getBoundingClientRect().height));if(h>0&&h!==last){last=h;parent.postMessage({type:'harness:frame-size',frame:n,height:h},'*');}}if(typeof ResizeObserver==='function'){var ro=new ResizeObserver(report);if(document.body)ro.observe(document.body);}window.addEventListener('load',report);report();${wheelHandler}${panHandler}${selectHandler}${freezeHandler}})();</script>`
   const lower = html.toLowerCase()
   const bodyClose = lower.lastIndexOf('</body>')
   if (bodyClose !== -1) return `${html.slice(0, bodyClose)}${script}${html.slice(bodyClose)}`

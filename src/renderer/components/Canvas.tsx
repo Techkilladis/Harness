@@ -180,6 +180,7 @@ export function Canvas({ folder }: CanvasProps) {
   const regionDragRef = useRef<RegionDragState | null>(null)
   const altScrollRef = useRef<{ frame: string; point: Point; steps: number } | null>(null)
   const freezeReqSeqRef = useRef(0)
+  const frameSelectHandlerRef = useRef<(message: Extract<CanvasBridgeMessage, { type: 'harness:frame-select' }>) => void>(() => {})
   const pendingFreezeReqIdsRef = useRef<Map<string, string>>(new Map())
   const frozenSnapshotsRef = useRef<Map<string, string>>(new Map())
   const selectSessionGenRef = useRef(0)
@@ -235,6 +236,10 @@ export function Canvas({ folder }: CanvasProps) {
   const requestFreezeForFrame = useCallback((frameName: string) => {
     const iframe = iframeRefs.current.get(frameName)
     if (!iframe?.contentWindow) return
+    iframe.contentWindow.postMessage(
+      { type: 'harness:select-mode', frame: frameName, enabled: canvasModeRef.current === 'select' },
+      '*',
+    )
     const requestId = `frz-${++freezeReqSeqRef.current}`
     pendingFreezeReqIdsRef.current.set(frameName, requestId)
     const msg: CanvasFreezeRequest = { type: 'harness:freeze-request', frame: frameName, requestId }
@@ -302,6 +307,9 @@ export function Canvas({ folder }: CanvasProps) {
 
   useEffect(() => {
     if (canvasMode !== 'select') {
+      for (const [frame, iframe] of iframeRefs.current) {
+        iframe.contentWindow?.postMessage({ type: 'harness:select-mode', frame, enabled: false }, '*')
+      }
       selectSessionGenRef.current += 1
       popoverGenRef.current += 1
       frozenSnapshotsRef.current.clear()
@@ -553,6 +561,10 @@ export function Canvas({ folder }: CanvasProps) {
         zoomAt(rect.left + clientX! * scale, rect.top + clientY! * scale, deltaY)
         return
       }
+      if (data.type === 'harness:frame-select') {
+        frameSelectHandlerRef.current(data as Extract<CanvasBridgeMessage, { type: 'harness:frame-select' }>)
+        return
+      }
       if (data.type === 'harness:frame-pan') {
         const { phase, x, y } = data
         if (!Number.isFinite(x) || !Number.isFinite(y)) return
@@ -645,6 +657,29 @@ export function Canvas({ folder }: CanvasProps) {
         )
       })
     }
+  }
+
+  frameSelectHandlerRef.current = (message) => {
+    if (canvasModeRef.current !== 'select') return
+    const frame = frames.find((candidate) => candidate.name === message.frame)
+    if (!frame || ![message.startX, message.startY, message.x, message.y].every(Number.isFinite)) return
+    const height = heights[frame.name] ?? DEFAULT_FRAME_HEIGHT
+    const start = clampToFrame({ x: message.startX, y: message.startY }, frame.width, height)
+    const end = clampToFrame({ x: message.x, y: message.y }, frame.width, height)
+    const tree = treeForFrame(frame, height)
+    const dx = Math.abs(end.x - start.x)
+    const dy = Math.abs(end.y - start.y)
+    let target: ResolvedTarget
+    if (dx >= DRAG_THRESHOLD || dy >= DRAG_THRESHOLD) {
+      target = resolveGesture(tree, { type: 'drag', start, end })
+    } else if (message.shiftKey) {
+      target = resolveGesture(tree, { type: 'point', point: end })
+    } else {
+      const steps = altScrollRef.current?.frame === frame.name ? altScrollRef.current.steps : 0
+      target = resolveGesture(tree, { type: 'click', point: end, altScrollSteps: steps })
+      altScrollRef.current = null
+    }
+    void openCommentPopover(frame, target, height)
   }
 
   async function applyTextEdit(

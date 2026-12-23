@@ -73,6 +73,8 @@ describe('injectFrameBridge', () => {
     expect(out).toContain('harness:freeze-request')
     expect(out).toContain('harness:frame-tree')
     expect(out).toContain('e.source!==parent')
+    expect(out).toContain('harness:select-mode')
+    expect(out).toContain('harness:frame-select')
   })
 })
 
