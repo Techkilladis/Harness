@@ -5,15 +5,13 @@ directories:
 files:
   - out/**/*
   - package.json
+# Filled by `npm run build:sidecars`; whisper-cli.exe needs its DLLs beside it.
 extraResources:
-  - from: resources/bin/ffmpeg.exe
-    to: bin/ffmpeg.exe
-  - from: resources/bin/whisper-cli.exe
-    to: bin/whisper-cli.exe
-  - from: resources/bin/harness-uia.exe
-    to: bin/harness-uia.exe
-  - from: resources/bin/scrcpy-server.jar
-    to: bin/scrcpy-server.jar
+  - from: resources/bin
+    to: bin
+    filter:
+      - '**/*'
+      - '!.fetched.json'
 win:
   target: nsis
   signAndEditExecutable: false

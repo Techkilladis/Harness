@@ -20,10 +20,10 @@ export interface WhisperTranscriber {
 /** Resolves the bundled whisper.cpp binary (`resources/bin/whisper-cli.exe`), env override, or PATH. */
 export function resolveWhisperPath(options: { resourcesPath?: string; cwd?: string } = {}): string {
   const override = process.env.HARNESS_WHISPER_PATH
-  if (override && existsSync(override)) return override
+  if (override) return override
   const resourcesPath = options.resourcesPath ?? (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath
   const names = ['whisper-cli.exe', 'main.exe']
-  for (const base of [resourcesPath, options.cwd ?? process.cwd()]) {
+  for (const base of [resourcesPath, join(options.cwd ?? process.cwd(), 'resources')]) {
     if (!base) continue
     for (const name of names) {
       const candidate = join(base, 'bin', name)

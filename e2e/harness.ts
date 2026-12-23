@@ -50,6 +50,8 @@ export function finishedSetup(userData: string): string {
  */
 export async function openProject(transcript?: string, agent: Agent = 'Claude', options: LaunchOptions = {}): Promise<OpenProject> {
   const env = { ...process.env, HARNESS_USER_DATA: finishedSetup(options.userData ?? tempDir()) } as Record<string, string>
+  // No transcription in e2e: a real whisper.cpp would download its ~148 MB model into every fresh app data folder.
+  env.HARNESS_WHISPER_PATH = join(tmpdir(), 'harness-e2e-no-whisper', 'whisper-cli.exe')
   if (options.testSetup) env.HARNESS_TEST_SETUP = resolve(options.testSetup)
   for (const [other, path] of Object.entries(options.transcripts ?? {})) env[`HARNESS_${other.toUpperCase()}_TRANSCRIPT`] = resolve(path)
   if (transcript) env[`HARNESS_${agent.toUpperCase()}_TRANSCRIPT`] = resolve(transcript)

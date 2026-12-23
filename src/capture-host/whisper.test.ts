@@ -65,6 +65,28 @@ describe('resolveWhisperPath & createWhisperTranscriber', () => {
     expect(resolveWhisperPath({ resourcesPath: makeTemp(), cwd: makeTemp() })).toBe('whisper-cli')
   })
 
+  it('finds the binary fetched into resources/bin when running from the repo', () => {
+    const cwd = makeTemp()
+    const binDir = join(cwd, 'resources', 'bin')
+    mkdirSync(binDir, { recursive: true })
+    const exePath = join(binDir, 'whisper-cli.exe')
+    writeFileSync(exePath, '')
+    expect(resolveWhisperPath({ resourcesPath: makeTemp(), cwd })).toBe(exePath)
+  })
+
+  it('uses HARNESS_WHISPER_PATH even when it is missing, instead of the bundled binary', () => {
+    const resDir = makeTemp()
+    mkdirSync(join(resDir, 'bin'), { recursive: true })
+    writeFileSync(join(resDir, 'bin', 'whisper-cli.exe'), '')
+    const missing = join(makeTemp(), 'whisper-cli.exe')
+    vi.stubEnv('HARNESS_WHISPER_PATH', missing)
+    try {
+      expect(resolveWhisperPath({ resourcesPath: resDir })).toBe(missing)
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
   it('fails fast without downloading the model when the whisper binary is missing', async () => {
     const fetchFn = vi.fn(async () => new Response(new Uint8Array([1]), { status: 200 }))
     const transcriber = createWhisperTranscriber({
