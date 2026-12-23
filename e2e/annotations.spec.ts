@@ -352,7 +352,7 @@ test('resolves React 19 source location on a real Vite dev server', async () => 
     await harness.close()
   } finally {
     await vite.close()
-    rmSync(dir, { recursive: true, force: true })
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
   }
 })
 
@@ -524,7 +524,7 @@ test('persists sent and unsent pins, marks missing anchors Detached on reload, l
     await second.harness.close()
   } finally {
     mutableRemoved = false
-    rmSync(userData, { recursive: true, force: true })
-    rmSync(folder, { recursive: true, force: true })
+    rmSync(userData, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
+    rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
   }
 })
