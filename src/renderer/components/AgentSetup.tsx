@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { AgentId } from '../../shared/agent'
 import type { StorageStats } from '../../shared/protocol'
+import type { UpdateCheckResult } from '../../shared/update'
 import { formatBytes } from '../../shared/recording'
 import { AGENT_NAMES } from '../agents'
 import { AGENT_IDS, useSetup } from '../setup'
@@ -42,10 +43,54 @@ export function SetupScreen() {
   )
 }
 
-/** Settings dialog with Agents (default) and Storage tabs. */
+const CHECK_MESSAGES: Record<UpdateCheckResult, string> = {
+  'up-to-date': 'Harness is up to date.',
+  available: 'An update is available. See the update card.',
+  failed: 'Couldn’t check for updates. Check your connection.',
+  unsupported: 'Updates only work in the installed app.',
+}
+
+function UpdateSettings() {
+  const [version, setVersion] = useState<string | null>(null)
+  const [checking, setChecking] = useState(false)
+  const [result, setResult] = useState<UpdateCheckResult | null>(null)
+
+  useEffect(() => void window.harness.update.version().then(setVersion), [])
+
+  async function check() {
+    setChecking(true)
+    setResult(null)
+    try {
+      setResult(await window.harness.update.check())
+    } finally {
+      setChecking(false)
+    }
+  }
+
+  return (
+    <section className="settings-storage" aria-label="Update settings">
+      <h2 className="settings-section-title">Updates</h2>
+      <p className="settings-storage-desc">
+        You have Harness {version ?? '…'}. It checks for a newer version each time it opens and asks before installing it.
+      </p>
+      <div className="storage-actions">
+        <button type="button" className="pill" disabled={checking} onClick={() => void check()}>
+          {checking ? 'Checking…' : 'Check for updates'}
+        </button>
+        {result && (
+          <span className="storage-status" role="status">
+            {CHECK_MESSAGES[result]}
+          </span>
+        )}
+      </div>
+    </section>
+  )
+}
+
+/** Settings dialog with Agents (default), Storage and Updates tabs. */
 export function AgentSettings() {
   const closeSettings = useSetup((s) => s.closeSettings)
-  const [tab, setTab] = useState<'agents' | 'storage'>('agents')
+  const [tab, setTab] = useState<'agents' | 'storage' | 'updates'>('agents')
   const [stats, setStats] = useState<StorageStats | null>(null)
   const [clearing, setClearing] = useState(false)
   const [statusMessage, setStatusMessage] = useState<string | null>(null)
@@ -114,6 +159,15 @@ export function AgentSettings() {
             >
               Storage
             </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'updates'}
+              className={`settings-tab${tab === 'updates' ? ' active' : ''}`}
+              onClick={() => setTab('updates')}
+            >
+              Updates
+            </button>
           </div>
           <button type="button" className="quiet" aria-label="Close settings" onClick={closeSettings}>
             ✕
@@ -128,6 +182,8 @@ export function AgentSettings() {
               ))}
             </div>
           </>
+        ) : tab === 'updates' ? (
+          <UpdateSettings />
         ) : (
           <section className="settings-storage" aria-label="Storage settings">
             <h2 className="settings-section-title">Storage</h2>

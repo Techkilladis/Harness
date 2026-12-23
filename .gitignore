@@ -11,3 +11,4 @@ test/fixtures/wpf/bin/
 test/fixtures/wpf/obj/
 resources/bin/
 *.log
+release-notes/

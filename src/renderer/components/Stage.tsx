@@ -166,6 +166,10 @@ export function Stage() {
   const [recordingPaused, setRecordingPaused] = useState(false)
   const [recordingElapsedMs, setRecordingElapsedMs] = useState(0)
   const [recordingBusy, setRecordingBusy] = useState(false)
+  useEffect(() => {
+    window.harness.update.setBusy('recording', recording || recordingBusy)
+    return () => window.harness.update.setBusy('recording', false)
+  }, [recording, recordingBusy])
   const [micMuted, setMicMuted] = useState(false)
   const [micDeviceId, setMicDeviceId] = useState<string | null>(null)
   const [audioDevices, setAudioDevices] = useState<MediaDeviceInfo[]>([])

@@ -30,6 +30,10 @@ export const useTheme = create<ThemeState>((set, get) => {
   const preference = readStored()
   const theme = resolveAndApply(preference)
   systemQuery().addEventListener('change', () => apply(get().preference))
+  // The update card is its own page; it follows the main page's toggle.
+  window.addEventListener('storage', (event) => {
+    if (event.key === STORAGE_KEY || event.key === null) apply(readStored())
+  })
   return {
     preference,
     theme,
