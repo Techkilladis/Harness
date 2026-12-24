@@ -149,6 +149,12 @@ From [How can the Stage show and inspect Android and native Windows Target Apps?
 - **Attach logs:** adds the last N lines as a prompt chip.
 - **Crashes:** uncaught page error, non-zero Run Command exit, `FATAL EXCEPTION`/ANR in logcat, or unexpected Windows process exit. The toolbar is marked and an "App crashed: attach?" chip (error plus last 200 lines, no Snapshot) is offered on the Agent Panel whose turn most recently changed files, else the focused one. Nothing is sent until you send a prompt.
 
+### Checks
+
+- Per-project **Checks** (inspired by Run Commands): validation commands the developer wants to run against the project, such as tests, lint, build and type checks. On first use Harness suggests Checks from `package.json` script names in declared order: exact `test`, `lint`, `typecheck`, `type-check`, `build`, `check`, or names starting with `check:` / `check-`. Each suggestion shows the script name and `npm run <script>`; you confirm the selected ones or dismiss the rest once.
+- You can add, edit and remove Checks (name and command). Check ids stay stable across edits; custom Checks append to the end of the list.
+- The **Checks** menu sits on the Target App toolbar next to Run Commands. With no Checks yet, it shows a clear empty state with Add check.
+
 ### Native Windows Target Apps (ADR 0003)
 
 - The Target App's real window is a **tracked overlay**: Harness keeps it sized and positioned exactly over the Stage area, and you use it directly. It keeps its own title bar, snaps back if dragged away, follows Harness's z-order and minimizes and restores with it, never always-on-top. Harness owns the window if a spike shows that's reliable; otherwise it tracks z-order.
@@ -233,6 +239,7 @@ Project state lives in app data, never in the repo, except the Canvas files.
     - per-Agent model, effort and permission-mode defaults
     - Stage mode (Target App | Canvas), Stage URLs
     - Run Commands, which auto-start, the auto-restart opt-in, the last Android device, Windows re-attach info (process name plus title)
+    - Checks: list, confirmed flag and auto-run opt-in (`checks.json`)
     - unsent and unresolved Annotations and their pins
     - per-Session Event Logs (SQLite)
     - `captures\<capture-id>\` (Context Packs and raw video, under the retention rules)

@@ -1043,6 +1043,42 @@ svg.lucide {
   font-size: 12px;
 }
 
+.checks-anchor {
+  position: relative;
+}
+
+.checks-menu {
+  width: 360px;
+}
+
+.run-menu-empty {
+  margin: 0;
+  padding: 8px 10px;
+  color: var(--fg-2);
+  font-size: 12.5px;
+}
+
+.checks-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 10px 4px;
+}
+
+.checks-form .run-attach-input {
+  width: 100%;
+}
+
+.checks-entry-controls {
+  display: flex;
+  flex: none;
+  gap: 4px;
+}
+
+.checks-entry .run-row-cmd {
+  max-width: 150px;
+}
+
 .stage-viewport {
   position: relative;
   flex: 1;

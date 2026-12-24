@@ -1,4 +1,4 @@
-import { ChevronDown, Circle, Globe, Link2, MessageSquarePlus, Mic, MicOff, Monitor, PanelLeft, PanelRight, Paperclip, Pause, Play, RotateCw, Smartphone, Square, Terminal, Trash2, X } from 'lucide-react'
+import { ChevronDown, Circle, Globe, Link2, ListChecks, MessageSquarePlus, Mic, MicOff, Monitor, PanelLeft, PanelRight, Paperclip, Pause, Pencil, Play, Plus, RotateCw, Smartphone, Square, Terminal, Trash2, X } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import {
   androidTargetUrl,
@@ -6,6 +6,7 @@ import {
   type AndroidDeviceInfo,
 } from '../../shared/android-stage'
 import { resolveAnnotationTarget, type OverlayPin } from '../../shared/annotations'
+import type { CheckDefinition } from '../../shared/checks'
 import {
   computeRecordingElapsedMs,
   encodePcmWav,
@@ -142,6 +143,8 @@ export function Stage() {
   const runCommands = useHarness((s) => s.runCommands)
   const runCommandSuggestions = useHarness((s) => s.runCommandSuggestions)
   const runCommandStates = useHarness((s) => s.runCommandStates)
+  const checks = useHarness((s) => s.checks)
+  const checkSuggestions = useHarness((s) => s.checkSuggestions)
   const consoleOpen = useHarness((s) => s.consoleOpen)
   const consoleHasError = useHarness((s) => s.consoleHasError)
   const toggleConsole = useHarness((s) => s.toggleConsole)
@@ -149,8 +152,10 @@ export function Stage() {
   const [error, setError] = useState<string | null>(null)
   const [menuOpen, setMenuOpen] = useState(false)
   const [runMenuOpen, setRunMenuOpen] = useState(false)
+  const [checksMenuOpen, setChecksMenuOpen] = useState(false)
   const menuOpenRef = useRef(false)
   const runMenuOpenRef = useRef(false)
+  const checksMenuOpenRef = useRef(false)
   /** A still of the Target App, shown while a dropdown hides the native view. */
   const project = useHarness((s) => s.project)
   const addRecording = useHarness((s) => s.addRecording)
@@ -233,7 +238,7 @@ export function Stage() {
       const { x, y, width, height } = element.getBoundingClientRect()
       if (windowsTarget) {
         window.harness.stage.setBounds({ x: 0, y: 0, width: 0, height: 0 })
-        window.harness.windowsStage.sync({ x, y, width, height }, !annotating && !winPickerOpen && !androidPickerOpen && !runMenuOpen && !menuOpen)
+        window.harness.windowsStage.sync({ x, y, width, height }, !annotating && !winPickerOpen && !androidPickerOpen && !runMenuOpen && !checksMenuOpen && !menuOpen)
       } else if (androidDevice) {
         window.harness.stage.setBounds({ x: 0, y: 0, width: 0, height: 0 })
       } else {
@@ -250,7 +255,7 @@ export function Stage() {
       window.harness.stage.setBounds({ x: 0, y: 0, width: 0, height: 0 })
       window.harness.windowsStage.sync({ x: 0, y: 0, width: 0, height: 0 }, false)
     }
-  }, [stageMode, windowsTarget, androidDevice, annotating, winPickerOpen, androidPickerOpen, runMenuOpen, menuOpen])
+  }, [stageMode, windowsTarget, androidDevice, annotating, winPickerOpen, androidPickerOpen, runMenuOpen, checksMenuOpen, menuOpen])
 
   // An auto-loaded URL shows in the pill too.
   useEffect(() => {
@@ -270,6 +275,7 @@ export function Stage() {
 
   async function openMenu() {
     if (runMenuOpen) closeRunMenu()
+    if (checksMenuOpen) closeChecksMenu()
     menuOpenRef.current = true
     setMenuOpen(true)
     const image = await window.harness.stage.pause()
@@ -290,6 +296,7 @@ export function Stage() {
 
   async function openRunMenu() {
     if (menuOpen) closeMenu()
+    if (checksMenuOpen) closeChecksMenu()
     runMenuOpenRef.current = true
     setRunMenuOpen(true)
     const image = await window.harness.stage.pause()
@@ -303,6 +310,26 @@ export function Stage() {
   function closeRunMenu() {
     runMenuOpenRef.current = false
     setRunMenuOpen(false)
+    setStill(null)
+    window.harness.stage.resume()
+  }
+
+  async function openChecksMenu() {
+    if (menuOpen) closeMenu()
+    if (runMenuOpen) closeRunMenu()
+    checksMenuOpenRef.current = true
+    setChecksMenuOpen(true)
+    const image = await window.harness.stage.pause()
+    if (!checksMenuOpenRef.current) {
+      window.harness.stage.resume()
+      return
+    }
+    setStill(image)
+  }
+
+  function closeChecksMenu() {
+    checksMenuOpenRef.current = false
+    setChecksMenuOpen(false)
     setStill(null)
     window.harness.stage.resume()
   }
@@ -321,6 +348,7 @@ export function Stage() {
     }
     if (menuOpen) closeMenu()
     if (runMenuOpen) closeRunMenu()
+    if (checksMenuOpen) closeChecksMenu()
     if (windowsTarget) {
       const frozen = await window.harness.windowsStage.freeze().catch(() => null)
       setWinFrozenMirror(frozen)
@@ -618,6 +646,7 @@ export function Stage() {
     if (!activeProject || !effectiveUrl) return
     if (menuOpen) closeMenu()
     if (runMenuOpen) closeRunMenu()
+    if (checksMenuOpen) closeChecksMenu()
     if (annotating) exitAnnotate()
 
     recordingStartingRef.current = true
@@ -841,6 +870,7 @@ export function Stage() {
 
   const hasNew = stageUrls.entries.some((entry) => entry.isNew)
   const hasSuggestions = !runCommands.confirmed && runCommandSuggestions.length > 0
+  const hasCheckSuggestions = !checks.confirmed && checkSuggestions.length > 0
   const activeTarget = runCommands.commands.find((c) => c.id === runCommands.activeTargetId)
   const activeTargetStatus = activeTarget ? runCommandStates[activeTarget.id]?.status : undefined
   const hasWindowsRestart =
@@ -952,6 +982,21 @@ export function Stage() {
               onClose={closeRunMenu}
             />
           )}
+        </div>
+        <div className="checks-anchor">
+          <button
+            type="button"
+            className="run-switcher-button checks-button"
+            aria-label="Checks"
+            aria-expanded={checksMenuOpen}
+            onClick={() => (checksMenuOpen ? closeChecksMenu() : void openChecksMenu())}
+          >
+            <ListChecks aria-hidden="true" />
+            <span>Checks</span>
+            {hasCheckSuggestions && <span className="new-dot" aria-label="suggestions" />}
+            <ChevronDown aria-hidden="true" />
+          </button>
+          {checksMenuOpen && <ChecksMenu onClose={closeChecksMenu} />}
         </div>
         <div className="windows-picker-anchor">
           <button
@@ -1580,6 +1625,187 @@ function RunCommandsMenu(props: {
           Attach
         </button>
       </div>
+    </div>
+  )
+}
+
+function ChecksMenu(props: { onClose(): void }) {
+  const checks = useHarness((s) => s.checks)
+  const checkSuggestions = useHarness((s) => s.checkSuggestions)
+  const confirmChecks = useHarness((s) => s.confirmChecks)
+  const dismissCheckSuggestions = useHarness((s) => s.dismissCheckSuggestions)
+  const addCheck = useHarness((s) => s.addCheck)
+  const editCheck = useHarness((s) => s.editCheck)
+  const removeCheck = useHarness((s) => s.removeCheck)
+  const menu = useRef<HTMLDivElement>(null)
+  const { onClose } = props
+  const showSuggestions = !checks.confirmed && checkSuggestions.length > 0
+  const [selected, setSelected] = useState<string[]>(() => checkSuggestions.map((check) => check.id))
+  const [adding, setAdding] = useState(false)
+  const [editingId, setEditingId] = useState<string | null>(null)
+  const [name, setName] = useState('')
+  const [command, setCommand] = useState('')
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => event.key === 'Escape' && onClose()
+    const onPointer = (event: PointerEvent) => {
+      const target = event.target as Element
+      if (!menu.current?.contains(target) && !target.closest('.checks-anchor')) onClose()
+    }
+    window.addEventListener('keydown', onKey)
+    window.addEventListener('pointerdown', onPointer)
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      window.removeEventListener('pointerdown', onPointer)
+    }
+  }, [onClose])
+
+  if (showSuggestions) {
+    const toggle = (id: string) =>
+      setSelected((prev) => (prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]))
+    return (
+      <div ref={menu} className="url-menu run-menu checks-menu" role="dialog" aria-label="Checks">
+        <p className="run-menu-title">Suggested from package.json</p>
+        <ul>
+          {checkSuggestions.map((check) => (
+            <li key={check.id}>
+              <label className="run-suggestion-row">
+                <input type="checkbox" checked={selected.includes(check.id)} onChange={() => toggle(check.id)} />
+                <span className="run-row-main">
+                  <span className="run-row-name">{check.name}</span>
+                  <span className="run-row-cmd">{check.command}</span>
+                </span>
+              </label>
+            </li>
+          ))}
+        </ul>
+        <div className="run-menu-actions">
+          <button type="button" className="run-action-button" onClick={() => dismissCheckSuggestions()}>
+            Dismiss
+          </button>
+          <button
+            type="button"
+            className="run-action-button primary"
+            disabled={selected.length === 0}
+            onClick={() => confirmChecks(selected)}
+          >
+            Confirm ({selected.length})
+          </button>
+        </div>
+      </div>
+    )
+  }
+
+  const resetForm = () => {
+    setAdding(false)
+    setEditingId(null)
+    setName('')
+    setCommand('')
+  }
+  const startAdd = () => {
+    setEditingId(null)
+    setName('')
+    setCommand('')
+    setAdding(true)
+  }
+  const startEdit = (check: CheckDefinition) => {
+    setAdding(false)
+    setEditingId(check.id)
+    setName(check.name)
+    setCommand(check.command)
+  }
+  const canSave = name.trim().length > 0 && command.trim().length > 0
+  const save = () => {
+    if (!canSave) return
+    if (editingId) editCheck(editingId, name, command)
+    else if (adding) addCheck(name, command)
+    resetForm()
+  }
+  const onFormKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === 'Enter') {
+      event.preventDefault()
+      save()
+    }
+  }
+  const form = (
+    <div className="checks-form">
+      <input
+        className="run-attach-input"
+        aria-label="Check name"
+        placeholder="Name"
+        value={name}
+        onChange={(event) => setName(event.target.value)}
+        onKeyDown={onFormKeyDown}
+        autoFocus
+      />
+      <input
+        className="run-attach-input"
+        aria-label="Check command"
+        placeholder="Command"
+        value={command}
+        onChange={(event) => setCommand(event.target.value)}
+        onKeyDown={onFormKeyDown}
+      />
+      <div className="run-menu-actions">
+        <button type="button" className="run-action-button" onClick={resetForm}>
+          Cancel
+        </button>
+        <button type="button" className="run-action-button primary" disabled={!canSave} onClick={save}>
+          Save check
+        </button>
+      </div>
+    </div>
+  )
+
+  return (
+    <div ref={menu} className="url-menu run-menu checks-menu" role="dialog" aria-label="Checks">
+      {checks.checks.length === 0 && !adding ? (
+        <p className="run-menu-empty">No Checks yet. Add one for tests, lint or build.</p>
+      ) : (
+        <ul>
+          {checks.checks.map((check) =>
+            editingId === check.id ? (
+              <li key={check.id}>{form}</li>
+            ) : (
+              <li key={check.id} className="run-entry checks-entry">
+                <span className="run-row-main">
+                  <span className="run-row-name">{check.name}</span>
+                  <span className="run-row-cmd">{check.command}</span>
+                </span>
+                <div className="checks-entry-controls">
+                  <button
+                    type="button"
+                    className="run-action-button"
+                    aria-label={`Edit ${check.name}`}
+                    onClick={() => startEdit(check)}
+                  >
+                    <Pencil aria-hidden="true" />
+                    Edit
+                  </button>
+                  <button
+                    type="button"
+                    className="run-action-button"
+                    aria-label={`Remove ${check.name}`}
+                    onClick={() => removeCheck(check.id)}
+                  >
+                    <Trash2 aria-hidden="true" />
+                    Remove
+                  </button>
+                </div>
+              </li>
+            ),
+          )}
+        </ul>
+      )}
+      {adding && form}
+      {!adding && editingId === null && (
+        <div className="run-menu-actions">
+          <button type="button" className="run-action-button primary" onClick={startAdd}>
+            <Plus aria-hidden="true" />
+            Add check
+          </button>
+        </div>
+      )}
     </div>
   )
 }

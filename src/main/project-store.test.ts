@@ -1,9 +1,9 @@
-import { mkdtempSync, readdirSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import type { StageUrlEntry } from '../shared/stage-urls'
-import { createProjectStore } from './project-store'
+import { createProjectStore, projectDir } from './project-store'
 
 const entry: StageUrlEntry = { url: 'http://localhost:5173/', agent: 'claude', sessionId: 's1', detectedAt: 1000, isNew: true }
 
@@ -188,5 +188,26 @@ describe('project store', () => {
     const reopened = createProjectStore(root)
     expect(await reopened.loadStageUrls('C:\\work\\app')).toEqual([entry])
     expect(await reopened.loadStageMode('C:\\work\\app')).toBe('canvas')
+  })
+
+  it('stores Checks per project folder and normalises corrupt files', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'harness-store-'))
+    const store = createProjectStore(root)
+    expect(await store.loadChecks('C:\\work\\app')).toEqual({ confirmed: false, checks: [], autoRun: false })
+
+    const saved = {
+      confirmed: true,
+      autoRun: true,
+      checks: [{ id: 'script:test', name: 'test', command: 'npm run test' }],
+    }
+    await store.saveChecks('C:\\work\\app', saved)
+    const reopened = createProjectStore(root)
+    expect(await reopened.loadChecks('c:/Work/App/')).toEqual(saved)
+    expect(await reopened.loadChecks('C:\\work\\other')).toEqual({ confirmed: false, checks: [], autoRun: false })
+
+    const badDir = projectDir(root, 'C:\\work\\bad')
+    mkdirSync(badDir, { recursive: true })
+    writeFileSync(join(badDir, 'checks.json'), '{not json')
+    expect(await reopened.loadChecks('C:\\work\\bad')).toEqual({ confirmed: false, checks: [], autoRun: false })
   })
 })

@@ -57,7 +57,12 @@ const api: HarnessApi = {
     saveDrafts: (folder, drafts) => ipcRenderer.invoke(IPC.saveDrafts, folder, drafts),
     loadRunCommands: (folder) => ipcRenderer.invoke(IPC.loadRunCommands, folder),
     saveRunCommands: (folder, runCommands) => ipcRenderer.invoke(IPC.saveRunCommands, folder, runCommands),
+    loadChecks: (folder) => ipcRenderer.invoke(IPC.loadChecks, folder),
+    saveChecks: (folder, checks) => ipcRenderer.invoke(IPC.saveChecks, folder, checks),
     listFiles: (folder) => ipcRenderer.invoke(IPC.listProjectFiles, folder),
+  },
+  checks: {
+    suggest: (folder) => ipcRenderer.invoke(IPC.checksSuggest, folder),
   },
   runCommands: {
     suggest: (folder) => ipcRenderer.invoke(IPC.runCommandsSuggest, folder),

@@ -58,6 +58,15 @@ import {
   type SavedRunCommands,
 } from '../shared/run-commands'
 import {
+  addCheck as addCheckToList,
+  editCheck as editCheckInList,
+  emptySavedChecks,
+  normalizeCheckFields,
+  removeCheck as removeCheckFromList,
+  type CheckDefinition,
+  type SavedChecks,
+} from '../shared/checks'
+import {
   markAnnotationsSent,
   nextAnnotationIdFor,
   resolveAllAnnotations as filterResolveAllAnnotations,
@@ -128,6 +137,8 @@ interface HarnessState {
   runCommands: SavedRunCommands
   runCommandSuggestions: RunCommand[]
   runCommandStates: Record<string, RunCommandState>
+  checks: SavedChecks
+  checkSuggestions: CheckDefinition[]
   windowsTarget: WindowsWindowInfo | null
   windowsStageStatus: WindowsStageStatus
   windowsMirrorUrl: string | null
@@ -225,6 +236,11 @@ interface HarnessState {
   moveAnnotation(id: number, targetPanelId: string): void
   moveAllAnnotations(fromPanelId: string, targetPanelId: string): void
   sendAnnotationsToNewSession(fromPanelId: string, agent: AgentId): void
+  confirmChecks(selectedIds: readonly string[]): void
+  dismissCheckSuggestions(): void
+  addCheck(name: string, command: string): void
+  editCheck(id: string, name: string, command: string): void
+  removeCheck(id: string): void
   confirmRunCommands(selectedIds: readonly string[]): void
   dismissRunCommandSuggestions(): void
   startRunCommand(id: string): Promise<void>
@@ -292,6 +308,8 @@ let restoredAnnotationsProject: string | null = null
 let restoredDraftsProject: string | null = null
 /** The project whose saved Run Commands have been read back; nothing is saved before then. */
 let restoredRunCommandsProject: string | null = null
+/** The project whose saved Checks have been read back; nothing is saved before then. */
+let restoredChecksProject: string | null = null
 
 function applyDetachedPins(
   annotations: readonly Annotation[],
@@ -458,6 +476,8 @@ export const useHarness = create<HarnessState>((set, get) => ({
   runCommands: emptySavedRunCommands(),
   runCommandSuggestions: [],
   runCommandStates: {},
+  checks: emptySavedChecks(),
+  checkSuggestions: [],
   windowsTarget: null,
   windowsStageStatus: 'idle',
   windowsMirrorUrl: null,
@@ -499,6 +519,7 @@ export const useHarness = create<HarnessState>((set, get) => ({
     restoredAnnotationsProject = null
     restoredDraftsProject = null
     restoredRunCommandsProject = null
+    restoredChecksProject = null
     nextAnnotationId = 1
     set({
       project: folder,
@@ -523,6 +544,8 @@ export const useHarness = create<HarnessState>((set, get) => ({
       runCommands: emptySavedRunCommands(),
       runCommandSuggestions: [],
       runCommandStates: {},
+      checks: emptySavedChecks(),
+      checkSuggestions: [],
       windowsRestartNeeded: false,
       androidRestartNeeded: false,
       consoleLogs: [],
@@ -663,6 +686,14 @@ export const useHarness = create<HarnessState>((set, get) => ({
         const match = devices.find((d) => d.kind !== 'avd' && d.id === saved.androidTarget?.deviceId)
         if (match) get().attachAndroidDevice(match)
       }
+    })
+    void window.harness.project.loadChecks(folder).then(async (saved) => {
+      if (get().project !== folder) return
+      set({ checks: saved })
+      restoredChecksProject = folder
+      if (saved.confirmed) return
+      const suggestions = await window.harness.checks.suggest(folder)
+      if (get().project === folder && !get().checks.confirmed) set({ checkSuggestions: suggestions })
     })
   },
 
@@ -1128,6 +1159,52 @@ export const useHarness = create<HarnessState>((set, get) => ({
         activeTargetId: null,
       },
       runCommandSuggestions: [],
+    }))
+  },
+
+  confirmChecks(selectedIds) {
+    const selected = get().checkSuggestions.filter((check) => selectedIds.includes(check.id))
+    set(({ checks: current }) => ({
+      checks: { ...current, confirmed: true, checks: selected },
+      checkSuggestions: [],
+    }))
+  },
+
+  dismissCheckSuggestions() {
+    set(({ checks: current }) => ({
+      checks: { ...current, confirmed: true, checks: [] },
+      checkSuggestions: [],
+    }))
+  },
+
+  addCheck(name, command) {
+    const fields = normalizeCheckFields(name, command)
+    if (!fields) return
+    const id = `custom:${crypto.randomUUID()}`
+    set(({ checks: current }) => ({
+      checks: {
+        ...current,
+        confirmed: true,
+        checks: addCheckToList(current.checks, { id, ...fields }),
+      },
+    }))
+  },
+
+  editCheck(id, name, command) {
+    const fields = normalizeCheckFields(name, command)
+    if (!fields) return
+    set(({ checks: current }) => ({
+      checks: { ...current, confirmed: true, checks: editCheckInList(current.checks, id, fields) },
+    }))
+  },
+
+  removeCheck(id) {
+    set(({ checks: current }) => ({
+      checks: {
+        ...current,
+        confirmed: true,
+        checks: removeCheckFromList(current.checks, id),
+      },
     }))
   },
 
@@ -1897,6 +1974,9 @@ useHarness.subscribe((state, previous) => {
   }
   if (state.project && state.project === restoredRunCommandsProject && state.runCommands !== previous.runCommands) {
     void window.harness.project.saveRunCommands(state.project, state.runCommands)
+  }
+  if (state.project && state.project === restoredChecksProject && state.checks !== previous.checks) {
+    void window.harness.project.saveChecks(state.project, state.checks)
   }
 })
 

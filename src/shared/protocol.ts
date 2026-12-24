@@ -35,6 +35,7 @@ import type {
   FrameTextPatchResult,
   StageMode,
 } from './canvas'
+import type { CheckDefinition, SavedChecks } from './checks'
 import type { ConsoleLogLevel } from './console'
 import type { DockLayout } from './dock-layout'
 import type { LoggedEvent, TurnDiffEvent } from './event-log'
@@ -149,6 +150,9 @@ export const IPC = {
   saveDrafts: 'project:save-drafts',
   loadRunCommands: 'project:load-run-commands',
   saveRunCommands: 'project:save-run-commands',
+  loadChecks: 'project:load-checks',
+  saveChecks: 'project:save-checks',
+  checksSuggest: 'checks:suggest',
   runCommandsSuggest: 'run-commands:suggest',
   runCommandsStart: 'run-commands:start',
   runCommandsStop: 'run-commands:stop',
@@ -301,8 +305,15 @@ export interface HarnessApi {
     /** Confirmed Run Commands, auto-start ids and active Target App for this project folder. */
     loadRunCommands(folder: string): Promise<SavedRunCommands>
     saveRunCommands(folder: string, runCommands: SavedRunCommands): Promise<void>
+    /** Confirmed Checks and auto-run opt-in for this project folder. */
+    loadChecks(folder: string): Promise<SavedChecks>
+    saveChecks(folder: string, checks: SavedChecks): Promise<void>
     /** Project-relative file paths respecting `.gitignore`. */
     listFiles(folder: string): Promise<string[]>
+  }
+  checks: {
+    /** Suggests Checks from the project's package.json scripts. */
+    suggest(folder: string): Promise<CheckDefinition[]>
   }
   runCommands: {
     suggest(folder: string): Promise<RunCommand[]>

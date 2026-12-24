@@ -6,6 +6,7 @@ import { cpSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import type { AgentId, AgentSettings } from '../shared/agent'
 import type { Annotation, FrozenTree, OverlayAnnotationPayload, OverlayPin, RawReactSource } from '../shared/annotations'
+import type { SavedChecks } from '../shared/checks'
 import type { SavedDrafts } from '../shared/drafts'
 import { CANVAS_PROTOCOL, injectFrameBridge, type FramePosition, type StageMode } from '../shared/canvas'
 import { browserConsoleLevel, isUncaughtPageError } from '../shared/console'
@@ -53,6 +54,7 @@ import {
   type FrameStylePatchTarget,
   type FrameTextPatchTarget,
 } from './frame-patch'
+import { suggestChecksForFolder } from './checks'
 import { createProjectStore, projectDir } from './project-store'
 import { buildRecordingEventsScript, REMOVE_RECORDING_EVENTS_SCRIPT } from './recording-events'
 import {
@@ -436,6 +438,11 @@ void app.whenReady().then(() => {
   ipcMain.handle(IPC.saveRunCommands, (_event, folder: string, runCommands: SavedRunCommands) =>
     projects.saveRunCommands(folder, runCommands),
   )
+  ipcMain.handle(IPC.loadChecks, (_event, folder: string) => projects.loadChecks(folder))
+  ipcMain.handle(IPC.saveChecks, (_event, folder: string, checks: SavedChecks) =>
+    projects.saveChecks(folder, checks),
+  )
+  ipcMain.handle(IPC.checksSuggest, (_event, folder: string) => suggestChecksForFolder(folder))
   ipcMain.handle(IPC.listProjectFiles, (_event, folder: string) => listProjectFiles(folder))
 
   const agentHost = startAgentHost(userData)
