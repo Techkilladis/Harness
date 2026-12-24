@@ -6,7 +6,7 @@ import {
   type AndroidDeviceInfo,
 } from '../../shared/android-stage'
 import { resolveAnnotationTarget, type OverlayPin } from '../../shared/annotations'
-import type { CheckDefinition } from '../../shared/checks'
+import { formatCheckSummary, type CheckDefinition } from '../../shared/checks'
 import {
   computeRecordingElapsedMs,
   encodePcmWav,
@@ -1637,6 +1637,12 @@ function ChecksMenu(props: { onClose(): void }) {
   const addCheck = useHarness((s) => s.addCheck)
   const editCheck = useHarness((s) => s.editCheck)
   const removeCheck = useHarness((s) => s.removeCheck)
+  const checkRunStates = useHarness((s) => s.checkRunStates)
+  const checkResults = useHarness((s) => s.checkResults)
+  const checkBatchActive = useHarness((s) => s.checkBatchActive)
+  const runCheck = useHarness((s) => s.runCheck)
+  const runAllChecks = useHarness((s) => s.runAllChecks)
+  const stopChecks = useHarness((s) => s.stopChecks)
   const menu = useRef<HTMLDivElement>(null)
   const { onClose } = props
   const showSuggestions = !checks.confirmed && checkSuggestions.length > 0
@@ -1763,20 +1769,47 @@ function ChecksMenu(props: { onClose(): void }) {
         <p className="run-menu-empty">No Checks yet. Add one for tests, lint or build.</p>
       ) : (
         <ul>
-          {checks.checks.map((check) =>
-            editingId === check.id ? (
-              <li key={check.id}>{form}</li>
-            ) : (
-              <li key={check.id} className="run-entry checks-entry">
+          {checks.checks.map((check) => {
+            if (editingId === check.id) return <li key={check.id}>{form}</li>
+            const status = checkRunStates[check.id] ?? 'idle'
+            const result = checkResults[check.id]
+            return (
+              <li key={check.id} data-check-id={check.id} className="run-entry checks-entry">
+                <span className={`run-status-dot ${status}`} aria-label={status} />
                 <span className="run-row-main">
                   <span className="run-row-name">{check.name}</span>
                   <span className="run-row-cmd">{check.command}</span>
+                  <span className="check-status">{status}</span>
+                  {result && <span className="check-summary">{formatCheckSummary(check.name, result)}</span>}
                 </span>
                 <div className="checks-entry-controls">
+                  {status === 'running' ? (
+                    <button
+                      type="button"
+                      className="run-action-button"
+                      aria-label={`Stop ${check.name}`}
+                      onClick={() => void stopChecks()}
+                    >
+                      <Square aria-hidden="true" />
+                      Stop
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="run-action-button"
+                      aria-label={`Run ${check.name}`}
+                      disabled={checkBatchActive}
+                      onClick={() => void runCheck(check.id)}
+                    >
+                      <Play aria-hidden="true" />
+                      Run
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="run-action-button"
                     aria-label={`Edit ${check.name}`}
+                    disabled={checkBatchActive}
                     onClick={() => startEdit(check)}
                   >
                     <Pencil aria-hidden="true" />
@@ -1786,6 +1819,7 @@ function ChecksMenu(props: { onClose(): void }) {
                     type="button"
                     className="run-action-button"
                     aria-label={`Remove ${check.name}`}
+                    disabled={checkBatchActive}
                     onClick={() => removeCheck(check.id)}
                   >
                     <Trash2 aria-hidden="true" />
@@ -1793,13 +1827,24 @@ function ChecksMenu(props: { onClose(): void }) {
                   </button>
                 </div>
               </li>
-            ),
-          )}
+            )
+          })}
         </ul>
       )}
       {adding && form}
       {!adding && editingId === null && (
         <div className="run-menu-actions">
+          {checks.checks.length > 0 && (
+            <button
+              type="button"
+              className="run-action-button"
+              disabled={checkBatchActive}
+              onClick={() => void runAllChecks()}
+            >
+              <Play aria-hidden="true" />
+              Run all
+            </button>
+          )}
           <button type="button" className="run-action-button primary" onClick={startAdd}>
             <Plus aria-hidden="true" />
             Add check

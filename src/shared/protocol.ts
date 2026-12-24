@@ -35,7 +35,7 @@ import type {
   FrameTextPatchResult,
   StageMode,
 } from './canvas'
-import type { CheckDefinition, SavedChecks } from './checks'
+import type { CheckBatchResult, CheckDefinition, CheckEvent, SavedChecks } from './checks'
 import type { ConsoleLogLevel } from './console'
 import type { DockLayout } from './dock-layout'
 import type { LoggedEvent, TurnDiffEvent } from './event-log'
@@ -153,6 +153,9 @@ export const IPC = {
   loadChecks: 'project:load-checks',
   saveChecks: 'project:save-checks',
   checksSuggest: 'checks:suggest',
+  checksRun: 'checks:run',
+  checksStop: 'checks:stop',
+  checksEvent: 'checks:event',
   runCommandsSuggest: 'run-commands:suggest',
   runCommandsStart: 'run-commands:start',
   runCommandsStop: 'run-commands:stop',
@@ -314,6 +317,11 @@ export interface HarnessApi {
   checks: {
     /** Suggests Checks from the project's package.json scripts. */
     suggest(folder: string): Promise<CheckDefinition[]>
+    /** Runs one Check or a batch in order; resolves null when a batch is already active. */
+    run(folder: string, checks: CheckDefinition[]): Promise<CheckBatchResult | null>
+    /** Stops the active Check and cancels the rest of its batch. */
+    stop(folder: string): Promise<void>
+    onEvent(listener: (event: CheckEvent) => void): () => void
   }
   runCommands: {
     suggest(folder: string): Promise<RunCommand[]>

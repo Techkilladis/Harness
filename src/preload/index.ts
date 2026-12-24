@@ -5,6 +5,7 @@ import type { AndroidStageEvent, ScrcpyVideoPacket } from '../shared/android-sta
 import type { LiveAnnotateEvent } from '../shared/annotations'
 import type { CanvasFrame, DesignToken } from '../shared/canvas'
 import { AGENT_PORT_MESSAGE, IPC, type HarnessApi, type StageConsoleEvent } from '../shared/protocol'
+import type { CheckEvent } from '../shared/checks'
 import type { CapturedRecordingInputEvent } from '../shared/recording'
 import type { RunCommandEvent } from '../shared/run-commands'
 import type { WindowsStageEvent } from '../shared/windows-stage'
@@ -63,6 +64,15 @@ const api: HarnessApi = {
   },
   checks: {
     suggest: (folder) => ipcRenderer.invoke(IPC.checksSuggest, folder),
+    run: (folder, checks) => ipcRenderer.invoke(IPC.checksRun, folder, checks),
+    stop: (folder) => ipcRenderer.invoke(IPC.checksStop, folder),
+    onEvent: (listener) => {
+      const handler = (_event: Electron.IpcRendererEvent, payload: CheckEvent) => listener(payload)
+      ipcRenderer.on(IPC.checksEvent, handler)
+      return () => {
+        ipcRenderer.removeListener(IPC.checksEvent, handler)
+      }
+    },
   },
   runCommands: {
     suggest: (folder) => ipcRenderer.invoke(IPC.runCommandsSuggest, folder),

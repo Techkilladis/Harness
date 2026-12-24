@@ -64,6 +64,8 @@ import {
   normalizeCheckFields,
   removeCheck as removeCheckFromList,
   type CheckDefinition,
+  type CheckResult,
+  type CheckStatus,
   type SavedChecks,
 } from '../shared/checks'
 import {
@@ -139,6 +141,9 @@ interface HarnessState {
   runCommandStates: Record<string, RunCommandState>
   checks: SavedChecks
   checkSuggestions: CheckDefinition[]
+  checkRunStates: Record<string, CheckStatus>
+  checkResults: Record<string, CheckResult>
+  checkBatchActive: boolean
   windowsTarget: WindowsWindowInfo | null
   windowsStageStatus: WindowsStageStatus
   windowsMirrorUrl: string | null
@@ -241,6 +246,9 @@ interface HarnessState {
   addCheck(name: string, command: string): void
   editCheck(id: string, name: string, command: string): void
   removeCheck(id: string): void
+  runCheck(id: string): Promise<boolean>
+  runAllChecks(): Promise<boolean>
+  stopChecks(): Promise<void>
   confirmRunCommands(selectedIds: readonly string[]): void
   dismissRunCommandSuggestions(): void
   startRunCommand(id: string): Promise<void>
@@ -478,6 +486,9 @@ export const useHarness = create<HarnessState>((set, get) => ({
   runCommandStates: {},
   checks: emptySavedChecks(),
   checkSuggestions: [],
+  checkRunStates: {},
+  checkResults: {},
+  checkBatchActive: false,
   windowsTarget: null,
   windowsStageStatus: 'idle',
   windowsMirrorUrl: null,
@@ -510,6 +521,7 @@ export const useHarness = create<HarnessState>((set, get) => ({
     const previousProject = get().project
     if (previousProject && previousProject !== folder) {
       void window.harness.runCommands.stopAll(previousProject)
+      void window.harness.checks.stop(previousProject)
     }
     flushDrafts()
     for (const panel of get().panels) sendToHost({ type: 'close-panel', panelId: panel.id })
@@ -546,6 +558,9 @@ export const useHarness = create<HarnessState>((set, get) => ({
       runCommandStates: {},
       checks: emptySavedChecks(),
       checkSuggestions: [],
+      checkRunStates: {},
+      checkResults: {},
+      checkBatchActive: false,
       windowsRestartNeeded: false,
       androidRestartNeeded: false,
       consoleLogs: [],
@@ -1206,6 +1221,28 @@ export const useHarness = create<HarnessState>((set, get) => ({
         checks: removeCheckFromList(current.checks, id),
       },
     }))
+  },
+
+  async runCheck(id) {
+    const { project, checks } = get()
+    if (!project) return false
+    const check = checks.checks.find((entry) => entry.id === id)
+    if (!check) return false
+    const result = await window.harness.checks.run(project, [check])
+    return result !== null
+  },
+
+  async runAllChecks() {
+    const { project, checks } = get()
+    if (!project || checks.checks.length === 0) return false
+    const result = await window.harness.checks.run(project, checks.checks)
+    return result !== null
+  },
+
+  async stopChecks() {
+    const { project } = get()
+    if (!project) return
+    await window.harness.checks.stop(project)
   },
 
   async startRunCommand(id) {
@@ -2031,6 +2068,36 @@ window.harness.runCommands.onEvent((event) => {
   const nextUrls = shouldLoad ? selectStageUrl(previous, event.url, isActive) : previous
   useHarness.setState({ stageUrls: nextUrls })
   if (shouldLoad) void window.harness.stage.load(event.url)
+})
+
+window.harness.checks.onEvent((event) => {
+  const state = useHarness.getState()
+  if (event.folder !== state.project) return
+  if (event.type === 'log') {
+    state.appendConsoleLog(`Check: ${event.checkName}`, event.stream === 'stderr' ? 'warn' : 'info', event.text)
+    return
+  }
+  if (event.type === 'batch') {
+    useHarness.setState({ checkBatchActive: event.active })
+    return
+  }
+  if (event.type === 'status') {
+    useHarness.setState(({ checkRunStates, checkResults }) => {
+      if (event.status === 'running') {
+        const { [event.checkId]: _previous, ...rest } = checkResults
+        return {
+          checkRunStates: { ...checkRunStates, [event.checkId]: event.status },
+          checkResults: rest,
+        }
+      }
+      return { checkRunStates: { ...checkRunStates, [event.checkId]: event.status } }
+    })
+    return
+  }
+  useHarness.setState(({ checkRunStates, checkResults }) => ({
+    checkRunStates: { ...checkRunStates, [event.result.checkId]: event.result.status },
+    checkResults: { ...checkResults, [event.result.checkId]: event.result },
+  }))
 })
 
 window.harness.stage.onConsoleEvent((event) => {

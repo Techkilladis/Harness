@@ -6,7 +6,7 @@ import { cpSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import type { AgentId, AgentSettings } from '../shared/agent'
 import type { Annotation, FrozenTree, OverlayAnnotationPayload, OverlayPin, RawReactSource } from '../shared/annotations'
-import type { SavedChecks } from '../shared/checks'
+import type { CheckDefinition, SavedChecks } from '../shared/checks'
 import type { SavedDrafts } from '../shared/drafts'
 import { CANVAS_PROTOCOL, injectFrameBridge, type FramePosition, type StageMode } from '../shared/canvas'
 import { browserConsoleLevel, isUncaughtPageError } from '../shared/console'
@@ -54,6 +54,7 @@ import {
   type FrameStylePatchTarget,
   type FrameTextPatchTarget,
 } from './frame-patch'
+import { createCheckRunner } from './check-runner'
 import { suggestChecksForFolder } from './checks'
 import { createProjectStore, projectDir } from './project-store'
 import { buildRecordingEventsScript, REMOVE_RECORDING_EVENTS_SCRIPT } from './recording-events'
@@ -769,6 +770,13 @@ void app.whenReady().then(() => {
   )
   ipcMain.handle(IPC.runCommandsStopAll, (_event, folder: string) => runCommands.stopAll(folder))
   ipcMain.handle(IPC.runCommandsListStates, (_event, folder: string) => runCommands.getStates(folder))
+  const checkRunner = createCheckRunner({
+    onEvent: (event) => {
+      if (!quitting && !window.isDestroyed()) window.webContents.send(IPC.checksEvent, event)
+    },
+  })
+  ipcMain.handle(IPC.checksRun, (_event, folder: string, checks: CheckDefinition[]) => checkRunner.run(folder, checks))
+  ipcMain.handle(IPC.checksStop, (_event, folder: string) => checkRunner.stop(folder))
 
   let lastWindowsBounds: StageBounds = { x: 0, y: 0, width: 0, height: 0 }
   let lastWindowsVisible = false
@@ -901,10 +909,14 @@ void app.whenReady().then(() => {
   let stopped = false
   const stopEverything = () => {
     quitting = true
-    return (stopping ??= runCommands
-      .stopAll()
-      .catch((error: unknown) => console.error('Could not stop every Run Command:', error))
-      .then(() => {
+    return (stopping ??= Promise.all([
+      runCommands
+        .stopAll()
+        .catch((error: unknown) => console.error('Could not stop every Run Command:', error)),
+      checkRunner
+        .stopAll()
+        .catch((error: unknown) => console.error('Could not stop every Check:', error)),
+    ]).then(() => {
         uiaSidecar.dispose()
         windowsOverlay.dispose()
         androidStage.dispose()
